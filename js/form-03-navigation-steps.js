@@ -99,6 +99,28 @@
         setTimeout(window.scrollToTopForm, 100);
     };
 
+        window.goToStep = function (targetStep) {
+        if (targetStep < 1 || targetStep > (S.totalSteps || 5)) return;
+        const currentStep = S.currentStep || 1;
+        if (currentStep === targetStep) return;
+
+        const currentEl = document.getElementById("step-" + currentStep);
+        if (currentEl) {
+            currentEl.classList.remove("active");
+            currentEl.style.display = "none";
+        }
+
+        S.currentStep = targetStep;
+        const targetEl = document.getElementById("step-" + targetStep);
+        if (targetEl) {
+            targetEl.classList.add("active");
+            targetEl.style.display = "block";
+        }
+
+        window.updateProgressBar(targetStep, S.totalSteps || 5);
+        localStorage.setItem("franchise_form_step", String(targetStep));
+        setTimeout(window.scrollToTopForm, 100);
+    };
     window.validateStep = function (stepIndex) {
         const urlParams = new URLSearchParams(window.location.search);
         if (urlParams.get('mode') === 'preview' || urlParams.has('admin')) return true;

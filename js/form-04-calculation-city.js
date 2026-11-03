@@ -61,6 +61,9 @@
         calculateAll();
     };
 
+        function escapeCityRegex(value) {
+        return (value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\FF.loadCitiesData = async function () {");
+    }
     FF.loadCitiesData = async function () {
         const sources = [
             '/json/data-kota-id.json',
@@ -115,7 +118,8 @@
                     matches.forEach((city) => {
                         const item = document.createElement('div');
                         item.className = 'city-suggestion-item';
-                        item.innerHTML = city.replace(new RegExp(`(${val})`, 'gi'), '<strong>$1</strong>');
+                        const safeVal = escapeCityRegex(val);
+                        item.innerHTML = city.replace(new RegExp(`(${safeVal})`, 'gi'), '<strong>$1</strong>');
                         item.addEventListener('mousedown', (e) => {
                             e.preventDefault();
                             input.value = city;

@@ -1,4 +1,6 @@
 (function (window) {
+    const FF = window.FranchiseForm = window.FranchiseForm || {};
+
     // Franchisee form state (separate from franchisor)
     const franchiseeState = {
         currentStep: 1,
@@ -12,7 +14,7 @@
         
         console.log('[Franchisee Steps] Validating step', currentStepToValidate, 'before moving to step', stepIndex);
         
-        if (!validateFranchiseeStep(currentStepToValidate)) {
+        if (!window.validateFranchiseeStep(currentStepToValidate)) {
             console.warn('[Franchisee Steps] Validation failed for step', currentStepToValidate);
             return;
         }
@@ -53,6 +55,7 @@
     window.franchiseePrevStep = function (stepIndex) {
         // stepIndex is the current step you're on, going back to stepIndex - 1
         const targetStep = stepIndex - 1;
+        if (targetStep < 1) return;
         
         console.log('[Franchisee Steps] Going back from step', stepIndex, 'to step', targetStep);
 
@@ -87,19 +90,53 @@
     };
 
     // Validate franchisee form step
-    function validateFranchiseeStep (stepIndex) {
+    window.validateFranchiseeStep = function (stepIndex) {
         const urlParams = new URLSearchParams(window.location.search);
         if (urlParams.get('mode') === 'preview' || urlParams.has('admin')) return true;
 
         const currentStepDiv = document.getElementById('franchisee-step-' + stepIndex);
         if (!currentStepDiv) return true;
 
-        const inputs = currentStepDiv.querySelectorAll('input[required], select[required], textarea[required]');
         let isValid = true;
         let firstInvalidField = null;
 
-        inputs.forEach((input) => {
-            // Use the existing validateSpecificField function for better error messages
+        // 1. Validate required radio button groups (if any)
+        const radioGroups = {};
+        currentStepDiv.querySelectorAll('input[type="radio"][required]').forEach((radio) => {
+            radioGroups[radio.name] = radioGroups[radio.name] || [];
+            radioGroups[radio.name].push(radio);
+        });
+
+        Object.keys(radioGroups).forEach((groupName) => {
+            const radios = radioGroups[groupName];
+            const isChecked = radios.some((r) => r.checked);
+            const firstRadio = radios[0];
+            const radioWrapper = firstRadio.closest('.radio-group-vertical') || firstRadio.closest('.radio-group');
+
+            if (!isChecked) {
+                isValid = false;
+                if (radioWrapper) radioWrapper.classList.add('is-invalid');
+                radios.forEach((r) => r.classList.add('is-invalid'));
+                if (typeof window.showErrorMsg === 'function') {
+                    window.showErrorMsg(firstRadio, 'Pilih salah satu opsi.');
+                }
+                if (!firstInvalidField) {
+                    firstInvalidField = firstRadio;
+                }
+            } else {
+                if (radioWrapper) radioWrapper.classList.remove('is-invalid');
+                radios.forEach((r) => r.classList.remove('is-invalid'));
+                if (typeof window.removeErrorMsg === 'function') {
+                    window.removeErrorMsg(firstRadio);
+                }
+            }
+        });
+
+        // 2. Validate non-radio required fields
+        const requiredInputs = currentStepDiv.querySelectorAll('input:not([type="radio"])[required], select[required], textarea[required]');
+        requiredInputs.forEach((input) => {
+            if (input.offsetParent === null) return;
+
             if (typeof window.validateSpecificField === 'function') {
                 const fieldValid = window.validateSpecificField(input);
                 if (!fieldValid) {
@@ -109,11 +146,12 @@
                     }
                 }
             } else {
-                // Fallback to basic HTML validation
                 if (!input.checkValidity()) {
-                    input.reportValidity();
                     isValid = false;
                     input.classList.add('is-invalid');
+                    if (typeof window.showErrorMsg === 'function') {
+                        window.showErrorMsg(input, 'Wajib diisi.');
+                    }
                     if (!firstInvalidField) {
                         firstInvalidField = input;
                     }
@@ -123,14 +161,33 @@
             }
         });
 
+        // 3. Validate filled optional fields that have formatting rules
+        const optionalInputs = currentStepDiv.querySelectorAll('input:not([type="radio"]):not([required]), select:not([required]), textarea:not([required])');
+        optionalInputs.forEach((input) => {
+            if (input.offsetParent === null) return;
+            if ((input.value || '').trim() !== '') {
+                if (typeof window.validateSpecificField === 'function') {
+                    const fieldValid = window.validateSpecificField(input);
+                    if (!fieldValid) {
+                        isValid = false;
+                        if (!firstInvalidField) {
+                            firstInvalidField = input;
+                        }
+                    }
+                }
+            }
+        });
+
         // Focus on first invalid field and scroll to it
         if (!isValid && firstInvalidField) {
-            firstInvalidField.focus();
+            try {
+                firstInvalidField.focus();
+            } catch (e) {}
             firstInvalidField.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
 
         return isValid;
-    }
+    };
 
     // Update progress bar for franchisee form
     function updateFranchiseeProgressBar () {
@@ -155,12 +212,28 @@
 
     // Restore saved step on page load
     function restoreFranchiseeStep () {
+        const fForm = document.getElementById('franchiseeForm');
+        if (fForm && typeof FF.restoreFranchiseeDraft === 'function') {
+            FF.restoreFranchiseeDraft(fForm);
+        }
+
         const savedStep = localStorage.getItem('franchisee_form_step');
         if (savedStep && parseInt(savedStep, 10) > 1) {
             const stepNum = parseInt(savedStep, 10);
             
-            // Hide step 1
+            // Check if Step 1 has required data; if empty, do not jump to step 2!
             const step1 = document.getElementById('franchisee-step-1');
+            const cityInput = fForm ? fForm.querySelector('input[name="city_origin"]') : null;
+            const waInput = fForm ? fForm.querySelector('input[name="whatsapp"]') : null;
+            const hasStep1Data = Boolean(cityInput && cityInput.value && waInput && waInput.value);
+
+            if (!hasStep1Data) {
+                localStorage.removeItem('franchisee_form_step');
+                franchiseeState.currentStep = 1;
+                return;
+            }
+
+            // Hide step 1
             if (step1) {
                 step1.classList.remove('active');
                 step1.style.display = 'none';

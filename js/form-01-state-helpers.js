@@ -15,6 +15,9 @@
         FRANCHISOR_DRAFT_KEY: 'franchisor_form_draft',
         FRANCHISOR_DRAFT_TTL_MS: 72 * 60 * 60 * 1000,
         FRANCHISOR_DRAFT_SCHEMA_VERSION: 2,
+        FRANCHISEE_DRAFT_KEY: 'franchisee_form_draft',
+        FRANCHISEE_DRAFT_TTL_MS: 72 * 60 * 60 * 1000,
+        FRANCHISEE_DRAFT_SCHEMA_VERSION: 1,
         COUNTRY_METADATA: [
             { name: 'Indonesia', iso2: 'ID', flag: '🇮🇩', dialCode: '+62', whatsappDigits: [9, 13] },
             { name: 'Malaysia', iso2: 'MY', flag: '🇲🇾', dialCode: '+60', whatsappDigits: [8, 10] },
@@ -290,6 +293,91 @@
                     node.checked = values.includes((node.value || '').toString());
                 } else if (node.tagName === 'SELECT' || node.tagName === 'TEXTAREA' || type === 'hidden' || type === 'text' || type === 'number' || type === 'email' || type === 'url' || type === 'tel') {
                     node.value = values[0] || '';
+                }
+            });
+        });
+
+        if (typeof FF.syncHakiVisibility === 'function') {
+            FF.syncHakiVisibility();
+        } else {
+            const hakiWrapper = document.getElementById('haki_number_wrapper');
+            const checkedHaki = form.querySelector('input[name="haki_status"]:checked');
+            if (hakiWrapper && checkedHaki) {
+                if (checkedHaki.value === 'registered' || checkedHaki.value === 'process') {
+                    hakiWrapper.classList.remove('d-none');
+                } else {
+                    hakiWrapper.classList.add('d-none');
+                }
+            }
+        }
+    };
+    FF.saveFranchiseeDraft = function (form) {
+        if (!form) return;
+        try {
+            const payload = {
+                fields: {},
+                saved_at: Date.now(),
+                schema_version: FF.constants.FRANCHISEE_DRAFT_SCHEMA_VERSION,
+                page_url: window.location ? (window.location.pathname + window.location.search) : ""
+            };
+            const fd = new FormData(form);
+
+            for (const [key, value] of fd.entries()) {
+                const text = (value || "").toString();
+                if (payload.fields[key] === undefined) {
+                    payload.fields[key] = text;
+                } else if (Array.isArray(payload.fields[key])) {
+                    payload.fields[key].push(text);
+                } else {
+                    payload.fields[key] = [payload.fields[key], text];
+                }
+            }
+
+            localStorage.setItem(FF.constants.FRANCHISEE_DRAFT_KEY, JSON.stringify(payload));
+        } catch (err) {
+            console.warn("[AutoSave] Failed to save franchisee draft:", err);
+        }
+    };
+
+    FF.getFranchiseeDraft = function () {
+        try {
+            const raw = localStorage.getItem(FF.constants.FRANCHISEE_DRAFT_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== "object" || !parsed.fields) return null;
+            const savedAt = Number(parsed.saved_at || 0);
+            if (!savedAt || (savedAt + FF.constants.FRANCHISEE_DRAFT_TTL_MS) < Date.now()) {
+                localStorage.removeItem(FF.constants.FRANCHISEE_DRAFT_KEY);
+                return null;
+            }
+            return parsed;
+        } catch (_) {
+            localStorage.removeItem(FF.constants.FRANCHISEE_DRAFT_KEY);
+            return null;
+        }
+    };
+
+    FF.clearFranchiseeDraft = function () {
+        localStorage.removeItem(FF.constants.FRANCHISEE_DRAFT_KEY);
+    };
+
+    FF.restoreFranchiseeDraft = function (form) {
+        if (!form) return;
+        const draft = FF.getFranchiseeDraft();
+        if (!draft || !draft.fields) return;
+
+        Object.entries(draft.fields).forEach(([name, val]) => {
+            const nodes = form.querySelectorAll(`[name="${name}"]`);
+            if (!nodes.length) return;
+
+            const values = Array.isArray(val) ? val.map(v => (v || "").toString()) : [(val || "").toString()];
+
+            nodes.forEach((node) => {
+                const type = (node.type || "").toLowerCase();
+                if (type === "checkbox" || type === "radio") {
+                    node.checked = values.includes((node.value || "").toString());
+                } else if (node.tagName === "SELECT" || node.tagName === "TEXTAREA" || type === "hidden" || type === "text" || type === "number" || type === "email" || type === "url" || type === "tel") {
+                    node.value = values[0] || "";
                 }
             });
         });

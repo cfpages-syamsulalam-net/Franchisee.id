@@ -14,6 +14,16 @@ document.addEventListener('DOMContentLoaded', function () {
     const hakiRadios = document.querySelectorAll('input[name="haki_status"]');
     const hakiWrapper = document.getElementById('haki_number_wrapper');
     if (hakiRadios.length > 0 && hakiWrapper) {
+        function syncHakiVisibility() {
+            const checkedRadio = document.querySelector('input[name="haki_status"]:checked');
+            if (checkedRadio && (checkedRadio.value === 'registered' || checkedRadio.value === 'process')) {
+                hakiWrapper.classList.remove('d-none');
+            } else {
+                hakiWrapper.classList.add('d-none');
+            }
+        }
+        FF.syncHakiVisibility = syncHakiVisibility;
+
         hakiRadios.forEach((radio) => {
             radio.addEventListener('change', function () {
                 const firstRadio = hakiRadios[0];
@@ -24,10 +34,8 @@ document.addEventListener('DOMContentLoaded', function () {
                     window.removeErrorMsg(firstRadio);
                 }
 
-                if (this.value === 'registered' || this.value === 'process') {
-                    hakiWrapper.classList.remove('d-none');
-                } else {
-                    hakiWrapper.classList.add('d-none');
+                syncHakiVisibility();
+                if (this.value !== 'registered' && this.value !== 'process') {
                     // Clear value when hidden
                     const hakiInput = hakiWrapper.querySelector('input[name="haki_number"]');
                     if (hakiInput) {
@@ -40,6 +48,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
             });
         });
+
+        // Sync initial state on page load (in case draft was restored)
+        syncHakiVisibility();
     }
 
     const savedStep = localStorage.getItem('franchise_form_step');

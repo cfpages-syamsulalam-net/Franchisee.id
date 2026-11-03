@@ -145,6 +145,14 @@ window.bindAutoFormatting = function() {
     document.querySelectorAll('input[name="whatsapp"]').forEach((input) => {
         input.addEventListener('blur', function() {
             if (this.value && this.value.trim() !== '') {
+                // Only format as Indonesian phone number if country_code is +62 or not specified
+                const form = this.closest('form');
+                const countryCodeInput = form ? form.querySelector('select[name="country_code"], input[name="country_code"]') : null;
+                const countryCode = countryCodeInput ? (countryCodeInput.value || '').trim() : '+62';
+                if (countryCode && countryCode !== '+62') {
+                    return; // Preserve international phone number formatting
+                }
+
                 const raw = this.value.trim();
                 const formatted = window.formatWhatsAppNumber(raw);
                 

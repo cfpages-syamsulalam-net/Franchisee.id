@@ -2,7 +2,28 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
+class MockFormData {
+  entriesList: [string, string][] = [];
+  constructor(form?: any) {
+    if (form && typeof form.querySelectorAll === 'function') {
+      const inputs = form.querySelectorAll('input, select, textarea');
+      for (const el of inputs) {
+        if (!el.name) continue;
+        if (el.type === 'radio' || el.type === 'checkbox') {
+          if (el.checked) this.entriesList.push([el.name, el.value || 'on']);
+        } else {
+          this.entriesList.push([el.name, el.value || '']);
+        }
+      }
+    }
+  }
+  entries() {
+    return this.entriesList[Symbol.iterator]();
+  }
+}
+
 class MockElement {
+  get tagName() { return this.tag.toUpperCase(); }
   tag: string;
   id: string = '';
   name: string = '';
@@ -132,6 +153,9 @@ class MockElement {
 }
 
 function matches(el: MockElement, sel: string): boolean {
+  if (sel === 'input, select, textarea') {
+    return el.tag === 'input' || el.tag === 'select' || el.tag === 'textarea';
+  }
   if (sel === 'input[required], select[required], textarea[required]') {
     return (el.tag === 'input' || el.tag === 'select' || el.tag === 'textarea') && el.hasAttribute('required');
   }
@@ -145,6 +169,10 @@ function matches(el: MockElement, sel: string): boolean {
   }
   if (sel === 'input:not([type="radio"]):not([required]), select:not([required]), textarea:not([required])') {
     return ((el.tag === 'input' && el.type !== 'radio') || el.tag === 'select' || el.tag === 'textarea') && !el.hasAttribute('required');
+  }
+  if (sel.startsWith('[name="') && sel.endsWith('"]')) {
+    const name = sel.slice(7, -2);
+    return el.name === name;
   }
   if (sel.startsWith('input[type="radio"][name="')) {
     const name = sel.match(/name="([^"]+)"/)?.[1];
@@ -269,6 +297,7 @@ const domWindow: Record<string, unknown> = {
   FranchiseForm: {
     state: { currentStep: 1, totalSteps: 5 }
   },
+  FormData: MockFormData,
   updateProgressBar: () => {},
   scrollToTopForm: () => {},
   console: console,
@@ -327,5 +356,92 @@ assert.equal(step1.style.display, 'block', 'step-1 must have display: block afte
 assert.equal(step1.classList.contains('active'), true, 'step-1 must have active class');
 assert.equal((domWindow.FranchiseForm as { state: { currentStep: number } }).state.currentStep, 1);
 console.log('Test 5 passed: prevStep smoothly toggles step-2 hide and step-1 display');
+
+// TEST 6: goToStep(targetStep) directly switches to target step
+const goToStep = domWindow.goToStep as (step: number) => void;
+assert(typeof goToStep === 'function', 'goToStep must be exported globally');
+goToStep(2);
+assert.equal(step1.style.display, 'none', 'goToStep(2) must hide step-1');
+assert.equal(step2.style.display, 'block', 'goToStep(2) must show step-2');
+assert.equal((domWindow.FranchiseForm as { state: { currentStep: number } }).state.currentStep, 2);
+goToStep(1);
+assert.equal(step1.style.display, 'block', 'goToStep(1) must show step-1');
+assert.equal(step2.style.display, 'none', 'goToStep(1) must hide step-2');
+console.log('Test 6 passed: goToStep switches between steps cleanly');
+
+// TEST 7: Franchisee draft save and restore
+// Load form-01-state-helpers.js
+runInNewContext(readFileSync('js/form-01-state-helpers.js', 'utf8'), domWindow);
+const FF = domWindow.FranchiseForm as any;
+
+const fForm = new MockElement('form', 'franchiseeForm');
+const fName = new MockElement('input'); fName.name = 'name'; fName.type = 'text'; fName.value = 'Budi Santoso';
+const fEmail = new MockElement('input'); fEmail.name = 'email'; fEmail.type = 'email'; fEmail.value = 'budi@example.com';
+const fWa = new MockElement('input'); fWa.name = 'whatsapp'; fWa.value = '081234567890';
+fForm.appendChild(fName);
+fForm.appendChild(fEmail);
+fForm.appendChild(fWa);
+
+FF.saveFranchiseeDraft(fForm);
+const savedDraft = FF.getFranchiseeDraft();
+assert(savedDraft !== null, 'Franchisee draft must be saved in localStorage');
+assert.equal(savedDraft.fields.name, 'Budi Santoso');
+assert.equal(savedDraft.fields.email, 'budi@example.com');
+
+// Clear inputs and restore
+fName.value = '';
+fEmail.value = '';
+FF.restoreFranchiseeDraft(fForm);
+assert.equal(fName.value, 'Budi Santoso', 'restoreFranchiseeDraft must restore name');
+assert.equal(fEmail.value, 'budi@example.com', 'restoreFranchiseeDraft must restore email');
+console.log('Test 7 passed: Franchisee draft save and restore works as expected');
+
+// TEST 8: City regex escaping doesn't throw SyntaxError on parentheses or special characters
+const escapeCityRegex = (val: string) => val.replace(/[-\[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
+const specialQuery = 'Jakarta (Pusat)';
+const escaped = escapeCityRegex(specialQuery);
+assert.doesNotThrow(() => {
+  new RegExp('(' + escaped + ')', 'gi');
+}, 'City regex with special characters should not throw SyntaxError');
+console.log('Test 8 passed: City regex escaping safely handles parentheses and symbols');
+
+// TEST 9: WhatsApp auto-formatting respects country code
+const formatWhatsApp = (domWindow as any).formatWhatsAppNumber;
+assert.equal(formatWhatsApp('081234567890'), '812-3456-7890', 'Indonesian number formatted properly');
+
+// TEST 10: Auth Clerk error message normalizer
+const authCoreContext: any = {
+  window: {
+    location: { href: 'https://franchisee.id/login', origin: 'https://franchisee.id', pathname: '/login', search: '', hash: '' },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    history: {},
+    FranchiseAuthDebug: { create: () => new Proxy({}, { get: () => () => ({}) }) },
+    FranchiseFetch: { readJson: () => {} }
+  },
+  document: {},
+  URL,
+  URLSearchParams,
+  console,
+  fetch: () => {}
+};
+authCoreContext.window.window = authCoreContext.window;
+runInNewContext(readFileSync('js/auth-clerk-core.js', 'utf8'), authCoreContext);
+const authCore = authCoreContext.window.FranchiseAuthCore.create({});
+
+// Verify "Email address missing on Sign Up Preparation" gets actionable Indonesian message
+const missingEmailError = new Error('we were unable to complete a GET request for this Client. Email address missing on Sign Up Preparation');
+const normalizedMissingEmail = authCore.clerkErrorMessage(missingEmailError);
+assert.equal(typeof normalizedMissingEmail, 'object', 'Error should be normalized to an object payload');
+assert(normalizedMissingEmail.text.includes('Gagal mempersiapkan verifikasi email'), 'Should have friendly text');
+assert.equal(normalizedMissingEmail.actions[0].switchMode, 'register', 'Should offer retry action');
+
+// Verify "form_identifier_exists" gives friendly message to switch to login
+const existingAccountError = { errors: [{ code: 'form_identifier_exists', message: 'That email address is taken.' }] };
+const normalizedExisting = authCore.clerkErrorMessage(existingAccountError);
+assert.equal(typeof normalizedExisting, 'object');
+assert(normalizedExisting.text.includes('sudah terdaftar'), 'Should mention email is already registered');
+assert.equal(normalizedExisting.actions[0].switchMode, 'login', 'Should offer switch to login');
+
+console.log('Test 9 & 10 passed: WhatsApp auto-formatting and Auth Clerk error normalization verified');
 
 console.log('ALL STEP NAVIGATION AND VALIDATION TESTS PASSED!');

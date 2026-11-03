@@ -39,7 +39,8 @@ Stateful flows that move rows, jobs, sessions, queues, or integrations between s
 - `FF.utils.*`: Shared helpers (`slugify`, URL/phone/address/contact/entity filters, clean brand-name normalizer).
 - `FF.buildSearchableClaimBrands(brands)`: Claim-search sanitizer/deduper.
 - `FF.saveClaimModeState/getClaimModeState/clearClaimModeState`: Claim context persistence with TTL.
-- `FF.saveFranchisorDraft/getFranchisorDraft/restoreFranchisorDraft/clearFranchisorDraft`: Draft persistence with TTL + visual feedback indicator, schema/page/claim-brand metadata, and stale-claim restore guard when the saved claim brand differs from the active claim brand.
+- `FF.saveFranchisorDraft/getFranchisorDraft/restoreFranchisorDraft/clearFranchisorDraft`: Draft persistence with TTL + visual feedback indicator, schema/page/claim-brand metadata, and stale-claim restore guard when the saved claim brand differs from the active claim brand. Restoring draft also triggers `FF.syncHakiVisibility()` if saved HAKI status is `registered` or `process`.
+- `FF.saveFranchiseeDraft/getFranchiseeDraft/restoreFranchiseeDraft/clearFranchiseeDraft`: Franchisee form draft persistence with schema versioning (`FRANCHISEE_DRAFT_SCHEMA_VERSION`), 7-day TTL (`FRANCHISEE_DRAFT_TTL_MS`), and visual save badge.
 
 ### File: `js/form-02-claim-workflow.js`
 *Claim-mode fetch/search/fill/reset behavior.*
@@ -53,12 +54,14 @@ Stateful flows that move rows, jobs, sessions, queues, or integrations between s
 - `window.openTab(tabName)`: Tab switch + animated segmented-control indicator positioning + revalidation + lazy claim data fetch.
 - `window.nextStep(stepIndex)`: Step-forward navigation with progress tracking, explicit `style.display` (`none`/`block`) step toggling, and detailed console logging.
 - `window.prevStep(stepIndex)`: Step-back navigation with progress tracking and explicit `style.display` step toggling.
+- `window.goToStep(targetStep)`: Direct step navigation (1–5) updating step state, progress bar, and localStorage.
 - `window.validateStep(stepIndex)`: In-DOM validation with `window.showErrorMsg`, required radio-group checking (`haki_status`), smooth scroll and auto-focus to `firstInvalidField`, and Step-2 Rp 0 modal verification. `?admin` and legacy `mode=preview` bypass step validation for admin QA navigation only.
 
 ### File: `js/form-04-calculation-city.js`
 *BEP calculation + minimum-capital + city autocomplete.*
 - `window.updateMinCapital()`: Recomputes minimum package capital and triggers BEP refresh.
 - `FF.loadCitiesData()`: Loads city JSON from local `/json` then remote fallback.
+- `escapeCityRegex(value)`: Sanitizes query string to prevent regex `SyntaxError` when filtering city names.
 - `FF.initCityAutocomplete()`: City suggestion rendering and input binding.
 - `FF.initCalculationAndCity()`: Boots calc listeners + city loader.
 
@@ -79,7 +82,9 @@ Stateful flows that move rows, jobs, sessions, queues, or integrations between s
 - `FF.startPeriodicAutoSave(form)`: Periodic safety-net save every 5 seconds.
 - `FF.stopPeriodicAutoSave()`: Clears all auto-save timers.
 - `FF.bindLiveValidation(form)`: Live input/select validation hooks (`blur`/`input`/`change`).
-- `FF.submitToCloudflare(formElement, type)`: Unified submit pipeline (handles claim routing + WA normalization), requires `window.FranchiseAuth` to attach a Clerk bearer token before posting to `/form-submit`, shows inline/SweetAlert CTA feedback instead of browser alerts, and redirects to a safe `next` URL after successful completion when present.
+- `fForm.noValidate = true` and `lForm.noValidate = true`: Prevents native browser validation on hidden step inputs from halting submission.
+- Multi-step validation: Checks earlier steps and auto-navigates back to the earliest invalid step (`window.franchiseePrevStep(2)` or `window.goToStep(step)`) with in-DOM error rendering.
+- `FF.submitToCloudflare(formElement, type)`: Unified submit pipeline (handles claim routing + WA normalization), requires `window.FranchiseAuth` to attach a Clerk bearer token before posting to `/form-submit`, clears franchisee drafts upon success, shows inline/SweetAlert CTA feedback instead of browser alerts, renders API `fieldErrors` in-DOM, and redirects to a safe `next` URL after successful completion when present.
 - `FF.ensureSubmitFeedback()` / `FF.setSubmitFeedback()` / `FF.showSubmitModal()`: Render public form submission feedback with clear recovery CTAs.
 - `FF.submissionActionFromError()` / `FF.formSuccessNextUrl()` / `FF.withCurrentNext()`: Convert known blocked states into direct action links and preserve the user's return destination.
 - `FF.initFormSubmission()`: Attaches submit listeners, draft persistence hooks, and aggressive auto-save triggers (input, change, step navigation, visibility change, beforeunload, tab switch).
@@ -105,9 +110,9 @@ Stateful flows that move rows, jobs, sessions, queues, or integrations between s
 - `franchiseeState`: Local state for franchisee form (currentStep, totalSteps).
 - `window.franchiseeNextStep(stepIndex)`: Navigate to next step with validation.
 - `window.franchiseePrevStep(stepIndex)`: Navigate to previous step.
-- `validateFranchiseeStep(stepIndex)`: Per-step required field validation. `?admin` and legacy `mode=preview` bypass step validation for admin QA navigation only.
+- `window.validateFranchiseeStep(stepIndex)`: Globally exported per-step required field validation checking radio-groups, visible required fields, optional formatted fields, rendering in-DOM `.validation-error-msg` spans, and auto-scrolling to the first invalid field. `?admin` and legacy `mode=preview` bypass step validation for admin QA navigation only.
 - `updateFranchiseeProgressBar()`: Updates step indicators and progress bar.
-- `restoreFranchiseeStep()`: Restores saved step from localStorage on page load.
+- `restoreFranchiseeStep()`: Restores draft first; if required Step 1 fields are missing, resets step to Step 1 rather than leaving user stranded on Step 2.
 
 ### File: `js/form-09-test-data-generator.js`
 *Dev mode test data generator with FAB UI (visible only when `?dev=1`).*
@@ -165,7 +170,7 @@ Stateful flows that move rows, jobs, sessions, queues, or integrations between s
 - `Auth.syncUser(role)`: Calls `/auth-sync` to map Clerk users into D1, apply pending email grants, and optionally assign explicit or pending self-selectable `franchisee`/`franchisor` roles. Uses `window.FranchiseFetch.readJson()` so empty 405/non-JSON responses show an actionable auth message instead of a parser exception.
 - `Auth.getAuthHeaders()`: Also syncs a pending public OAuth registration role from `sessionStorage` before protected form submissions use the bearer token.
 - `handleOAuthRedirectIfNeeded(clerk)` / `navigateAfterOAuth(target)`: Detects Clerk OAuth callback query/hash parameters or the dedicated `/sso-callback/` route itself, intercepts `__clerk_status=expired` before Clerk's redirect handler can show raw unsupported-state errors, calls `clerk.handleRedirectCallback()` for valid callbacks, falls back to shared created-session activation with `__clerk_created_session` when needed, refreshes Clerk resources, clears pending destination state, and either removes callback params in place or navigates to the saved completion URL before protected dashboard/form token checks continue.
-- `clerkErrorMessage(error)`: Normalizes Clerk API/browser errors, including expired Google OAuth callback messages, into actionable Indonesian UI copy.
+- `clerkErrorMessage(error)`: Normalizes Clerk API/browser errors, including expired Google OAuth callback messages and "Email address missing on Sign Up Preparation" GET failure (`form_identifier_exists`, `form_identifier_not_found`, `form_password_incorrect`, `form_password_length_too_short`, `form_password_pwned`, `form_code_incorrect`, `verification_expired`, `too_many_requests`), into actionable Indonesian UI copy with recovery action CTAs.
 
 ### File: `js/auth-clerk.js`
 *Custom ClerkJS auth page facade using existing site CSS.*
@@ -176,7 +181,7 @@ Stateful flows that move rows, jobs, sessions, queues, or integrations between s
 - `showMessage(root, message, type)`: Renders plain or structured auth messages with optional hint text and CTA buttons/links, including panel switches for register/reset recovery.
 - `renderSessionState(root)`: Shows a logged-in status for public users and hides auth forms, while admin/staff users keep the forms visible for manual auth UI inspection; errors use the shared Clerk normalizer instead of raw browser messages.
 - `switchMode(root, mode)` / `normalizeAuthMode()`: Switches login/register/recovery/verification panels, updates tab active state, and keeps inactive panels hidden with matching `aria-hidden` state.
-- `handleLogin()` / `handleRegister()` / `handleVerification()`: Custom email/password Clerk flows without Clerk prebuilt UI; public registration redirects to `/daftar/?role=...&continue=1` after account creation.
+- `handleLogin()` / `handleRegister()` / `handleVerification()`: Custom email/password Clerk flows without Clerk prebuilt UI; `handleRegister` pre-validates email format and password length, invokes `prepareEmailAddressVerification` directly on the returned `signUp` object with catch handling for auto-prepared states, preserving `Auth.currentSignUp`; `handleVerification` validates code presence against `Auth.currentSignUp || clerk.client?.signUp`; public registration redirects to `/daftar/?role=...&continue=1` after account creation.
 - `handleForgotPassword()` / `handleResetPassword()`: Sends Clerk reset-password email codes, shows a direct "Masukkan kode" recovery CTA, verifies the code, saves the new password, activates the resulting session, and returns to the normal next URL.
 - `handleOAuth(root, button)`: Starts Clerk Google OAuth sign-in/sign-up with `/sso-callback/` as the dedicated Clerk callback route; public registration requires selected `franchisee`/`franchisor` role and stores the role-specific `/daftar` completion destination until OAuth completion.
 

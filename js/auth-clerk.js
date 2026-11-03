@@ -341,25 +341,52 @@
     try {
       const clerk = await initClerk();
       const data = formData(form);
-      Auth.pendingRole = data.role;
-      setPendingRole(data.role);
-      setPendingNext(registrationNextUrl(data.role));
+      const email = String(data.email || "").trim().toLowerCase();
+      const password = String(data.password || "");
+      const role = data.role || "franchisee";
+
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new Error("Silakan masukkan alamat email yang valid untuk membuat akun.");
+      }
+      if (password.length < 8) {
+        throw new Error("Password minimal 8 karakter.");
+      }
+
+      Auth.pendingRole = role;
+      setPendingRole(role);
+      setPendingNext(registrationNextUrl(role));
+
       const signUp = await clerk.client.signUp.create({
-        emailAddress: data.email,
-        password: data.password,
-        unsafeMetadata: { requested_role: data.role },
+        emailAddress: email,
+        password: password,
+        unsafeMetadata: { requested_role: role },
       });
+      Auth.currentSignUp = signUp;
 
       if (signUp.status === "complete" && signUp.createdSessionId) {
-        await finishRegistration(root, clerk, signUp.createdSessionId, data.role);
+        await finishRegistration(root, clerk, signUp.createdSessionId, role);
         return;
       }
 
-      await clerk.client.signUp.prepareEmailAddressVerification({ strategy: "email_code" });
+      // Check if email verification is needed and prepare it safely
+      try {
+        if (typeof signUp.prepareEmailAddressVerification === "function") {
+          await signUp.prepareEmailAddressVerification({ strategy: "email_code" });
+        } else if (clerk.client?.signUp && typeof clerk.client.signUp.prepareEmailAddressVerification === "function") {
+          await clerk.client.signUp.prepareEmailAddressVerification({ strategy: "email_code" });
+        }
+      } catch (prepError) {
+        // If email verification was already prepared/sent by Clerk on creation, don't abort
+        console.warn("[FranchiseAuth] Email verification preparation notice:", prepError);
+        if (signUp.status !== "missing_requirements") {
+          throw prepError;
+        }
+      }
+
       switchMode(root, "verify");
       showMessage(root, {
-        text: "Kode verifikasi sudah dikirim ke email Anda.",
-        hint: "Masukkan kode dari email di form verifikasi ini untuk menyelesaikan pembuatan akun.",
+        text: "Kode verifikasi sudah dikirim ke email " + email + ".",
+        hint: "Masukkan 6 digit kode dari email di form verifikasi ini untuk menyelesaikan pembuatan akun.",
       }, "success");
     } catch (error) {
       showMessage(root, clerkErrorMessage(error), "error");
@@ -374,9 +401,19 @@
     try {
       const clerk = await initClerk();
       const data = formData(form);
-      const result = await clerk.client.signUp.attemptEmailAddressVerification({ code: data.code });
+      const code = String(data.code || "").trim();
+      if (!code) {
+        throw new Error("Masukkan kode verifikasi 6 digit yang dikirim ke email Anda.");
+      }
+
+      const activeSignUp = Auth.currentSignUp || clerk.client?.signUp;
+      if (!activeSignUp || typeof activeSignUp.attemptEmailAddressVerification !== "function") {
+        throw new Error("Sesi verifikasi tidak ditemukan. Silakan muat ulang halaman dan coba daftar kembali.");
+      }
+
+      const result = await activeSignUp.attemptEmailAddressVerification({ code: code });
       if (result.status !== "complete" || !result.createdSessionId) {
-        throw new Error("Kode verifikasi belum valid.");
+        throw new Error("Kode verifikasi belum valid. Silakan periksa kembali email Anda.");
       }
       await finishRegistration(root, clerk, result.createdSessionId, Auth.pendingRole || "franchisee");
     } catch (error) {

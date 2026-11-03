@@ -3,6 +3,7 @@
 Last updated: 2026-07-18 02:35 (Asia/Jakarta)
 
 ## Persistent Rules
+- **Immediate Live Deployment Upon Fix**: Always commit and push code immediately upon completing and validating a fix/repair without delay so that users directly experience and test the fix on the live site. Never hold back validated bug fixes or wait for subsequent batch prompts to deploy.
 - Every file create/update/delete in this repository must be recorded in `CHANGELOG.md` in the same work session.
 - Keep `CODEBASE.md` current whenever relevant files, functions, data contracts, routes, generated assets, or backend responsibilities change. Treat stale codebase maps as a project risk.
 - Keep high-level migration decisions in `docs/architecture/TECH_STACK_DECISIONS.md`; do not duplicate long strategy notes across model-specific docs.

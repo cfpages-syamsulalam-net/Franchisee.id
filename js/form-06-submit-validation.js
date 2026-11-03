@@ -154,6 +154,8 @@
                     localStorage.removeItem('franchise_form_step');
                     localStorage.removeItem('franchise_form_autosave');
                     localStorage.removeItem('franchisee_form_step'); // Reset franchisee to Step 1
+                    localStorage.removeItem('franchisee_form_draft');
+                    if (typeof FF.clearFranchiseeDraft === 'function') FF.clearFranchiseeDraft();
                     FF.clearClaimModeState();
                     FF.clearFranchisorDraft();
                     window.location.href = nextTarget;
@@ -163,7 +165,25 @@
                     FF.renderExistingBrandNotice(result.matches || []);
                     document.getElementById('franchisor-brand-name')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 }
-                throw Object.assign(new Error(result.message || result.error || 'Data belum bisa disimpan.'), {
+                let errorMsg = result.message || result.error || 'Data belum bisa disimpan.';
+                                if (result.details && result.details.fieldErrors) {
+                                    const errEntries = Object.entries(result.details.fieldErrors);
+                                    if (errEntries.length > 0) {
+                                        const detailsText = errEntries
+                                            .map(([field, errs]) => `${field}: ${Array.isArray(errs) ? errs.join(', ') : errs}`)
+                                            .join('; ');
+                                        errorMsg = `${errorMsg} (${detailsText})`;
+                
+                                        errEntries.forEach(([fieldName, errs]) => {
+                                            const fieldEl = formElement.querySelector(`[name="${fieldName}"]`);
+                                            if (fieldEl && typeof window.showErrorMsg === 'function') {
+                                                fieldEl.classList.add('is-invalid');
+                                                window.showErrorMsg(fieldEl, Array.isArray(errs) ? errs[0] : String(errs));
+                                            }
+                                        });
+                                    }
+                                }
+                                throw Object.assign(new Error(errorMsg), {
                     action_url: result.action_url,
                     action_label: result.action_label,
                     action_hint: result.action_hint
@@ -279,17 +299,41 @@
         const fForm = document.getElementById('franchiseeForm');
         const lForm = document.getElementById('franchiseListingForm');
 
-        if (fForm) FF.bindLiveValidation(fForm);
-        if (lForm) FF.bindLiveValidation(lForm);
-
         if (fForm) {
+            fForm.noValidate = true;
+            FF.bindLiveValidation(fForm);
+            if (typeof FF.restoreFranchiseeDraft === 'function') {
+                FF.restoreFranchiseeDraft(fForm);
+            }
+
+            const debouncedFranchiseeSave = () => {
+                if (typeof FF.saveFranchiseeDraft === 'function') {
+                    FF.saveFranchiseeDraft(fForm);
+                }
+            };
+            fForm.addEventListener('input', debouncedFranchiseeSave);
+            fForm.addEventListener('change', debouncedFranchiseeSave);
+
             fForm.addEventListener('submit', function (e) {
                 e.preventDefault();
+                if (typeof window.validateFranchiseeStep === 'function') {
+                    if (!window.validateFranchiseeStep(1)) {
+                        if (typeof window.franchiseePrevStep === 'function') {
+                            window.franchiseePrevStep(2);
+                        }
+                        return;
+                    }
+                    if (!window.validateFranchiseeStep(2)) {
+                        return;
+                    }
+                }
                 FF.submitToCloudflare(this, 'FRANCHISEE');
             });
         }
 
         if (lForm) {
+            lForm.noValidate = true;
+            FF.bindLiveValidation(lForm);
             // Restore saved draft on page load
             FF.restoreFranchisorDraft(lForm);
             
@@ -346,6 +390,16 @@
             // Form submission clears all auto-save data
             lForm.addEventListener('submit', function (e) {
                 e.preventDefault();
+                if (typeof window.validateStep === 'function') {
+                    for (let step = 1; step <= 5; step++) {
+                        if (!window.validateStep(step)) {
+                            if (typeof window.goToStep === 'function') {
+                                window.goToStep(step);
+                            }
+                            return;
+                        }
+                    }
+                }
                 FF.stopPeriodicAutoSave(); // Stop auto-save on submit
                 FF.submitToCloudflare(this, 'FRANCHISOR');
             });

@@ -535,11 +535,69 @@
 
     function clerkErrorMessage(error) {
       const apiError = error?.errors?.[0];
+      const code = String(apiError?.code || error?.code || "").toLowerCase();
       const raw = apiError?.longMessage || apiError?.message || error?.message || String(error || "");
-      if (isExpiredClerkStatus(apiError?.code) || isExpiredClerkStatus(apiError?.meta?.paramName) || isExpiredClerkError(raw)) {
+      const paramName = String(apiError?.meta?.paramName || "").toLowerCase();
+
+      if (isExpiredClerkStatus(code) || isExpiredClerkStatus(paramName) || isExpiredClerkError(raw)) {
         return expiredOAuthMessage();
       }
-      return raw || "Proses autentikasi gagal.";
+
+      // Check specific error codes and common patterns
+      if (code === "form_identifier_exists" || /email.*already.*taken|email.*exists|already registered/i.test(raw)) {
+        return {
+          text: "Email ini sudah terdaftar sebagai akun Franchisee.id.",
+          hint: "Silakan gunakan tab Masuk dengan password Anda atau masuk menggunakan Google.",
+          actions: [{ label: "Masuk ke Akun", switchMode: "login" }]
+        };
+      }
+
+      if (code === "form_identifier_not_found" || /account.*not.*found|identifier.*not.*found/i.test(raw)) {
+        return {
+          text: "Email belum terdaftar di sistem.",
+          hint: "Silakan buat akun baru terlebih dahulu atau gunakan Masuk dengan Google.",
+          actions: [{ label: "Buat Akun Baru", switchMode: "register" }]
+        };
+      }
+
+      if (code === "form_password_incorrect" || /password.*incorrect|invalid password/i.test(raw)) {
+        return {
+          text: "Password yang Anda masukkan salah.",
+          hint: "Silakan periksa kembali penulisan huruf besar/kecil atau gunakan Atur Ulang Password jika lupa.",
+          actions: [{ label: "Lupa Password?", switchMode: "forgot-password" }]
+        };
+      }
+
+      if (code === "form_password_pwned" || /pwned|compromised/i.test(raw)) {
+        return "Password ini terlalu umum atau pernah terdeteksi bocor di internet. Demi keamanan akun Anda, silakan gunakan kombinasi password yang lebih aman.";
+      }
+
+      if (code === "form_password_length_too_short" || /password.*short|at least 8/i.test(raw)) {
+        return "Password minimal 8 karakter.";
+      }
+
+      if (code === "form_code_incorrect" || /verification code.*incorrect|invalid code/i.test(raw)) {
+        return "Kode verifikasi tidak cocok. Silakan periksa kembali 6 digit kode yang dikirim ke email Anda.";
+      }
+
+      if (code === "verification_expired" || code === "code_expired" || /verification.*expired/i.test(raw)) {
+        return "Kode verifikasi sudah kedaluwarsa. Silakan minta kode baru dengan mendaftar kembali.";
+      }
+
+      if (code === "too_many_requests" || /too many requests|rate limit/i.test(raw)) {
+        return "Terlalu banyak percobaan dalam waktu singkat. Mohon tunggu 1–2 menit sebelum mencoba kembali.";
+      }
+
+      // Specific handling for "Email address missing on Sign Up Preparation" / GET request failure
+      if (/email address missing/i.test(raw) || /sign up preparation/i.test(raw) || /unable to complete.*get request/i.test(raw)) {
+        return {
+          text: "Gagal mempersiapkan verifikasi email untuk pendaftaran akun.",
+          hint: "Pastikan alamat email sudah diisi dengan benar dan lengkap, lalu coba klik 'Buat Akun' kembali.",
+          actions: [{ label: "Coba Daftar Lagi", switchMode: "register" }]
+        };
+      }
+
+      return raw || "Proses autentikasi gagal. Silakan coba lagi.";
     }
 
     function isExpiredClerkStatus(value) {
