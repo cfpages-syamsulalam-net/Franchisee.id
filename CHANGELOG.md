@@ -1,3 +1,13 @@
+## 2026-11-03 — Fix Franchisor Form Step 1 Navigation & Silent Validation Blockers
+
+- **Explicit Step Visibility Display Toggling (`js/form-03-navigation-steps.js`, `js/form-07-init.js`, `daftar/index.html`):** Resolved defect where Franchisor step navigation `nextStep()` / `prevStep()` failed to progress from Step 1 due to `#step-2..5` having hardcoded inline `style="display:none;"` while `nextStep()` previously only toggled `.active` class. Updated `nextStep()` and `prevStep()` to explicitly toggle `style.display = 'none'` on current step and `style.display = 'block'` on target step. Added `.form-step` class to Franchisor steps in `daftar/index.html` to align with `02-layout-tabs-steps.css`. Updated `savedStep` restore logic in `form-07-init.js` to set `style.display` accordingly.
+- **In-DOM Error Messaging & Radio Validation (`js/form-utils.js`, `js/form-03-navigation-steps.js`, `css/form-franchise/03-form-core.css`):**
+  - Updated `window.validateStep()` to render visible in-DOM error messages (`.validation-error-msg`) via `window.showErrorMsg()` instead of relying exclusively on browser native tooltips (which dismissed each other in synchronous iteration) or silent `.is-invalid` class additions.
+  - Added full support for required radio button groups (such as `haki_status` in Step 1) in both `validateStep()` and `validateSpecificField()`, displaying "Pilih salah satu status HAKI." and highlighting `.radio-group-vertical` / `.radio-custom` with red borders (`.is-invalid`).
+  - Added smooth scrolling and auto-focus to `firstInvalidField` upon validation rejection so users immediately see which field needs attention.
+  - Fixed `window.showErrorMsg()` to safely position error messages after radio groups and avoid `DOMException` when `.helper-text-bottom` is nested inside sub-wrappers (e.g. `#haki_number_wrapper`).
+- **Regression Suite & Tooling (`scripts/check-step-navigation.ts`, `package.json`):** Added automated unit regression test `scripts/check-step-navigation.ts` wired to `pnpm run step-navigation:check`, verifying missing required fields, radio error rendering without DOM exceptions, valid progression, and forward/backward step display toggling.
+
 ## 2026-10-08 — UI/UX Styling Overhaul: Tooltip Typography, Save Button Contrast, Icon Badges & Navbar Deduplication
 
 - **Tooltip Typography De-bolding:** Updated `.fr-tooltip` in `css/shared-tooltip.css` and inlined card styles to `font-weight: 400 !important; font-size: 12px; line-height: 1.45;` with slate `#1e293b` background, soft borders, and gentle letter-spacing (`0.01em`). Boldness is restricted to semantic `strong`/`b` elements, eliminating visual overbearing on descriptive explainers.

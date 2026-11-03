@@ -202,11 +202,20 @@ window.flashHighlight = function(element) {
 window.showErrorMsg = function(inputField, msg) {
     window.removeErrorMsg(inputField);
     const parent = inputField.closest('.input-col') || inputField.parentElement;
+    if (!parent) return;
     const msgDiv = document.createElement('div');
     msgDiv.className = 'validation-error-msg';
     msgDiv.innerText = msg;
-    if (parent.querySelector('.helper-text-bottom')) {
-        parent.insertBefore(msgDiv, parent.querySelector('.helper-text-bottom'));
+
+    const radioGroup = inputField.closest('.radio-group-vertical') || inputField.closest('.radio-group');
+    if (radioGroup && radioGroup.parentNode === parent) {
+        radioGroup.insertAdjacentElement('afterend', msgDiv);
+        return;
+    }
+
+    const helper = Array.from(parent.children).find(child => child.classList && child.classList.contains('helper-text-bottom'));
+    if (helper) {
+        parent.insertBefore(msgDiv, helper);
     } else {
         parent.appendChild(msgDiv);
     }
@@ -215,18 +224,42 @@ window.showErrorMsg = function(inputField, msg) {
 window.removeErrorMsg = function(inputField) {
     const parent = inputField.closest('.input-col') || inputField.parentElement;
     if(parent) {
-        const existingMsg = parent.querySelector('.validation-error-msg');
-        if (existingMsg) existingMsg.remove();
+        const existingMsgs = parent.querySelectorAll('.validation-error-msg');
+        existingMsgs.forEach(msg => msg.remove());
     }
 }
 
 window.validateSpecificField = function(field) {
-    if (field.offsetParent === null) return;
+    const isRadio = field.type === 'radio';
+    const checkEl = isRadio ? (field.closest('.radio-group-vertical') || field.closest('.radio-group') || field) : field;
+    if (checkEl.offsetParent === null) return true;
 
     let isValid = true;
     let errorMsg = "";
-    const val = field.value.trim();
     const name = field.name;
+
+    if (isRadio) {
+        const form = field.closest('form') || document;
+        const radios = form.querySelectorAll('input[type="radio"][name="' + field.name + '"]');
+        const isChecked = Array.from(radios).some(r => r.checked);
+        const radioGroup = field.closest('.radio-group-vertical') || field.closest('.radio-group');
+
+        if (field.hasAttribute('required') && !isChecked) {
+            isValid = false;
+            errorMsg = name === 'haki_status' ? "Pilih salah satu status HAKI." : "Pilih salah satu opsi.";
+            if (radioGroup) radioGroup.classList.add('is-invalid');
+            radios.forEach(r => r.classList.add('is-invalid'));
+            window.showErrorMsg(field, errorMsg);
+            return false;
+        } else {
+            if (radioGroup) radioGroup.classList.remove('is-invalid');
+            radios.forEach(r => r.classList.remove('is-invalid'));
+            window.removeErrorMsg(field);
+            return true;
+        }
+    }
+
+    const val = field.value.trim();
 
     if (!field.hasAttribute('required') && val === '') {
         field.classList.remove('is-valid', 'is-invalid');

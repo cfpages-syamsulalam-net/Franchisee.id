@@ -58,7 +58,10 @@
         }
         
         const currentEl = document.getElementById('step-' + stepIndex);
-        if (currentEl) currentEl.classList.remove('active');
+        if (currentEl) {
+            currentEl.classList.remove('active');
+            currentEl.style.display = 'none';
+        }
 
         S.currentStep = stepIndex + 1;
         console.log('[Navigation] Moving to step', S.currentStep);
@@ -66,6 +69,7 @@
         const nextEl = document.getElementById('step-' + S.currentStep);
         if (nextEl) {
             nextEl.classList.add('active');
+            nextEl.style.display = 'block';
             console.log('[Navigation] Step', S.currentStep, 'is now visible');
         } else {
             console.error('[Navigation] Step', S.currentStep, 'element not found!');
@@ -78,11 +82,17 @@
 
     window.prevStep = function (stepIndex) {
         const currentEl = document.getElementById('step-' + stepIndex);
-        if (currentEl) currentEl.classList.remove('active');
+        if (currentEl) {
+            currentEl.classList.remove('active');
+            currentEl.style.display = 'none';
+        }
 
         S.currentStep = stepIndex - 1;
         const prevEl = document.getElementById('step-' + S.currentStep);
-        if (prevEl) prevEl.classList.add('active');
+        if (prevEl) {
+            prevEl.classList.add('active');
+            prevEl.style.display = 'block';
+        }
 
         window.updateProgressBar(S.currentStep, S.totalSteps);
         localStorage.setItem('franchise_form_step', String(S.currentStep));
@@ -99,22 +109,96 @@
             return true;
         }
 
-        const inputs = currentStepDiv.querySelectorAll('input[required], select[required], textarea[required]');
         let isValid = true;
-        const invalidFields = [];
+        let firstInvalidField = null;
 
-        inputs.forEach((input) => {
-            if (!input.checkValidity()) {
-                input.reportValidity();
+        // 1. Validate required radio button groups (e.g. haki_status)
+        const radioGroups = {};
+        currentStepDiv.querySelectorAll('input[type="radio"][required]').forEach((radio) => {
+            radioGroups[radio.name] = radioGroups[radio.name] || [];
+            radioGroups[radio.name].push(radio);
+        });
+
+        Object.keys(radioGroups).forEach((groupName) => {
+            const radios = radioGroups[groupName];
+            const isChecked = radios.some((r) => r.checked);
+            const firstRadio = radios[0];
+            const radioWrapper = firstRadio.closest('.radio-group-vertical') || firstRadio.closest('.radio-group');
+
+            if (!isChecked) {
                 isValid = false;
-                input.classList.add('is-invalid');
-                invalidFields.push(input.name || input.id || 'unknown');
-                console.warn('[Navigation] Invalid field:', input.name || input.id, 'Value:', input.value);
+                if (radioWrapper) radioWrapper.classList.add('is-invalid');
+                radios.forEach((r) => r.classList.add('is-invalid'));
+                if (typeof window.showErrorMsg === 'function') {
+                    const msg = groupName === 'haki_status' ? 'Pilih salah satu status HAKI.' : 'Pilih salah satu opsi.';
+                    window.showErrorMsg(firstRadio, msg);
+                }
+                if (!firstInvalidField) {
+                    firstInvalidField = firstRadio;
+                }
+            } else {
+                if (radioWrapper) radioWrapper.classList.remove('is-invalid');
+                radios.forEach((r) => r.classList.remove('is-invalid'));
+                if (typeof window.removeErrorMsg === 'function') {
+                    window.removeErrorMsg(firstRadio);
+                }
+            }
+        });
+
+        // 2. Validate non-radio required fields
+        const requiredInputs = currentStepDiv.querySelectorAll('input:not([type="radio"])[required], select[required], textarea[required]');
+        requiredInputs.forEach((input) => {
+            if (input.offsetParent === null) return;
+
+            if (typeof window.validateSpecificField === 'function') {
+                const fieldValid = window.validateSpecificField(input);
+                if (!fieldValid) {
+                    isValid = false;
+                    if (!firstInvalidField) {
+                        firstInvalidField = input;
+                    }
+                }
+            } else {
+                if (!input.checkValidity()) {
+                    isValid = false;
+                    input.classList.add('is-invalid');
+                    if (typeof window.showErrorMsg === 'function') {
+                        window.showErrorMsg(input, 'Wajib diisi.');
+                    }
+                    if (!firstInvalidField) {
+                        firstInvalidField = input;
+                    }
+                } else {
+                    input.classList.remove('is-invalid');
+                }
+            }
+        });
+
+        // 3. Validate filled optional fields that have formatting rules (e.g. haki_number, nib_number)
+        const optionalInputs = currentStepDiv.querySelectorAll('input:not([type="radio"]):not([required]), select:not([required]), textarea:not([required])');
+        optionalInputs.forEach((input) => {
+            if (input.offsetParent === null) return;
+            if ((input.value || '').trim() !== '') {
+                if (typeof window.validateSpecificField === 'function') {
+                    const fieldValid = window.validateSpecificField(input);
+                    if (!fieldValid) {
+                        isValid = false;
+                        if (!firstInvalidField) {
+                            firstInvalidField = input;
+                        }
+                    }
+                }
             }
         });
 
         if (!isValid) {
-            console.error('[Navigation] Validation failed for step', stepIndex, '- Invalid fields:', invalidFields);
+            console.warn('[Navigation] Validation failed for step', stepIndex);
+            if (firstInvalidField) {
+                try {
+                    firstInvalidField.focus();
+                } catch (e) {}
+                firstInvalidField.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
             return false;
         }
 

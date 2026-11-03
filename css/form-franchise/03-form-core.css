@@ -61,6 +61,12 @@
     background-size: calc(0.75em + 0.375rem) calc(0.75em + 0.375rem);
 }
 
+.radio-group-vertical.is-invalid .radio-custom,
+.radio-custom.is-invalid {
+    border-color: #dc3545 !important;
+    background-color: #fff8f8;
+}
+
 /* 3. Pesan Error Text */
 .validation-error-msg {
     width: 100%;

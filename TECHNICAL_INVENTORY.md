@@ -51,9 +51,9 @@ Stateful flows that move rows, jobs, sessions, queues, or integrations between s
 ### File: `js/form-03-navigation-steps.js`
 *Tab and step navigation wiring + debug logging.*
 - `window.openTab(tabName)`: Tab switch + animated segmented-control indicator positioning + revalidation + lazy claim data fetch.
-- `window.nextStep(stepIndex)`: Step-forward navigation with progress tracking + **detailed console logging** (step index, state.currentStep, validation result, target visibility).
-- `window.prevStep(stepIndex)`: Step-back navigation with progress tracking.
-- `window.validateStep(stepIndex)`: Required-field and Rp 0 warning validation + **debug output** (invalid field names, values, validation pass/fail status). The franchisor Step 2 modal warning treats `min_capital` / `total_investment_value` as the baseline answer, so optional fee-breakdown fields can remain blank without triggering a false zero-modal warning. `?admin` and legacy `mode=preview` bypass step validation for admin QA navigation only.
+- `window.nextStep(stepIndex)`: Step-forward navigation with progress tracking, explicit `style.display` (`none`/`block`) step toggling, and detailed console logging.
+- `window.prevStep(stepIndex)`: Step-back navigation with progress tracking and explicit `style.display` step toggling.
+- `window.validateStep(stepIndex)`: In-DOM validation with `window.showErrorMsg`, required radio-group checking (`haki_status`), smooth scroll and auto-focus to `firstInvalidField`, and Step-2 Rp 0 modal verification. `?admin` and legacy `mode=preview` bypass step validation for admin QA navigation only.
 
 ### File: `js/form-04-calculation-city.js`
 *BEP calculation + minimum-capital + city autocomplete.*

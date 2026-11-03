@@ -16,13 +16,27 @@ document.addEventListener('DOMContentLoaded', function () {
     if (hakiRadios.length > 0 && hakiWrapper) {
         hakiRadios.forEach((radio) => {
             radio.addEventListener('change', function () {
+                const firstRadio = hakiRadios[0];
+                const radioWrap = firstRadio.closest('.radio-group-vertical') || firstRadio.closest('.radio-group');
+                if (radioWrap) radioWrap.classList.remove('is-invalid');
+                hakiRadios.forEach((r) => r.classList.remove('is-invalid'));
+                if (typeof window.removeErrorMsg === 'function') {
+                    window.removeErrorMsg(firstRadio);
+                }
+
                 if (this.value === 'registered' || this.value === 'process') {
                     hakiWrapper.classList.remove('d-none');
                 } else {
                     hakiWrapper.classList.add('d-none');
                     // Clear value when hidden
                     const hakiInput = hakiWrapper.querySelector('input[name="haki_number"]');
-                    if (hakiInput) hakiInput.value = '';
+                    if (hakiInput) {
+                        hakiInput.value = '';
+                        hakiInput.classList.remove('is-invalid', 'is-valid');
+                        if (typeof window.removeErrorMsg === 'function') {
+                            window.removeErrorMsg(hakiInput);
+                        }
+                    }
                 }
             });
         });
@@ -31,13 +45,17 @@ document.addEventListener('DOMContentLoaded', function () {
     const savedStep = localStorage.getItem('franchise_form_step');
     if (savedStep && parseInt(savedStep, 10) > 1) {
         const firstStep = document.getElementById('step-1');
-        if (firstStep) firstStep.classList.remove('active');
+        if (firstStep) {
+            firstStep.classList.remove('active');
+            firstStep.style.display = 'none';
+        }
 
         const parsedStep = parseInt(savedStep, 10);
         FF.state.currentStep = parsedStep;
         const targetEl = document.getElementById('step-' + parsedStep);
         if (targetEl) {
             targetEl.classList.add('active');
+            targetEl.style.display = 'block';
             window.updateProgressBar(parsedStep, FF.state.totalSteps || 5);
         }
     }
