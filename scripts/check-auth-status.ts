@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { createRequire } from "node:module";
+
+const requireHelper = createRequire(import.meta.url);
+let DatabaseSync: any = null;
+try {
+  DatabaseSync = requireHelper("node:sqlite").DatabaseSync;
+} catch {
+  DatabaseSync = null;
+}
 // @ts-ignore Pages Functions are JavaScript modules without generated declarations.
 import {
   assertActiveD1User,
@@ -51,10 +59,10 @@ import { encodePath, decodePath } from "../scripts/render-signature.mjs";
 
 const MIGRATIONS_DIR = "../Franchisee.id/migrations";
 
-if (!existsSync(MIGRATIONS_DIR)) {
+if (!DatabaseSync || !existsSync(MIGRATIONS_DIR)) {
   console.log(
-    `SKIP auth status check: shared migrations not found at ${MIGRATIONS_DIR} (a skip is not a pass). ` +
-      "Run it where both repositories are present."
+    `SKIP auth status check: ${!DatabaseSync ? "node:sqlite not available" : `shared migrations not found at ${MIGRATIONS_DIR}`} (a skip is not a pass). ` +
+      "Run it where both repositories and Node with SQLite support are present."
   );
   process.exit(0);
 }
