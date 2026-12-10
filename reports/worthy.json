@@ -1,0 +1,938 @@
+{
+  "site": "https://franchisee.id",
+  "generated": "2026-12-10",
+  "urls": [
+    {
+      "url": "/abjad/",
+      "score": 90
+    },
+    {
+      "url": "/anak-balita/",
+      "score": 90
+    },
+    {
+      "url": "/artikel/",
+      "score": 90
+    },
+    {
+      "url": "/berita/",
+      "score": 87
+    },
+    {
+      "url": "/category/makanan-minuman-fb/",
+      "score": 82
+    },
+    {
+      "url": "/daftar-outlet/",
+      "score": 90
+    },
+    {
+      "url": "/daftar/",
+      "score": 90
+    },
+    {
+      "url": "/direktori-franchise/",
+      "score": 90
+    },
+    {
+      "url": "/event/",
+      "score": 90
+    },
+    {
+      "url": "/event/pameran-franchise-ifbc-ice-bsd-indonesia-franchise-week-2025/",
+      "score": 90
+    },
+    {
+      "url": "/franchisepedia/",
+      "score": 90
+    },
+    {
+      "url": "/hiburan-hobi/",
+      "score": 90
+    },
+    {
+      "url": "/",
+      "score": 87
+    },
+    {
+      "url": "/jasa-layanan/",
+      "score": 90
+    },
+    {
+      "url": "/kategori/",
+      "score": 90
+    },
+    {
+      "url": "/kesehatan-kecantikan/",
+      "score": 90
+    },
+    {
+      "url": "/konsultasi/",
+      "score": 90
+    },
+    {
+      "url": "/kontak-kami/",
+      "score": 85
+    },
+    {
+      "url": "/lainnya/",
+      "score": 90
+    },
+    {
+      "url": "/login/",
+      "score": 82
+    },
+    {
+      "url": "/lokasi-usaha/",
+      "score": 90
+    },
+    {
+      "url": "/makanan-minuman/",
+      "score": 90
+    },
+    {
+      "url": "/otomotif/",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/abo-meatshop",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/aha-right-brain",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/al-arashy-tour-travel",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/al-jabr-easy-math",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/aloe-fresh",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/ameno-ramen",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/aontea",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/apple-tree-pre-school",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/arhamart",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/atv-adventure-indonesia",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/authentic-coffee",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/autoclean-waterless",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/ayam-dadar-bandung",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/ayam-gebuk-bang-zoela",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/ayam-geprek-juara-c7f572",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/ayam-geprek-juara",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/ayotumbuh-by-happy-bear",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/baker-fresh",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bakmie-cha-cha",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bakso-bakar-jarjozz",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bakso-bakar-maknyoosee",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/bakso-batok-bang-toyib",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/bakso-benhil",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bakso-koko-gepeng",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bamboo-laundry",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bapauthing-by-baimwong",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/barokah-mulia-abdi",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/baso-aci-akang",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bebek-terminal",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bekel-by-kampung-burger",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/best-meat-point",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bimba-gembira",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bintang-baca",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/black-kebab",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/black-white-cleaner",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bola-obi-raos",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bongobong",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/bubur-organik-aiko",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/california-fried-chicken-cfc",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/caotea-es-pedas",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/cheese-cake-pop",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/cheese-tea-inc",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/chicken-all",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/chicken-lemon",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/chickenin-little-shihlin",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/clothes-laundry",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/codero",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/coffeeland-indonesia",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/cokelat-kocok-kuwentel",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/coolio-barbershop",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/crispyku-fried-chicken",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/delapan-ice-blend-dan-squash",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/dfsk-seres",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/diente-de-leon-laundry",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/dokar-donat-bakar",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/donat-missu",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/dons-burger",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/doyan-ayam",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/dr-laundry",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/dr-shoes",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/dressed-laundry",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/eastons-indonesia",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/eden-everyday-english",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/english-study-centre-esc",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/english-study-centre/",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/es-teh-cendana",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/es-teh-legenda",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/es-teh-saudagar",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/es-teh-sulthan",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/es-teler-indonesia",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/eye-level",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/foodpedia-by-pasta-kangen",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/fortunaclean",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/funstory",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/geprek-bensu",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/gerobak-cokelat",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/ghanisa-aesthetic-indonesia",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/gilacoklatz",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/gorillaz",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/grobbak-korea",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/hello-cafe",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/hydrophobic-lab",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/i-cocoa-indonesia",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/i-need-eat",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/iga-bakar-gondrong-the-one-only",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/jarimatik-magic",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/jjanchi-korean-food",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/jne-express",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/jus-ookii",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/kako-thai-tea-indonesia",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/kala-coffee",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/karagengenin",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/kawai-cheese-tea",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/keding",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/kepiting-kompromi",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/kfc/",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/kharisma-bahari",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/ko-kei-chic",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/kopi-coba",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/kopies-sudirman-by-helmy-yahya",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/kreditmart",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/kuch2hotahu",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/kue-balok-lava-merapi",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/laundry-hari-ini",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/laundryklin",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/layar-belajar",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/lion-parcel",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/lp3t-nf-lp3t-nurul-fikri",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/magic-bean-coffee",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/magic-water-cless",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mangojack",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/masakan-mas-gawa",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mastercheese-pizza",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/maxim",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mayur-fresh-mart",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mbok-galak",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mega-cemerlang-indonesia",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/mi-num-dong",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mie-ayam-bakso-hakiki",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/mie-ayam-bang-mawar",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mie-ayam-bangka-tjapbawang",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/mie-ayam-cabe-uleg-rawamangun",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/mie-ayam-grobakan",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mie-ayam-tuman",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mie-njerit",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mienian",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/misnow",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mitloin",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mitra-indonesia-cerdas",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/mobilmint",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/mogami-drawing",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/momochi-premium-mochi-ice-cream",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/multilink-indonesia",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/navia-kebab",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/nayz-spot",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/nec",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/negiya-bowl",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/netto-laundromat",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/ngecheese-indonesia",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/nyam-yam-fwb",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/nyc-pizza",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/nyoklat-klasik",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/ok-bento",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/oma-opa-cakery",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/oneprojasa",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/osaka-ramen-indonesia",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/panda-art-studio",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/pecel-lele-nusantara",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/pempek-farina",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/pentol-jawara",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/pentol-ngosos",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/pentol-petirr",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/pineleaf",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/pisang-molen-m-a/",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/pisang-molen-ma",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/pisang-nana",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/proban",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/qais-chicken",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/quipper-school-premium",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/rene-baby-shop",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/rice-boyz",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/robota-robotics-school",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/roti-bakar-ametres",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/roti-joka",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/roti-kapiten",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/rpx-outlet",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/sate-taichan-nyot-nyot",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/say-hello-signature-drink",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/sekolah-penerbangan-iefa-semarang",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/serem",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/si-tahu-giri",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/siomay-hore",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/smokey-kebab",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/socclean",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/solophoto",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/sorcha-laundry",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/soto-kudus-pak-minto",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/sour-sally-yogulato",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/steak-and-cheese",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/stella-maris",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/suga-boba-indonesia",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/sumoden",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/sunday-morning-express",
+      "score": 87
+    },
+    {
+      "url": "/peluang-usaha/tahu-go",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/tahu-jeletot-taisi",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/tahu-josjos",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/tahu-kriuk-boss",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/teh-farah-steak",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/teh-kenanga",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/tekokabe-nyoklat",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/the-bananas",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/the-kings-chicken",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/topcoat",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/tunisia-kebab",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/v-tee-waffle",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/voss-air-minum",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/warminspi-rodjo",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/wisco",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/xoxo",
+      "score": 90
+    },
+    {
+      "url": "/peluang-usaha/xto-car-care",
+      "score": 90
+    },
+    {
+      "url": "/pendidikan-kursus-pelatihan/",
+      "score": 90
+    },
+    {
+      "url": "/peraturan-waralaba/",
+      "score": 90
+    },
+    {
+      "url": "/perhotelan-travel/",
+      "score": 90
+    },
+    {
+      "url": "/populer/",
+      "score": 90
+    },
+    {
+      "url": "/properti-furniture/",
+      "score": 90
+    },
+    {
+      "url": "/rekomendasi/",
+      "score": 90
+    },
+    {
+      "url": "/retail-minimarket/",
+      "score": 90
+    },
+    {
+      "url": "/teknologi-digital/",
+      "score": 90
+    },
+    {
+      "url": "/tentang-kami/",
+      "score": 90
+    }
+  ]
+}
