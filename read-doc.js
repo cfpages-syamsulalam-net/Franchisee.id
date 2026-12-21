@@ -2,19 +2,12 @@ const fs = require('fs');
 const crypto = require('crypto');
 const https = require('https');
 
-// 1. Load .env manually to avoid dependencies
-const envContent = fs.readFileSync('.env', 'utf8');
-const env = {};
-envContent.split('\n').forEach(line => {
-  const [key, ...value] = line.split('=');
-  if (key && value) {
-    env[key.trim()] = value.join('=').trim().replace(/^"(.*)"$/, '$1').replace(/\\n/g, '\n');
-  }
-});
+const loadAgentSecretsEnv = require('./scripts/load-agentsecrets-env.cjs');
+loadAgentSecretsEnv(__filename, ['G_PRIVATE_KEY', 'G_CLIENT_EMAIL', 'G_DOC_ID']);
 
-const G_CLIENT_EMAIL = env.G_CLIENT_EMAIL;
-const G_PRIVATE_KEY = env.G_PRIVATE_KEY;
-const G_DOC_ID = env.G_DOC_ID || "1zqYguLQ7eoeIuoJ7-EY2PpEv4PpRC2S47t0DeYullPA";
+const G_CLIENT_EMAIL = process.env.G_CLIENT_EMAIL;
+const G_PRIVATE_KEY = process.env.G_PRIVATE_KEY.replace(/\\n/g, '\n');
+const G_DOC_ID = process.env.G_DOC_ID || "1zqYguLQ7eoeIuoJ7-EY2PpEv4PpRC2S47t0DeYullPA";
 
 function httpsRequest(url, options, body) {
   return new Promise((resolve, reject) => {

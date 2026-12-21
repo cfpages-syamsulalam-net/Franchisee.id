@@ -1,5 +1,6 @@
 // js/build-sitemap.js
-require('dotenv').config();
+const loadAgentSecretsEnv = require('../scripts/load-agentsecrets-env.cjs');
+loadAgentSecretsEnv(__filename, ['G_PRIVATE_KEY', 'G_CLIENT_EMAIL', 'G_SHEET_ID']);
 const fs = require('fs');
 const path = require('path');
 const { google } = require('googleapis');
