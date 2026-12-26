@@ -218,7 +218,7 @@ Detailed strategy comparison lives in `docs/architecture/D1_STATIC_PUBLISH_STRAT
 Implementation status:
 - `migrations/0003_site_publish_queue.sql` creates `site_rebuild_requests` and `site_publish_state`; it was applied to remote `franchise_db` on 2026-06-18.
 - `functions/_site-publish-queue.js` provides queue statements for Pages Functions.
-- `/form-submit` enqueues public-page rebuild requests for franchisor listing submissions, claim submissions, dev unclaimed creation, and dev test-data clearing.
+- `/form-submit` enqueues public-page rebuild requests for dev unclaimed creation and dev test-data clearing; brand and claim submissions stay pending and queue a rebuild only after admin approval.
 - `/dashboard-data` enqueues public-page rebuild requests for approved listing edit suggestions, auto-approved trusted staff edits, and approved claim reviews.
 - `.github/workflows/d1-static-publish.yaml` runs the 30-minute poller and supports Cloudflare Deploy Hook publishing plus direct `dist/` deploy fallback.
 - Repository secrets still need to be set before the workflow can run in GitHub: `CLOUDFLARE_API_TOKEN` and `PAGES_DEPLOY_HOOK_FRANCHISEE_ID`.
@@ -249,7 +249,7 @@ Recommended implementation order:
 - Done: keep direct `wrangler pages deploy dist` as the documented fallback if Cloudflare Pages build quota becomes constrained.
 - Add an authenticated admin endpoint for urgent manual publishing.
 - Done: update `/form-submit` public-page write paths to enqueue rebuild requests.
-- Pending: update future listing edit endpoints, admin publication endpoints, and claim approval/delete flows to enqueue rebuild requests.
+- Done: listing edit endpoints, admin publication endpoints, claim approval, and account erasure now enqueue rebuild requests.
 
 Current package pins:
 - `astro@5.18.2` because local Node is 20.19.4.
@@ -328,7 +328,7 @@ pnpm run import:csv:remote
 The first remote CSV snapshot import completed on 2026-06-16 through `cfman` into `franchise_db`. Verified counts are 197 franchises, 190 packages, 197 site publications, 2 franchisee profiles, 1 franchisor profile, and 199 legacy source rows.
 
 Runtime cutover status as of 2026-06-17:
-- `/get-franchises` uses D1 first through the Pages binding `franchise_db`, with a Sheets read fallback only for explicit transition/testing use.
+- `/get-franchises` uses D1 through the Pages binding `franchise_db` and refuses `source=sheets` requests.
 - `/form-submit` writes to D1 only. It no longer appends to Google Sheets.
 - Google Sheets is now archive/import-only. Do not add new Sheets write paths.
 - `/form-submit` now requires Clerk bearer tokens, maps Clerk users into D1 `users`, checks D1 roles, and writes ownership/audit actor fields.

@@ -1,3 +1,7 @@
+## 2026-12-26 — Documents corrected to match the code
+
+- Conflict rows 3–6, 14–21 and 24: claim, email, deletion, owner-edit, sign-in, feed, scheduler and Premium documents.
+
 ## 2026-12-26 — Conflict list, feature status, old password page
 
 - Added `CONFLICTS.md` and a feature status list with symbols to `PRD.md`; `AGENTS.md` now requires keeping both current.

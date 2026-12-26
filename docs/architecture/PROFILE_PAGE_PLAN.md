@@ -184,6 +184,6 @@ Add a protected profile API instead of overloading `/form-submit`:
 ## Open Decisions Before Coding
 
 - Resolved: account name/email are read-only by default with an edit icon that unlocks editing and updates Clerk and D1 together. Since `0498f62` the split is explicit: account identity (`users`, `franchisee_profiles`) applies immediately, while a linked **published** brand's public PIC/contact becomes an owner review proposal instead of a silent overwrite.
-- Resolved: franchisor owner listing edits apply directly, but are rate-limited and only queue static rebuilds instead of triggering immediate builds.
+- Resolved: owner listing edits for an unpublished listing apply directly and are rate-limited; edits for a published listing create a pending admin review proposal, and approved public changes queue static rebuilds instead of triggering immediate builds.
 - Resolved: `/daftar` redirects completed users to `/profil`; `/daftar` remains initial completion.
 - Resolved: `/profil` shows a `/dashboard` shortcut for admin/staff only.

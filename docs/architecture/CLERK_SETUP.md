@@ -96,7 +96,7 @@ hash is stored against the person as well as the address so changing an email in
 3. Enable Google SSO as a social connection.
 4. Enable email verification by code for sign-up.
 5. Enable account linking for verified email addresses so a user who first registers with email/password can later use Google with the same email on the same Clerk account.
-6. For dashboard outreach contact saving, configure the Google social connection to request `https://www.googleapis.com/auth/contacts` and enable Google People API in the Google Cloud project behind that OAuth connection. Staff must login again with Google after the scope is added.
+6. For dashboard outreach contact saving, use the separate dashboard-only Google Contacts OAuth flow described in `DASHBOARD_INTEGRATION_GUIDE.md`; do not add the Contacts scope to the main Clerk Google login. Enable Google People API in the Google Cloud project used for that client, then have staff connect Contacts from `/dashboard/#outreach`.
 7. Add allowed application URLs:
    - `https://franchisee.id`
    - `https://franchisee.id/login/`
@@ -128,10 +128,10 @@ Do not commit Clerk secret keys to this repository. `PUBLIC_CLERK_PUBLISHABLE_KE
 - New public accounts redirect to `/daftar/?role=franchisee&continue=1` or `/daftar/?role=franchisor&continue=1` for profile/listing completion after Clerk identity creation.
 - `/daftar/` requires a Clerk session before completion, opens the requested role tab from `?role=`, and locks email/name/PIC fields from Clerk/D1 identity. Anonymous visitors are redirected to `/login?next=<current-daftar-url>`, where the auth UI explains that login is required before continuing. Users whose selected role is already complete are redirected to `/profil/`.
 - `/profil/` is the protected account center. It reads `/profile-data`, keeps account name/email read-only until the edit icon unlocks them, writes account changes to Clerk first and D1 second, lets owners edit role-specific D1 profile rows plus owned listing fields, and lets public users add the missing `franchisee` or `franchisor` role before continuing to the matching `/daftar` form.
-- Owner listing edits from `/profil/` apply directly to D1 but are limited to one edit per listing per 6 hours and enqueue static rebuild requests instead of publishing immediately.
+- Owner listing edits from `/profil/` for an unpublished listing apply directly to D1 and are limited to one edit per listing per 6 hours; edits for a published listing create a pending admin review proposal, and approved public changes enqueue static rebuild requests instead of publishing immediately.
 - `js/auth-navbar.js` normalizes logged-out nav links to `Masuk` and `Daftar Mitra`; `Daftar Mitra` points to protected `/daftar/`, not `/login?mode=register`, so the completion form remains the canonical CTA. Logged-in public users see their name, D1 role badge, `/profil` account link, and immediate red icon-only logout with Font Awesome icons.
 - `/dashboard/` uses the same custom auth runtime but mounts a login-only admin/staff Google/email surface on the same URL. It does not show public registration or franchisee/franchisor role choices.
-- `/dashboard/` outreach can save unclaimed outreach contacts into the staff member's linked Google Contacts through Clerk's Google OAuth access token. This only works after Google People API is enabled and the Google connection grants `https://www.googleapis.com/auth/contacts`; otherwise the dashboard shows setup guidance.
+- `/dashboard/` outreach can save unclaimed outreach contacts into the staff member's linked Google Contacts through the separate dashboard Google Contacts OAuth connection (tokens stored in `staff_google_connections`), not the main Clerk login token. This only works after Google People API is enabled and the dashboard connection grants `https://www.googleapis.com/auth/contacts`; otherwise the dashboard shows setup guidance.
 - Admin/staff sessions can still inspect `/login` auth forms while logged in; public logged-in users see the compact already-logged-in continue state.
 - `/sso-callback/` is a hidden technical callback route for Google OAuth. It must be allowed in Clerk but is not a user-facing login page.
 - `/auth-config` returns the publishable Clerk key to the browser and prefers the Astro-style `PUBLIC_CLERK_PUBLISHABLE_KEY` variable.
@@ -200,7 +200,7 @@ Behavior:
 - `user.created` and `user.updated` upsert D1 `users` by `clerk_user_id`.
 - Active `email_role_grants` matching the normalized primary email are applied during upsert, then marked with `applied_user_id` / `applied_at`.
 - `user.deleted` marks the D1 user as `deleted`.
-- After upsert, the current D1 role snapshot is pushed back to Clerk metadata.
+- Webhooks are inbound only; the current D1 role snapshot is pushed to Clerk metadata through `/user-role` or `/sync-clerk-metadata`, not from the webhook.
 
 ### D1 To Clerk
 D1 is the authorization source, so role changes must be reflected back into Clerk as metadata for UI/routing hints.

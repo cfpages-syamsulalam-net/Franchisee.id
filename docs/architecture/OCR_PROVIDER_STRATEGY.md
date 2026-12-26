@@ -69,7 +69,7 @@ Failed health checks should set `last_error`, `last_checked_at`, and one of `coo
 - [x] Normalize successful OCR output into `franchise_asset_knowledge` plus pending `proposal_extraction` suggestions, preserving the human review requirement before canonical listing fields change.
 - [x] Clarify dashboard execution semantics: Dry run is a real OCR call for one asset, while “Jalankan batch berikutnya” processes a bounded batch of up to five jobs per click to avoid request timeout and uncontrolled provider quota usage.
 - [x] Add copyable provider error status in `/dashboard` so an admin can paste provider health/error context into troubleshooting without exposing stored credentials.
-- [x] Add protected `/ocr-worker` and optional GitHub Actions cron for larger queued backfills. The route requires `OCR_SECRET`, processes at most ten jobs per request, defaults to five jobs, enforces a daily counted-usage cap, logs summaries to `operation_events`, and reuses the same queue/cache/failover runner as the dashboard.
+- [x] Add protected `/ocr-worker` for larger queued backfills. The route requires `OCR_SECRET`, processes at most ten jobs per request, defaults to five jobs, enforces a daily counted-usage cap, logs summaries to `operation_events`, and reuses the same queue/cache/failover runner as the dashboard. The dashboard dispatches batches through a configured third-party scheduler (see `docs/architecture/OCR_BATCH_SCHEDULING.md`).
 - [x] Change manual batch selection to franchise-context-first ordering: queued proposal pages for one franchise are processed by page order before the runner moves to another franchise, while content-hash cache still prevents duplicate OCR for images that were already processed.
 - [x] Surface page/source context in `/dashboard` OCR results so each OCR text preview clearly shows which franchise and proposal page it came from.
 - [x] Add migration `0022_ocr_provider_rate_limits.sql` with local provider request-window metadata and `cooldown_until`; manual dashboard batches and the protected worker now skip providers during cooldown and expose rate/cooldown metadata in the OCR provider panel.
@@ -98,23 +98,10 @@ The provider field/requirement contract lives in `src/lib/ocr-provider-metadata.
 
 Set the Cloudflare Pages secret `OCR_KEY` before saving or enabling OCR providers. Use a long random value and rotate it only with a planned re-encryption pass, because existing encrypted D1 envelopes depend on this root key.
 
-Set the shared worker trigger secret as `OCR_SECRET` in both Cloudflare Pages and GitHub Actions before using the OCR worker. The current project has this secret installed without exposing its value.
+Set the shared worker trigger secret as `OCR_SECRET` in Cloudflare Pages before using the OCR worker. The current project has this secret installed without exposing its value.
 
-Manual workflow runs are allowed without the enable variable so one-off testing stays easy. Scheduled cron runs remain inert until repository variable `OCR_WORKER_ENABLED=true` is set, because cron can spend OCR quota without an admin watching it. Optional controls:
+The scheduler path is configured in `/dashboard` under the OCR tab (see `docs/architecture/OCR_BATCH_SCHEDULING.md`); there is no GitHub Actions OCR workflow or `OCR_WORKER_ENABLED` gate. Optional controls:
 
-- `OCR_WORKER_SITE_URL`: GitHub repository variable; defaults to `https://franchisee.id`.
 - `OCR_WORKER_DAILY_CAP`: optional Cloudflare Pages environment safety cap. When unset, the worker uses the combined remaining quota of active providers with known free limits; each provider is still checked individually before any job is assigned to it. Set this only when you intentionally want a lower global daily ceiling than the provider quotas allow.
 
 The scheduled worker does not enqueue new work by itself. Admins still enqueue proposal assets from `/dashboard`; the worker only drains pending `ocr_jobs` in small quota-aware batches.
-
-To enable scheduled runs from PowerShell:
-
-```powershell
-gh variable set OCR_WORKER_ENABLED --body true -R cfpages-syamsulalam-net/Franchisee.id
-```
-
-To disable scheduled runs:
-
-```powershell
-gh variable set OCR_WORKER_ENABLED --body false -R cfpages-syamsulalam-net/Franchisee.id
-```

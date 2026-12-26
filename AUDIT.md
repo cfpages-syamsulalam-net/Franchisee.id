@@ -630,7 +630,7 @@ These items are ongoing production QA, business decisions, or future enhancement
 - Implementation status on 2026-06-18:
   - Remote D1 migration `0003_site_publish_queue.sql` applied to `franchise_db`.
   - `site_publish_state` row exists for `site_franchisee_id` with `publish_mode='cloudflare_deploy_hook'`, `daily_publish_limit=12`, and `min_publish_interval_minutes=30`.
-  - `/form-submit` enqueues rebuild requests for franchisor listing submit, claim submit, dev unclaimed create, and dev test-data clear.
+  - `/form-submit` enqueues rebuild requests for dev unclaimed create and dev test-data clear; brand and claim submissions stay pending and queue a rebuild only after admin approval.
   - `.github/workflows/d1-static-publish.yaml` runs at minutes 7 and 37, exits cleanly when no pending work exists, and does not commit generated output.
   - `wrangler.toml` declares `pages_build_output_dir = "dist"`, `package.json` exposes `pnpm run build`, and `.node-version` pins Node 20.19.4 for the Astro 5 build path.
   - `scripts/build-d1-franchise-pages.ts` now queries D1 via the Cloudflare HTTP API when a token is available, avoiding Wrangler account-discovery failures during Cloudflare Pages or CI builds.
@@ -646,7 +646,7 @@ These items are ongoing production QA, business decisions, or future enhancement
   - [x] Keep direct `wrangler pages deploy dist` publishing as a documented fallback if Cloudflare build quota becomes constrained.
   - [ ] Add admin-only manual deploy endpoint for urgent publishing.
   - [x] Wire `/form-submit` public-page writes to enqueue rebuild requests.
-  - [ ] Wire future listing edit/delete/admin publish endpoints to enqueue rebuild requests.
+  - [x] Wire listing edit, admin publication, claim approval and account erasure endpoints to enqueue rebuild requests.
   - [ ] Add deployment verification/logging and stale request alerting.
 
 ## Runtime D1 API Status
@@ -659,8 +659,8 @@ These items are ongoing production QA, business decisions, or future enhancement
 - `/form-submit` now rejects writes if the D1 binding is missing.
 - Franchisee submissions write `franchisee_profiles`, `legacy_source_rows`, and `audit_events`.
 - Franchisor submissions write `franchisor_profiles`, `franchises`, `franchise_packages`, `franchise_site_publications`, `legacy_source_rows`, and `audit_events`.
-- Claim submissions update the matched D1 `UNCLAIMED` franchise into a `FRANCHISOR` listing, add `franchise_claims`, and therefore remove it from D1 unclaimed claim search.
-- Franchisor and claim submissions now enqueue `site_rebuild_requests` and update `site_publish_state` for `site_franchisee_id`.
+- Claim submissions store a private franchisor profile and a pending `franchise_claims` row without changing the unclaimed listing, owner, publication or rebuild queue; admin approval assigns ownership and moves the listing to a claimed free listing.
+- Brand and claim submissions stay pending and do not enqueue `site_rebuild_requests`; dev unclaimed create and dev test-data clear enqueue rebuild requests and update `site_publish_state` for `site_franchisee_id`.
 - Dev test-data create/clear actions now operate in D1, not Google Sheets.
 - Dev test-data create/clear actions now enqueue static publish rebuild requests because they affect public listing/claim-search output.
 - `/form-submit` now verifies Clerk bearer tokens through `@clerk/backend`, maps Clerk users into D1 `users`, checks D1 roles, writes `user_id`/`owner_user_id`/`claimant_user_id`, and records `audit_events.actor_user_id`.

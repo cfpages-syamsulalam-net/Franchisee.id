@@ -85,17 +85,17 @@ Implemented public listing surfaces:
 - [x] Premium CTA panel above the detail tabs with WhatsApp, "Minta info", and proposal shortcut when proposal assets exist.
 - [x] Dynamic premium tabs on franchise detail pages: Galeri, Proposal, and FAQ appear only when relevant data exists.
 - [x] Proposal tab reads image-based proposal assets from `proposal_url`, including legacy imported Blogspot/Blogger image URL lists from the old `brochures` CSV column.
-- [x] Proposal image pages are displayed inline and can be combined into a browser-downloaded PDF from a sticky "Download PDF" button inside the Proposal tab.
+- [x] Proposal image pages are displayed inline and can be combined into a server-generated PDF from a sticky "Download PDF" button inside the Proposal tab.
 - [x] Direct PDF proposal assets are shown as a clear "Buka PDF asli" link.
 
 Implementation note:
-- Legacy Blogspot/Blogger proposal images have been moved into the owned R2 media bucket for the migrated rows, so proposal display/download now reads first-party `assets.franchisee.id` image URLs after the static snapshot is refreshed. Current decision: keep PDF generation client-side from those first-party images so we do not store duplicate PDF files in R2. Revisit stored PDFs only if production usage shows mobile performance or sharing problems.
+- Legacy Blogspot/Blogger proposal images have been moved into the owned R2 media bucket for the migrated rows, so proposal display/download now reads first-party `assets.franchisee.id` image URLs after the static snapshot is refreshed. Current decision: generate the PDF on the server through `/proposal-download` from those first-party images, adding the watermark only to the returned PDF so we do not store duplicate PDF files in R2. Revisit stored PDFs only if production usage shows mobile performance or sharing problems.
 
-Client-side PDF method:
+Server-side PDF method:
 - Proposal images are stored once in R2 as page images.
 - The detail page embeds those image URLs in the Proposal tab button metadata.
-- When a visitor clicks Download PDF, browser JavaScript loads each image, draws it onto an A4-sized canvas, converts each canvas page to JPEG data, builds a PDF Blob in memory, and triggers a normal browser download.
-- The generated PDF exists only on the visitor's device. It is not uploaded to R2 and does not create a second stored file.
+- When a visitor clicks Download PDF, browser JavaScript posts the image URLs to `/proposal-download`; the Function fetches the allowlisted images, builds the PDF with the Franchisee.id watermark, and returns it as a download.
+- The generated PDF is returned to the visitor and is not uploaded to R2 or stored as a second file; R2 originals stay unchanged.
 - This saves storage while keeping the user-facing download behavior. If a very large proposal causes slow mobile downloads later, the fallback decision can be revisited.
 
 Brochure knowledge plan (2026-07-06):
@@ -209,7 +209,7 @@ Current implementation:
 - [x] Public detail build now includes `gallery_urls`, `video_url`, and `proposal_url` in the D1 snapshot query.
 - [x] Premium Galeri tab displays cover/logo/gallery images and a video link when available.
 - [x] Add first-party proposal image ingestion from legacy Blogspot assets into the owned media bucket.
-- [x] Keep proposal PDF download client-side from first-party R2 images to avoid duplicate PDF storage.
+- [x] Keep proposal PDF generation on the server through `/proposal-download` from first-party R2 images, adding the watermark only to the returned PDF and avoiding duplicate PDF storage.
 
 Migration note: on 2026-07-04, `scripts/migrate-blogspot-proposals-to-r2.mjs` migrated 491 legacy proposal images for 34 franchises into R2, wrote `franchise_assets` rows with the original source URLs, replaced `franchises.proposal_url` with first-party public image arrays, and queued static rebuild requests.
 
@@ -376,9 +376,8 @@ Sections:
    - Better data and presentation improves buyer confidence.
 
 5. Payment
-   - Bank BCA.
-   - Account name: Syamsul Alam.
-   - Account number: 0183579751.
+   - Payment instructions are generated in `/profil/?tab=membership` after the user creates an order.
+   - The public `/premium` page does not display account details.
    - Amount: Rp 3.000.000 + unique code.
    - Example: Rp 3.000.127.
    - Unique code expires after a payment window.
@@ -652,7 +651,7 @@ Operations note: payment instructions now read from admin-managed `payment_metho
 - [x] Network publication status shown to owner.
 - [x] Premium readiness checklist shown to owner and admin reviewers.
 
-Implementation note: Premium detail pages now add richer owner-facing value directly on the listing: a highlighted inquiry/contact block, dynamic Galeri/Proposal/FAQ tabs, proposal image rendering from first-party R2 proposal URLs where legacy assets have been migrated, and an in-browser PDF download action on the Proposal tab. `/profil` now includes owner analytics for views, saves, inquiries, contact clicks, and conversion rate. Since proposal images are now first-party, the browser PDF path is the preferred storage-light approach for now.
+Implementation note: Premium detail pages now add richer owner-facing value directly on the listing: a highlighted inquiry/contact block, dynamic Galeri/Proposal/FAQ tabs, proposal image rendering from first-party R2 proposal URLs where legacy assets have been migrated, and a server-generated PDF download action through `/proposal-download` on the Proposal tab. `/profil` now includes owner analytics for views, saves, inquiries, contact clicks, and conversion rate. Since proposal images are now first-party, the server PDF path is the preferred storage-light approach for now.
 
 ### Milestone 3: Payment Automation
 
@@ -700,7 +699,7 @@ Implementation note: Premium lifecycle settings are managed from `/dashboard` Pr
 - [x] Should premium activation wait for listing completeness review? Decision: do not block payment/approval yet; show readiness warnings to owners and admin reviewers so incomplete listings can be fixed before or after activation.
 - [x] Should premium include one editorial article or make it paid add-on? Decision: editorial article is a paid add-on by default. It can be used as a Premium campaign bonus, and monthly editorial only makes sense when each article has a distinct useful angle. Social media exposure is also a paid add-on or configurable bonus.
 - [ ] Which payment gateway should be first after manual transfer?
-- [x] Should the public `/premium` page show the BCA account immediately, or only after the user creates an order with a unique code? Decision: public page can show the BCA account for clarity, but exact payable amount is generated after login/order.
+- [x] Should the public `/premium` page show the BCA account immediately, or only after the user creates an order with a unique code? Decision: keep payment-account details out of static public copy; `/premium` sends users to `/profil/?tab=membership`, where the current payable amount and payment instructions are generated after login/order.
 
 ## Email Delivery Setup
 
