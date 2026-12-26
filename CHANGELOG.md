@@ -1,3 +1,8 @@
+## 2026-12-26 — Listing page addresses for search engines
+
+- Restored the listing templates that the automated index fix had rewritten: every listing page had pointed its canonical address at the raw template.
+- The index fix and audit scripts now skip `templates/`.
+
 ## 2026-12-26 — Account email and roles require a verified address
 
 - Changing the account email now requires an address already verified on the sign-in account.
