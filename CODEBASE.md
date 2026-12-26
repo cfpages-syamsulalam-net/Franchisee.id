@@ -726,3 +726,5 @@ scripts/check-profile-boundaries.ts exercises profile GET read model keys with a
 - **L19:** brand review response version clears `trademark_notice_set_at`/`set_by` along with the notice.
 - **L20:** `prepareReceiptTemplate` writes a temp file and renames over the existing template without a delete gap.
 - **Checks:** `test-d1-static-publish-poller.mjs` (19 cases), `check-review-decisions-and-notice.ts` (including suspended history), `check-deploy-build-path.ts`.
+
+- Account email (`functions/_profile-account.js`): only an address already verified on the Clerk user can become the account address; never use a backend call that creates a verified address from user input. Role grants by email apply only to verified addresses.

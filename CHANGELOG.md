@@ -1,3 +1,9 @@
+## 2026-12-26 — Account email and roles require a verified address
+
+- Changing the account email now requires an address already verified on the sign-in account.
+- Email-based role grants apply only to verified addresses.
+- Check: `scripts/check-email-change-proof.ts`.
+
 ## 2026-12-26 — Publishing and review queue repair (part 1 of 6)
 
 - Publisher: claim, reserve, deploy and confirm steps with durable attempt records; the matching `d1-static-publish.yaml` update is a separate commit; until it is on GitHub the scheduled publisher stops without changing anything.
