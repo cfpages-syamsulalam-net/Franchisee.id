@@ -60,3 +60,162 @@ A full backend review found faults that are being repaired in six parts, release
 6. ❌ Premium, payments, email, uploads and sync jobs
 
 A part counts as done when its acceptance tests pass, including one on real data, and no blocking finding is open.
+
+## Feature status (checked 26 December 2026)
+
+✅ built · 🟡 built partly or has a fault · ❌ not built. Checked against the code and the public pages; not every flow was clicked through. Change the symbol in the same commit that changes the feature. Differences between documents and site are tracked in [CONFLICTS.md](CONFLICTS.md).
+
+### Public directory and discovery
+
+- ✅ Homepage presents the directory, free brand listing, Premium path and site statistics.
+- ✅ Canonical directory at `/peluang-usaha/` lists all 197 published listings.
+- ✅ Directory search and combined filters for category, city, capital, status and sort.
+- ✅ Directory filter state is carried in the URL so a filtered view can be shared.
+- ✅ Category index and per-category landing pages with counts and editorial guidance; sparse categories are noindex.
+- ✅ City landing pages and city index generated from recorded locations.
+- ✅ Capital-range landing pages and capital index.
+- ✅ Old directory, category and top-level category URLs redirect to the canonical directory or category route.
+- ✅ Cards with no image use a neutral text/initial placeholder instead of a missing image.
+- ✅ Directory cards show brand, category, capital/BEP/year facts, status, detail link, save and compare controls.
+- ✅ Sorting by recommendation, popularity and A-Z; popularity uses a quality proxy rather than real traffic.
+- ✅ Directory cards link to flat brand detail pages under `/peluang-usaha/[slug]`.
+
+### Franchise detail pages
+
+- ✅ Brand detail page generated from the site database with facts, contact, claim and owner paths.
+- ✅ Unclaimed brands keep public contact data, are labelled as public/unclaimed and show a claim call to action.
+- ✅ Buyer tabs: Profil, Detail, Investasi, optional Support, optional Premium/Galeri/Brosur/FAQ and Kontak.
+- ✅ Brochure reader shows one page at a time with previous/next and keyboard navigation.
+- ✅ Brochure PDF download is built on the server with a Franchisee.id watermark.
+- ✅ Premium detail pages add a lead/contact panel and Galeri/Proposal/FAQ tabs when data exists.
+- ✅ Save and compare controls on cards and detail pages; anonymous users are sent to login first.
+- ✅ Each listing page declares its own extensionless address for search engines
+- 🟡 Listing addresses are written both with and without a trailing slash
+
+### Buyer tools, content and legal pages
+
+- ✅ Buyer tools page with budget matcher, BEP calculator and quick links to capital, category and city pages.
+- ✅ Comparison page for 2 to 4 brands using browser storage, no server account needed.
+- ✅ Budget, BEP and comparison choices are kept as optional buyer context and attached to a later inquiry.
+- ✅ Privacy-safe interaction events for listing views, contact clicks and saves, with sampling/dedupe and a daily browser budget.
+- ✅ Premium promo ribbon on high-intent pages with a per-visitor daily view cap.
+- ✅ Public Privacy Policy and Terms of Service pages with reciprocal links and Franchisee.id styling.
+- ✅ Real 404 page with recovery links.
+- ✅ Sitemap and robots file list the public pages only
+- ✅ Seven legacy article pages are live under `/artikel/`.
+- ✅ 96 article planning packets and the article catalog exist in the repository.
+- ❌ Public `/artikel/[slug].html` pages built from the 96 planning packets are not built; live `/artikel/` still shows the legacy posts.
+
+### Accounts, sign-in and registration
+
+- ✅ Custom login, registration, password recovery and Google sign-in surfaces.
+- ✅ `/register` redirects to `/login/?mode=register`.
+- ✅ Public registration asks for the account role before starting and syncs the chosen role after login.
+- ✅ Hidden callback route handles the Google sign-in return.
+- ✅ Roles are stored and checked in the site database; admin can satisfy protected checks while staff stays limited.
+- ✅ Sign-in service webhooks sync user create/update/delete into the site database.
+- ✅ Admin-only role changes and a repair/backfill endpoint for role metadata.
+- ✅ Bootstrap admin/staff access by email grant before first login.
+- 🟡 Navbar sign-in state works on directory, login, registration, Premium and profile pages, but the homepage and article page still show old Login/Daftar links and do not load the auth navbar.
+- ✅ `/daftar` requires a signed-in account, opens the requested role tab, locks known identity fields and sends completed users to `/profil/`.
+- ✅ Franchisee registration is a two-step form with all fields listed in the form schema.
+- ✅ Franchisor registration is a five-step progressive form that keeps every preserved field.
+- ✅ Franchisor form autosaves drafts and claim state in the browser and restores them within their time limits.
+- ✅ Claim tab searches unclaimed brands, pre-fills the franchisor form and keeps claim mode in the browser.
+- ✅ Existing brand name check shows an early notice and lets the applicant claim an unclaimed listing or open the existing page.
+- ✅ A claim submission creates a pending claim and private profile only; it does not change the public listing or owner.
+- ✅ A new brand submission stays private in `pending_review` with a draft publication and a review row until an admin decides.
+- ✅ Admin claim review requires written evidence, assigns ownership and queues a page rebuild on approval; rejection leaves the listing unchanged.
+- ✅ Admin new-brand review requires written evidence and assigns ownership and publication together on approval.
+- ✅ Form submissions require a signed-in account and the right site role; all writes go to the site database.
+- ✅ Franchisee profile write with duplicate email/WhatsApp guard.
+- ✅ Staff/admin test-data create and clear actions.
+- 🟡 Registration page copy still exposes internal wording and technical labels (`sistem`, `direview`, `Logo URL`, `Cover URL`, `Gallery URLs`, `Brosur / Proposal URL`).
+
+### Profile center
+
+- ✅ Protected `/profil` shell; anonymous visitors are redirected to login.
+- ✅ Role-aware tabs: Ringkasan, Akun, Franchisee, Peluang Saya, Franchisor, Listing, Leads, Analytics, Membership and Klaim.
+- ✅ Account name and email are edited one field at a time; password add/change uses the signed-in account session.
+- ✅ A user can add the missing public franchisee or franchisor role.
+- ✅ Franchisee profile edit, recommendations with budget-fit labels, saved opportunities, inquiry history and one-click inquiry.
+- ✅ Saved opportunities persist across devices; public save buttons write to the same list.
+- ✅ Franchisor brand profile, owned listing, Area Listing, publication distribution and claim history.
+- ✅ Published owner listing, brand profile and media changes become a pending admin review proposal; unpublished changes save directly.
+- ✅ Owner logo, cover and proposal uploads go to file storage with type/size checks.
+- ✅ Franchisor lead inbox with contact shortcuts and lead status update.
+- ✅ Owner analytics: 30-day and total views, saves, inquiries, contact clicks and conversion rate.
+- ✅ Membership tab for orders, payment instructions, proof upload, confirmation, renewal, readiness and notifications.
+- ✅ Account email changes only to an address already verified on the sign-in account
+
+### Premium membership
+
+- ✅ Public `/premium/` page with Rp 3.000.000/year price, benefits, add-on prices, steps and FAQ.
+- ✅ Manual transfer order with unique code, 24-hour window, payable amount and admin-managed payment instructions.
+- ✅ Optional QRIS image upload for payment instructions by admin.
+- ✅ Proof-of-payment upload for JPG/PNG/WebP/PDF up to 6 MB into file storage.
+- ✅ Admin payment review: approve/reject, one-year subscription, Premium tier, network site publication and page rebuild queue.
+- ✅ Renewal window, renewal orders, expiry after grace, 30/14/7/1-day reminders, annual reports, multi-brand discount and promo ribbon settings.
+- ✅ Premium funnel events, owner/admin notifications and queued email records.
+- ✅ Protected email worker sends queued Premium email through Resend and runs on a 30-minute GitHub schedule.
+- ✅ Admin Premium Operations panel: funnel, payment method/settings forms, notifications, reports, renewals and email queue retry/cancel.
+- ❌ Automated payment gateway/webhook activation (Midtrans, Xendit or Duitku).
+- ❌ New-inquiry email notification to the brand owner and lead CSV export.
+
+### Admin and staff dashboard
+
+- ✅ Protected `/dashboard/` shell for staff/admin with ten tabs: Outreach, Pipeline, Data Quality, Review, Leads, Publikasi, Premium, Sistem, Integrasi and OCR.
+- ✅ Dashboard header account actions: Ganti akun and Keluar, with cache clear and retry feedback.
+- ✅ Outreach worklist: Google Contacts save, WhatsApp links, sent confirmation, notes, next action, filters and count badge.
+- ✅ Pipeline Kanban with shared stages, drag/drop, conversion summary, overdue/follow-up badges and required Burned reason.
+- ✅ Separate staff Google Contacts connection, encrypted tokens, existing-contact check, duplicate-phone skip and per-contact results.
+- ✅ Data Quality refresh and persistent quality checks with normalized contacts.
+- ✅ Review tab: guided edit suggestions, admin field-by-field approval, new-brand review, claim review, pending edit review and Area Listing editor.
+- ✅ Trusted staff auto-approval rules can apply an edit directly while keeping the audit record.
+- ✅ Leads summary and network publication controls per site.
+- ✅ System tab: publish queue, health, traffic guardrail, staff edit policy and migration ledger reconcile.
+- ✅ Integrasi tab with step-by-step setup for Google Contacts, OCR provider, OCR scheduler, Premium email and publish automation.
+- ✅ Masked Auth Debug panel on the locked dashboard.
+- ✅ OCR tab: provider priority and encrypted credentials, scheduler config, batch runs, dry run, retry, no-text resolution, result search, enrichment review bundles and run lease.
+- ✅ Protected OCR worker endpoint with shared secret, preflight support and quota-aware small chunks.
+- ✅ Digital proposal uploads extract text and candidate facts into a pending admin review queue; long text is stored in file storage.
+- ❌ AI extraction job, supplemental proposal insights table and extra public tabs (Paket & Investasi, richer Proyeksi, Operasional, Dukungan Mitra, Produk/Layanan, Legal & Bukti).
+- ❌ Optional GitHub Actions cron for OCR worker and `OCR_WORKER_ENABLED` variable.
+- ❌ Admin-only manual deploy endpoint for urgent publishing.
+
+### Backend services and data
+
+- ✅ Public `/get-franchises` feed returns published public fields only, refuses the franchisee export and refuses the old Sheets source.
+- ✅ Public-safe `/brand-match` lookup for an existing brand name.
+- ✅ Protected `/profile-data` read and action endpoint for profile, listing, role, saved, inquiry, lead and Premium actions.
+- ✅ Protected upload endpoints for owner media, Premium proof and admin payment QRIS image.
+- ✅ Public promo, Premium event and product event endpoints with caching and dedupe.
+- ✅ Auth endpoints: `/auth-config`, `/auth-sync`, `/clerk-webhook`, `/user-role`, `/sync-clerk-metadata`.
+- ✅ Committed schema migrations 0001–0047, CSV importer and location sync script.
+- 🟡 Build makes the static pages and sitemap from a saved copy of listing data; nothing refreshes that copy yet
+- ✅ Rebuild queue helper coalesces active requests, recalculates pending counts and fans out to every published site.
+- ❌ A published listing appears on the public site without a manual step
+- ✅ Asset cleanup outbox records failed file deletions and a scheduled workflow drains it.
+- ✅ Focused regression checks cover auth status, claim flow, new-brand review, owner edit review, directory, OCR, Premium lifecycle and static export.
+
+### Publishing and operations
+
+- ✅ Public page writes queue rebuild requests from dashboard approvals, profile edits, Premium lifecycle and test-data actions.
+- 🟡 Scheduled publishing: repaired in code; the automation file is not yet updated, so it does not run
+- ✅ Publishing limits (daily count, interval) follow the stored settings
+- 🟡 Account deletion queues page rebuilds; retirement of the built pages is not yet proven
+- ✅ Premium email worker GitHub workflow calls the protected endpoint every 30 minutes and on manual dispatch.
+- ✅ Asset cleanup GitHub workflow drains the cleanup outbox every 30 minutes and on manual dispatch.
+
+### Account deletion and blocking
+
+- ✅ Deletion page lists consequences, shows the contract, requires the phrase `HAPUS AKUN SAYA`, full name, acknowledgement and drawn signature.
+- ✅ Server checks the phrase and current acknowledgement/contract versions, validates the signature payload, blocks every verified email and erases personal rows in one batch with the block and terminal events.
+- ✅ Erasure archives a proven owner's brand, hides its publications, clears contact/media fields and queues rebuilds; unproven brands stay.
+- 🟡 Deletion response still reports success without exposing `cleanupPending`; incomplete media cleanup is not shown to the user or operator.
+- ❌ Admin can unblock and restore a brand after erasure: the page promises it, but only a helper exists and there is no dashboard action or restore path.
+
+### Not built, for later
+
+- ❌ Gallery image uploads for owners.
+- ❌ Weekly content workflow.

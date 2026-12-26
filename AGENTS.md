@@ -169,3 +169,5 @@ Last updated: 2026-07-18 02:35 (Asia/Jakarta)
 - Never erase useful earlier notes. Tracker edits must preserve article IDs, titles, and paths from `ARTICLE_CATALOG.md`.
 - Tracker status does not by itself prove publication or acceptance; receipts, Git history, remote parity, and the portfolio ledger remain authoritative.
 <!-- END ARTICLE PROGRESS REVIEW RULE -->
+
+- Feature status: every feature in `PRD.md` carries ✅, 🟡 or ❌. Update the symbol in the same commit as the change, and record any document/site disagreement in `CONFLICTS.md`.

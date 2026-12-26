@@ -1,3 +1,8 @@
+## 2026-12-26 — Conflict list, feature status, old password page
+
+- Added `CONFLICTS.md` and a feature status list with symbols to `PRD.md`; `AGENTS.md` now requires keeping both current.
+- `/customer-cabinet` redirects to sign-in; it and `/register` are left out of the sitemap.
+
 ## 2026-12-26 — Listing page addresses for search engines
 
 - Restored the listing templates that the automated index fix had rewritten: every listing page had pointed its canonical address at the raw template.

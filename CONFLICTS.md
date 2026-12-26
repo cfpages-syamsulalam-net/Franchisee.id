@@ -1,0 +1,20 @@
+# Conflicts between the documents and the site
+
+Checked 26 December 2026 against the code and the public pages. ✅ resolved · 🔄 being fixed · ⏳ waiting for an owner decision · ❌ scheduled, not started.
+
+| Status | # | What disagreed | Resolution |
+|---|---|---|---|
+| 🔄 | 1 | Documents call scheduled publishing done; it could not run | Code repaired and released; the scheduled automation file still has to be updated |
+| ❌ | 2 | A suspended account can become active again at sign-in, against the written rule | Sign-in and roles stage |
+| 🔄 | 3–6, 14–21, 24 | Out-of-date or contradicting documents (claims, email sending, account deletion, owner edits, Google Contacts, webhooks, feed, rebuild queue, OCR scheduler, brochure PDF, bank details, table name) | Documents being corrected to match the code |
+| ⏳ | 7 | Premium payment publishes at once; one plan says to wait until the listing is complete | Owner decision |
+| ❌ | 8 | Listing addresses written both with and without a trailing slash | Use no trailing slash everywhere (the existing project rule); labelling stage |
+| ⏳ | 9 | Homepage shows "500+" brands and other counts with no source; the directory holds 197 | Owner decision |
+| ✅ | 10 | Sitemap listed the sign-up redirect and an old password page | Removed from the sitemap; the old page now redirects to sign-in |
+| ❌ | 11 | Sign-up page shows internal wording and technical field names | Labelling stage |
+| ❌ | 12 | Some public pages still use the old name "Franchise.id" | Labelling stage |
+| ❌ | 13 | Homepage and article pages do not show the signed-in menu | Sign-in and roles stage |
+| 🔄 | 22 | The publishing and labelling rules are written but not built | Being built in stages; see PRD.md |
+| ❌ | 23 | Deletion page promises an admin restore that does not exist | Private-data stage |
+| ✅ | 25 | Every listing page declared the empty template as its own address | Templates restored; the automated index fix now skips them |
+| 🔄 | 26 | A newly approved listing never gets a public page: pages are built from a saved copy that nothing refreshes | Labelling stage |

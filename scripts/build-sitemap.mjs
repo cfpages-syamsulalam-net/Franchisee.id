@@ -3,7 +3,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ORIGIN = 'https://franchisee.id';
-const NON_CONTENT_ROUTES = new Set(['/404', '/login', '/daftar', '/sso-callback', '/dashboard', '/profil']);
+const NON_CONTENT_ROUTES = new Set(['/404', '/login', '/daftar', '/sso-callback', '/dashboard', '/profil', '/register', '/customer-cabinet']);
 const XML_HEADER = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
 
 function attribute(tag, name) {
