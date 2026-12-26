@@ -3,6 +3,7 @@ import { queueOwnerReview } from "./_profile-owner-review.js";
 import { auditStatement, jsonResponse, normalizeWhatsapp, textOrNull } from "./_profile-utils.js";
 import { manualLocationSummary, manualLocationWriteStatements } from "./_location-writes.js";
 import { SITE_FRANCHISEE_ID, fanoutSiteRebuildStatements, getPublishedSiteIdsForFranchise, siteRebuildStatements } from "./_site-publish-queue.js";
+import { ownableFranchiseSql } from "./_ownership.js";
 
 export const OWNER_LISTING_EDIT_INTERVAL_HOURS = 6;
 const OWNED_LISTING_QUERY_CHUNK_SIZE = 80;
@@ -84,9 +85,10 @@ export async function updateOwnedListing(db, actor, data) {
   const listing = await db
     .prepare(
       `SELECT *
-       FROM franchises
-       WHERE id = ?
-         AND (owner_user_id = ? OR (? IS NOT NULL AND franchisor_profile_id = ?))
+       FROM franchises f
+       WHERE f.id = ?
+         AND (f.owner_user_id = ? OR (? IS NOT NULL AND f.franchisor_profile_id = ?))
+         AND ${ownableFranchiseSql("f")}
        LIMIT 1`,
     )
     .bind(data.franchise_id, actor.id, franchisorProfile?.id || null, franchisorProfile?.id || null)
@@ -216,6 +218,7 @@ export async function updateFranchiseLeadStatus(db, actor, data) {
        LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
        WHERE fl.id = ?
          AND (f.owner_user_id = ? OR fp.user_id = ?)
+         AND ${ownableFranchiseSql("f")}
        LIMIT 1`,
     )
     .bind(data.lead_id, actor.id, actor.id)
@@ -349,8 +352,9 @@ export async function loadFranchisorLeadInbox(db, userId, franchisorProfileId) {
        LEFT JOIN franchise_site_publications p
          ON p.franchise_id = f.id
         AND p.site_id = ?
-       WHERE f.owner_user_id = ?
-          OR (? IS NOT NULL AND f.franchisor_profile_id = ?)
+       WHERE (f.owner_user_id = ?
+          OR (? IS NOT NULL AND f.franchisor_profile_id = ?))
+         AND ${ownableFranchiseSql("f")}
        ORDER BY fl.created_at DESC
        LIMIT 80`,
     )
@@ -384,6 +388,7 @@ export async function loadOwnedListing(db, actor, franchiseId, franchisorProfile
         AND p.site_id = ?
        WHERE f.id = ?
          AND (f.owner_user_id = ? OR (? IS NOT NULL AND f.franchisor_profile_id = ?))
+         AND ${ownableFranchiseSql("f")}
        LIMIT 1`,
     )
     .bind(SITE_FRANCHISEE_ID, franchiseId, actor.id, franchisorProfileId || null, franchisorProfileId || null)

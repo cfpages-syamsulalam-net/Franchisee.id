@@ -1,5 +1,6 @@
 // /functions/get-franchises.js
 import { GetFranchisesQuerySchema } from "./_shared-schemas.js";
+import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-listing.js";
 
 export async function onRequestGet({ request, env }) {
   try {
@@ -86,7 +87,7 @@ async function getFranchisesFromD1(env, query) {
 async function getFranchiseRowsFromD1(db, query) {
   const where = [
     "p.site_id = ?",
-    "p.publication_status = 'published'",
+    PUBLIC_LISTING_PREDICATE,
     "f.source_sheet = ?",
   ];
   const params = ["site_franchisee_id", query.tab];

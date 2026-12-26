@@ -39,9 +39,12 @@ async function main() {
   assert.match(prepared[2].sql, /pending_count = \(SELECT COUNT\(\*\) FROM site_rebuild_requests/);
   assert.match(prepared[2].sql, /status IN \('pending', 'failed_retryable'\)/);
 
+  const publishMigration = readFileSync("migrations/0048_site_publish_attempts.sql", "utf8");
+  assert.match(publishMigration, /pending_count = \(\s*SELECT COUNT\(\*\) FROM site_rebuild_requests/);
+  assert.match(publishMigration, /queued_count = \(\s*SELECT COUNT\(\*\) FROM site_rebuild_requests/);
   const pollerSource = readFileSync("scripts/d1-static-publish-poller.mjs", "utf8");
-  assert.match(pollerSource, /(?:pending_count\s*=\s*\(|output\(['\"]pending_count['\"])/);
-  assert.match(pollerSource, /(?:queued_count\s*=\s*\(|output\(['\"]queued_count['\"])/);
+  assert.match(pollerSource, /sanitized|safeErrorText/);
+  assert.match(pollerSource, /stale_queued_after_minutes/);
 
   const outreachStatusSource = readFileSync("functions/_outreach-status.js", "utf8");
   assert.match(outreachStatusSource, /last_status_changed_at = CURRENT_TIMESTAMP/);

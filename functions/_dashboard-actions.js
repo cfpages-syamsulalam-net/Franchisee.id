@@ -16,6 +16,20 @@ import { fanoutSiteRebuildStatements, getPublishedSiteIdsForFranchise, siteRebui
 import { createPremiumNotification, queueNotificationEmail, recordPremiumEvent, updatePremiumSettings } from "./_premium-ops.js";
 import { OUTREACH_EVENT_TO_PIPELINE_STATUS, normalizeOutreachPipelineStatus } from "../src/lib/outreach-pipeline.js";
 import { outreachEventOutcomeForStatus, outreachStatusStatement } from "./_outreach-status.js";
+import {
+  adminActorPredicate,
+  brandReviewVersion,
+  claimReviewVersion,
+  commitGuardStatements,
+  decisionToken,
+  editReviewVersion,
+  guardedAuditStatement,
+  isVersionMatch,
+} from "./_review-guards.js";
+import {
+  DEFAULT_TRADEMARK_NOTICE,
+  normalizeTrademarkNotice,
+} from "./_trademark-notice.js";
 
 export async function handleLogOutreach(db, auth, data) {
   const eventId = `outreach_${randomId()}`;
@@ -175,11 +189,16 @@ export async function handleReviewEditSuggestion(db, auth, data) {
   assertAdmin(auth);
   const suggestion = await db
     .prepare(
-      `SELECT les.*, f.brand_name
+      `SELECT les.*, les.created_at AS suggestion_created_at, les.updated_at AS suggestion_updated_at,
+              f.brand_name, f.owner_user_id, f.status AS franchise_status,
+              f.updated_at AS franchise_updated_at, p.publication_status,
+              fp.id AS profile_id, fp.updated_at AS profile_updated_at
        FROM listing_edit_suggestions les
        JOIN franchises f ON f.id = les.franchise_id
+       LEFT JOIN franchise_site_publications p ON p.franchise_id = les.franchise_id AND p.site_id = les.site_id
+       LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
        WHERE les.id = ? AND les.site_id = ?
-       LIMIT 1`
+       LIMIT 1`,
     )
     .bind(data.suggestion_id, SITE_ID)
     .first();
@@ -187,6 +206,12 @@ export async function handleReviewEditSuggestion(db, auth, data) {
   if (!suggestion) return jsonResponse({ success: false, error: "SUGGESTION_NOT_FOUND" }, { status: 404 });
   if (suggestion.status !== "pending") {
     return jsonResponse({ success: false, error: "SUGGESTION_ALREADY_REVIEWED", status: suggestion.status }, { status: 409 });
+  }
+  if (typeof data.expected_version !== "string") {
+    return jsonResponse({ success: false, error: "SUGGESTION_VERSION_REQUIRED", message: "Muat ulang daftar Review sebelum memutuskan." }, { status: 409 });
+  }
+  if (!isVersionMatch(data.expected_version, editReviewVersion(suggestion))) {
+    return jsonResponse({ success: false, error: "SUGGESTION_STALE", message: "Data usulan atau listing berubah sejak Anda membukanya. Muat ulang daftar Review." }, { status: 409 });
   }
 
   const approved = data.decision === "approve";
@@ -202,15 +227,16 @@ export async function handleReviewEditSuggestion(db, auth, data) {
   if (approved && !Object.keys(selectedSuggestedChanges).length) {
     return jsonResponse({ success: false, error: "NO_VALID_FIELDS_SELECTED", message: "Field yang dipilih tidak ada di suggestion ini." }, { status: 400 });
   }
+  const previousListing = parseJson(suggestion.old_value, {});
   if (approved && suggestion.reason === OWNER_REVIEW_REASON && suggestion.field_name === EDIT_FIELD_NAME) {
     const current = await getListingSnapshot(db, suggestion.franchise_id);
-    const previous = parseJson(suggestion.old_value, {});
     if (!current || current.owner_user_id !== suggestion.suggested_by_user_id ||
-        Object.keys(selectedSuggestedChanges).some((field) => (current[field] ?? null) !== (previous[field] ?? null))) {
+        Object.keys(selectedSuggestedChanges).some((field) => (current[field] ?? null) !== (previousListing[field] ?? null))) {
       return jsonResponse({ success: false, error: 'OWNER_REVIEW_STALE',
         message: 'Data listing berubah sejak usulan diajukan. Tolak usulan lama dan minta pengajuan baru.' }, { status: 409 });
     }
-  }  const skippedFields = requestedFields
+  }
+  const skippedFields = requestedFields
     ? Object.keys(suggestedChanges).filter((field) => !Object.prototype.hasOwnProperty.call(selectedSuggestedChanges, field))
     : [];
   if (approved && suggestion.reason === OWNER_REVIEW_REASON && !String(data.notes || '').trim()) {
@@ -222,36 +248,115 @@ export async function handleReviewEditSuggestion(db, auth, data) {
     approved && requestedFields ? `Approved fields: ${Object.keys(selectedSuggestedChanges).join(", ")}.` : "",
     approved && skippedFields.length ? `Skipped fields: ${skippedFields.join(", ")}.` : "",
   ].filter(Boolean).join(" ");
+  const token = decisionToken();
+  const isProfileSuggestion = suggestion.field_name === "franchisor_profile";
+  const changes = approved && !isProfileSuggestion ? sanitizeChanges(selectedSuggestedChanges) : null;
+  if (approved && !isProfileSuggestion && (!changes || Object.keys(changes).length === 0)) {
+    return jsonResponse({ success: false, error: "NO_VALID_FIELDS_SELECTED", message: "Field yang dipilih tidak ada di suggestion ini." }, { status: 400 });
+  }
+  const selectedFields = approved ? Object.keys(isProfileSuggestion ? selectedSuggestedChanges : changes || {}) : [];
+  const suggestionUpdate = db
+    .prepare(
+      `UPDATE listing_edit_suggestions
+       SET status = ?, reviewed_by_user_id = ?, reviewed_at = CURRENT_TIMESTAMP, review_notes = ?,
+           updated_at = CURRENT_TIMESTAMP, decision_token = ?, decision_applied_fields = ?
+       WHERE id = ? AND franchise_id = ? AND site_id = ? AND status = 'pending'
+         AND suggested_by_user_id IS ? AND field_name IS ? AND reason IS ?
+         AND old_value IS ? AND suggested_value IS ? AND created_at IS ? AND updated_at IS ?
+         AND ${adminActorPredicate("actor")}
+         AND EXISTS (
+           SELECT 1 FROM franchises f
+           WHERE f.id = listing_edit_suggestions.franchise_id AND f.brand_name IS ? AND f.status IS ?
+             AND f.owner_user_id IS ? AND f.updated_at IS ?
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM franchise_site_publications p
+           WHERE p.franchise_id = listing_edit_suggestions.franchise_id AND p.site_id = listing_edit_suggestions.site_id
+             AND p.publication_status IS NOT ?
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM franchisor_profiles fp WHERE fp.id IS ? AND fp.updated_at IS NOT ?
+         )`,
+    )
+    .bind(
+      status, auth.id, reviewNotes, token, JSON.stringify(selectedFields),
+      suggestion.id, suggestion.franchise_id, suggestion.site_id,
+      nullish(suggestion.suggested_by_user_id), nullish(suggestion.field_name), nullish(suggestion.reason),
+      nullish(suggestion.old_value), nullish(suggestion.suggested_value),
+      nullish(suggestion.suggestion_created_at), nullish(suggestion.suggestion_updated_at),
+      auth.id,
+      nullish(suggestion.brand_name), nullish(suggestion.franchise_status),
+      nullish(suggestion.owner_user_id), nullish(suggestion.franchise_updated_at),
+      nullish(suggestion.publication_status),
+      nullish(suggestion.profile_id), nullish(suggestion.profile_updated_at),
+    );
+  const suggestionWon = `EXISTS (SELECT 1 FROM listing_edit_suggestions s WHERE s.id = ? AND s.status = ? AND s.decision_token = ?)`;
+  const suggestionWonParams = [suggestion.id, status, token];
+  const editWon = `EXISTS (SELECT 1 FROM listing_edit_suggestions s WHERE s.id = ? AND s.status = 'approved' AND s.decision_token = ?)`;
+  const editWonParams = [suggestion.id, token];
   const statements = [
-    db
-      .prepare(
-        `UPDATE listing_edit_suggestions
-         SET status = ?, reviewed_by_user_id = ?, reviewed_at = CURRENT_TIMESTAMP, review_notes = ?, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ?`
-      )
-      .bind(status, auth.id, reviewNotes, data.suggestion_id),
-    auditStatement(db, approved ? "dashboard.edit.approve" : "dashboard.edit.reject", "listing_edit_suggestions", data.suggestion_id, {
-      franchise_id: suggestion.franchise_id,
-      notes: reviewNotes,
-      fields: approved ? Object.keys(selectedSuggestedChanges) : [],
-      skipped_fields: skippedFields,
-    }, auth.id),
+    suggestionUpdate,
+    guardedAuditStatement(
+      db,
+      suggestionWon,
+      suggestionWonParams,
+      approved ? "dashboard.edit.approve" : "dashboard.edit.reject",
+      "listing_edit_suggestions",
+      data.suggestion_id,
+      {
+        franchise_id: suggestion.franchise_id,
+        notes: reviewNotes,
+        fields: selectedFields,
+        skipped_fields: skippedFields,
+        decision_token: token,
+      },
+      auth.id,
+    ),
   ];
+  let invariant = "";
+  let invariantParams = [];
 
-  if (approved && suggestion.field_name === 'franchisor_profile') {
-    const profileStatements = await reviewedProfileStatements(db, suggestion, selectedSuggestedChanges, auth.id);
+  if (approved && isProfileSuggestion) {
+    const profileStatements = await reviewedProfileStatements(db, suggestion, selectedSuggestedChanges, auth.id, { token });
     if (!profileStatements) return jsonResponse({ success: false, error: 'PROFILE_REVIEW_STALE', message: 'Data pemilik sudah berubah. Tolak usulan lama dan minta pengajuan baru.' }, { status: 409 });
     statements.push(...profileStatements);
+    const profileChecks = selectedFields.map((field) => `fp.${field.slice(8)} IS ?`).join(" AND ");
+    invariant = `EXISTS (SELECT 1 FROM listing_edit_suggestions s WHERE s.id IS ? AND s.status IS ? AND s.decision_token IS ? AND s.reviewed_by_user_id IS ?)
+      AND EXISTS (SELECT 1 FROM franchisor_profiles fp JOIN franchises f ON f.franchisor_profile_id = fp.id
+            WHERE f.id = ? AND f.owner_user_id IS ? AND ${profileChecks})
+      AND EXISTS (SELECT 1 FROM audit_events a WHERE a.entity_type = 'franchisor_profiles' AND a.action IS ? AND json_extract(a.metadata, '$.decision_token') IS ?)`;
+    invariantParams = [
+      suggestion.id, status, token, auth.id,
+      suggestion.franchise_id, suggestion.suggested_by_user_id,
+      ...selectedFields.map((field) => nullish(selectedSuggestedChanges[field])),
+      "dashboard.profile.review_applied", token,
+    ];
   } else if (approved) {
-    const changes = sanitizeChanges(selectedSuggestedChanges);
+    const fields = Object.keys(changes);
     const targetSiteIds = await getPublishedSiteIdsForFranchise(db, suggestion.franchise_id, SITE_ID);
+    const oldFieldGuards = fields.map((field) => `${field} IS ?`).join(" AND ");
+    const ownerGuard = suggestion.reason === OWNER_REVIEW_REASON ? " AND owner_user_id IS ?" : "";
+    const updateSql = `UPDATE franchises SET ${fields.map((field) => `${field} = ?`).join(", ")}, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND ${oldFieldGuards}${ownerGuard} AND ${editWon}`;
+    const updateBind = [
+      ...fields.map((field) => changes[field]),
+      suggestion.franchise_id,
+      ...fields.map((field) => nullish(previousListing[field])),
+      ...(suggestion.reason === OWNER_REVIEW_REASON ? [suggestion.suggested_by_user_id] : []),
+      ...editWonParams,
+    ];
     statements.push(
-      updateListingStatement(db, suggestion.franchise_id, changes),
-      auditStatement(db, "dashboard.edit.apply", "franchise", suggestion.franchise_id, {
-        suggestion_id: data.suggestion_id,
-        fields: Object.keys(changes),
-        skipped_fields: skippedFields,
-      }, auth.id),
+      db.prepare(updateSql).bind(...updateBind),
+      guardedAuditStatement(
+        db,
+        editWon,
+        editWonParams,
+        "dashboard.edit.apply",
+        "franchise",
+        suggestion.franchise_id,
+        { suggestion_id: data.suggestion_id, fields, skipped_fields: skippedFields, decision_token: token },
+        auth.id,
+      ),
       ...fanoutSiteRebuildStatements(db, targetSiteIds, {
         franchiseId: suggestion.franchise_id,
         reason: "dashboard_listing_edit_approved",
@@ -259,127 +364,396 @@ export async function handleReviewEditSuggestion(db, auth, data) {
         entityId: data.suggestion_id,
         actorUserId: auth.id,
         source: "dashboard",
-        metadata: { fields: Object.keys(changes), skipped_fields: skippedFields },
+        metadata: { fields, skipped_fields: skippedFields },
+        guardSql: editWon,
+        guardParams: editWonParams,
       }),
     );
+    const finalChecks = fields.map((field) => `f.${field} IS ?`).join(" AND ");
+    invariant = `EXISTS (SELECT 1 FROM listing_edit_suggestions s WHERE s.id IS ? AND s.status IS ? AND s.decision_token IS ? AND s.reviewed_by_user_id IS ?)
+      AND EXISTS (SELECT 1 FROM franchises f WHERE f.id = ? AND ${finalChecks})
+      AND EXISTS (SELECT 1 FROM audit_events a WHERE a.entity_type = 'franchise' AND a.entity_id IS ? AND a.action IS ? AND json_extract(a.metadata, '$.decision_token') IS ?)`;
+    invariantParams = [
+      suggestion.id, status, token, auth.id,
+      suggestion.franchise_id,
+      ...fields.map((field) => nullish(changes[field])),
+      suggestion.franchise_id, "dashboard.edit.apply", token,
+    ];
+  } else {
+    invariant = `EXISTS (SELECT 1 FROM listing_edit_suggestions s WHERE s.id IS ? AND s.status IS ? AND s.decision_token IS ? AND s.reviewed_by_user_id IS ?)
+      AND EXISTS (SELECT 1 FROM audit_events a WHERE a.entity_type = 'listing_edit_suggestions' AND a.entity_id IS ? AND a.action IS ? AND json_extract(a.metadata, '$.decision_token') IS ?)`;
+    invariantParams = [
+      suggestion.id, status, token, auth.id,
+      data.suggestion_id, "dashboard.edit.reject", token,
+    ];
   }
-
+  statements.push(...commitGuardStatements(db, token, invariant, invariantParams));
   try {
-    await db.batch(statements);
-  } catch (error) {
-    if (/owner_edit_(already_reviewed|review_notes_required)/.test(String(error))) {
+    const results = await db.batch(statements);
+    if (results[0]?.meta?.changes !== 1) {
       return jsonResponse({ success: false, error: 'SUGGESTION_ALREADY_REVIEWED',
-        message: 'Usulan telah diputuskan atau catatan pemeriksaan belum lengkap. Muat ulang daftar Review.' }, { status: 409 });
+        message: 'Usulan telah diputuskan. Muat ulang daftar Review.' }, { status: 409 });
+    }
+  } catch (error) {
+    if (/owner_edit_|review_commit_guards|CHECK constraint|decision_token/.test(String(error))) {
+      return jsonResponse({ success: false, error: 'SUGGESTION_ALREADY_REVIEWED',
+        message: 'Usulan telah diputuskan, datanya berubah, atau catatan pemeriksaan belum lengkap. Muat ulang daftar Review.' }, { status: 409 });
     }
     throw error;
   }
   return jsonResponse({ success: true, status });
 }
 
+const BRAND_REVIEW_SELECT = `SELECT r.id, r.franchise_id, r.applicant_user_id, r.status, r.review_notes,
+    r.created_at AS review_created_at, r.updated_at AS review_updated_at,
+    r.trademark_notice, r.trademark_notice_set_at, r.trademark_notice_set_by,
+    f.brand_name, f.status AS franchise_status, f.owner_user_id, f.source_sheet, f.verification_tier, f.slug,
+    p.id AS publication_id, p.site_id AS publication_site_id, p.slug AS publication_slug, p.publication_status,
+    fp.id AS profile_id, fp.company_name, fp.legal_name, fp.pic_name, fp.nib_number, fp.haki_status, fp.haki_number,
+    fp.email_contact, fp.whatsapp, fp.website_url, fp.instagram_url, fp.facebook_url, fp.tiktok_url, fp.youtube_url, fp.linkedin_url,
+    u.primary_email AS applicant_email, u.status AS applicant_status
+  FROM franchise_submission_reviews r
+  JOIN franchises f ON f.id = r.franchise_id
+  JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
+  LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
+  LEFT JOIN users u ON u.id = r.applicant_user_id
+  WHERE r.id = ? AND f.source_site_id = ?
+  LIMIT 1`;
+
+const BRAND_PROFILE_EVIDENCE_COLUMNS = [
+  "id", "company_name", "legal_name", "pic_name", "nib_number", "haki_status", "haki_number",
+  "email_contact", "whatsapp", "website_url", "instagram_url", "facebook_url", "tiktok_url", "youtube_url", "linkedin_url",
+];
+
+function nullish(value) {
+  return value === undefined ? null : value;
+}
+
+function brandProfilePredicate(review) {
+  return BRAND_PROFILE_EVIDENCE_COLUMNS.map((column) => `fp.${column} IS ?`).join(" AND ");
+}
+
+function brandProfileParams(review) {
+  return BRAND_PROFILE_EVIDENCE_COLUMNS.map((column) => {
+    if (column === "id") return nullish(review.profile_id);
+    return nullish(review[column]);
+  });
+}
+
+async function readBrandReview(db, reviewId) {
+  return db.prepare(BRAND_REVIEW_SELECT).bind(SITE_ID, reviewId, SITE_ID).first();
+}
+
 export async function handleReviewBrandSubmission(db, auth, data) {
   assertAdmin(auth);
   if (!data.notes?.trim()) return jsonResponse({ success: false, error: "BRAND_EVIDENCE_REQUIRED" }, { status: 400 });
-  const review = await db.prepare(`
-    SELECT r.id, r.franchise_id, r.applicant_user_id, r.status,
-      f.brand_name, f.status AS franchise_status, f.owner_user_id,
-      p.id AS publication_id, p.publication_status
-    FROM franchise_submission_reviews r
-    JOIN franchises f ON f.id = r.franchise_id
-    JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
-    WHERE r.id = ? AND f.source_site_id = ? LIMIT 1
-  `).bind(SITE_ID, data.review_id, SITE_ID).first();
+  const review = await readBrandReview(db, data.review_id);
   if (!review) return jsonResponse({ success: false, error: "BRAND_REVIEW_NOT_FOUND" }, { status: 404 });
   if (review.status !== "pending") {
     return jsonResponse({ success: false, error: "BRAND_ALREADY_REVIEWED" }, { status: 409 });
   }
-  if (review.franchise_status !== "pending_review" || review.owner_user_id || review.publication_status !== "draft") {
+  if (review.franchise_status !== "pending_review" || review.owner_user_id || review.applicant_status !== "active") {
     return jsonResponse({ success: false, error: "BRAND_REVIEW_CONFLICT" }, { status: 409 });
   }
   const approved = data.decision === "approve";
+  const currentVersion = brandReviewVersion(review);
+  if (typeof data.expected_version !== "string") {
+    return jsonResponse({ success: false, error: "BRAND_REVIEW_VERSION_REQUIRED", message: "Muat ulang antrean review sebelum memutuskan." }, { status: 409 });
+  }
+  if (!isVersionMatch(data.expected_version, currentVersion)) {
+    return jsonResponse({ success: false, error: "BRAND_REVIEW_STALE", message: "Data pengajuan berubah sejak Anda membukanya. Muat ulang antrean review." }, { status: 409 });
+  }
+  if (approved && review.publication_status !== "draft") {
+    return jsonResponse({ success: false, error: "BRAND_REVIEW_CONFLICT" }, { status: 409 });
+  }
+  if (!approved && !["draft", "hidden"].includes(review.publication_status)) {
+    return jsonResponse({ success: false, error: "BRAND_REVIEW_CONFLICT" }, { status: 409 });
+  }
+  const token = decisionToken();
   const status = approved ? "approved" : "rejected";
-  const statements = [
-    db.prepare(`UPDATE franchise_submission_reviews
-      SET status = ?, review_notes = ?, reviewed_by_user_id = ?, reviewed_at = CURRENT_TIMESTAMP,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE id = ? AND franchise_id = ? AND status IN ('pending', 'rejected')`)
-      .bind(status, data.notes.trim(), auth.id, review.id, review.franchise_id),
-  ];
+  const notes = data.notes.trim();
+  const reviewUpdate = db
+    .prepare(
+      `UPDATE franchise_submission_reviews
+       SET status = ?, review_notes = ?, reviewed_by_user_id = ?, reviewed_at = CURRENT_TIMESTAMP,
+           updated_at = CURRENT_TIMESTAMP, decision_token = ?,
+           trademark_notice = NULL, trademark_notice_set_by = NULL, trademark_notice_set_at = NULL
+       WHERE id = ? AND franchise_id = ? AND status = 'pending' AND applicant_user_id IS ?
+         AND review_notes IS ? AND created_at IS ? AND updated_at IS ?
+         AND trademark_notice IS ? AND trademark_notice_set_at IS ? AND trademark_notice_set_by IS ?
+         AND EXISTS (SELECT 1 FROM users u WHERE u.id = franchise_submission_reviews.applicant_user_id AND u.status = 'active')
+         AND ${adminActorPredicate("actor")}
+         AND EXISTS (
+           SELECT 1 FROM franchises f
+           WHERE f.id = franchise_submission_reviews.franchise_id
+             AND f.brand_name IS ? AND f.status = 'pending_review' AND f.owner_user_id IS NULL
+             AND f.source_sheet = 'FRANCHISOR' AND f.verification_tier IS ? AND f.slug IS ?
+         )
+         AND EXISTS (
+           SELECT 1 FROM franchise_site_publications p
+           WHERE p.id IS ? AND p.franchise_id = franchise_submission_reviews.franchise_id
+             AND p.site_id = ? AND p.slug IS ? AND p.publication_status IS ?
+         )
+         AND EXISTS (SELECT 1 FROM franchisor_profiles fp WHERE ${brandProfilePredicate(review)})`,
+    )
+    .bind(
+      status, notes, auth.id, token,
+      review.id, review.franchise_id, nullish(review.applicant_user_id),
+      nullish(review.review_notes), nullish(review.review_created_at), nullish(review.review_updated_at),
+      nullish(review.trademark_notice), nullish(review.trademark_notice_set_at), nullish(review.trademark_notice_set_by),
+      auth.id,
+      nullish(review.brand_name), nullish(review.verification_tier), nullish(review.slug),
+      nullish(review.publication_id), review.publication_site_id, nullish(review.publication_slug), nullish(review.publication_status),
+      ...brandProfileParams(review),
+    );
+  const reviewWon = `EXISTS (SELECT 1 FROM franchise_submission_reviews r WHERE r.id = ? AND r.status = ? AND r.decision_token = ?)`;
+  const reviewWonParams = [review.id, status, token];
+  const statements = [reviewUpdate];
   if (approved) {
     statements.push(
-      db.prepare(`UPDATE franchises SET status = 'free', owner_user_id = ?, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND status = 'pending_review' AND owner_user_id IS NULL`)
-        .bind(review.applicant_user_id, review.franchise_id),
-      db.prepare(`UPDATE franchise_site_publications
-        SET publication_status = 'published', first_published_at = CURRENT_TIMESTAMP,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = ? AND publication_status = 'draft'`).bind(review.publication_id)
+      db
+        .prepare(
+          `UPDATE franchises SET status = 'free', owner_user_id = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND status = 'pending_review' AND owner_user_id IS NULL AND ${reviewWon}`,
+        )
+        .bind(review.applicant_user_id, review.franchise_id, ...reviewWonParams),
+      db
+        .prepare(
+          `UPDATE franchise_site_publications
+           SET publication_status = 'published', first_published_at = COALESCE(first_published_at, CURRENT_TIMESTAMP),
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND site_id = ? AND publication_status = 'draft' AND ${reviewWon}`,
+        )
+        .bind(review.publication_id, review.publication_site_id, ...reviewWonParams),
+    );
+  } else {
+    statements.push(
+      db
+        .prepare(
+          `UPDATE franchises SET status = 'archived', updated_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND status = 'pending_review' AND owner_user_id IS NULL AND ${reviewWon}`,
+        )
+        .bind(review.franchise_id, ...reviewWonParams),
     );
   }
-  if (!approved) {
-    statements.push(db.prepare(`UPDATE franchises SET status = 'archived', updated_at = CURRENT_TIMESTAMP
-      WHERE id = ? AND status = 'pending_review' AND owner_user_id IS NULL`).bind(review.franchise_id));
+  statements.push(
+    db
+      .prepare(
+        `UPDATE franchisor_submission_attempts SET status = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE franchise_id = ? AND status = 'pending' AND ${reviewWon}`,
+      )
+      .bind(status, review.franchise_id, ...reviewWonParams),
+    guardedAuditStatement(
+      db,
+      reviewWon,
+      reviewWonParams,
+      `dashboard.brand_submission.${status}`,
+      "franchises",
+      review.franchise_id,
+      { brand_name: review.brand_name, review_id: review.id, verification_notes: notes, decision_token: token },
+      auth.id,
+    ),
+  );
+  if (approved) {
+    statements.push(...siteRebuildStatements(db, {
+      siteId: SITE_ID,
+      franchiseId: review.franchise_id,
+      reason: "brand_submission_approved",
+      entityType: "franchises",
+      entityId: review.franchise_id,
+      actorUserId: auth.id,
+      source: "dashboard",
+      metadata: { review_id: review.id, brand_name: review.brand_name },
+      guardSql: reviewWon,
+      guardParams: reviewWonParams,
+    }));
   }
-  statements.push(auditStatement(db, `dashboard.brand_submission.${status}`, "franchises", review.franchise_id, {
-    brand_name: review.brand_name, review_id: review.id, verification_notes: data.notes.trim(),
-  }, auth.id));
-  if (approved) statements.push(...siteRebuildStatements(db, {
-    siteId: SITE_ID, franchiseId: review.franchise_id, reason: "brand_submission_approved",
-    entityType: "franchises", entityId: review.franchise_id, actorUserId: auth.id,
-    source: "dashboard", metadata: { review_id: review.id, brand_name: review.brand_name },
-  }));
+  const expectedPublication = approved ? "published" : review.publication_status;
+  const invariant = `EXISTS (SELECT 1 FROM franchise_submission_reviews r WHERE r.id IS ? AND r.status IS ? AND r.decision_token IS ? AND r.reviewed_by_user_id IS ? AND r.trademark_notice IS NULL)
+    AND ${approved
+      ? `EXISTS (SELECT 1 FROM franchises f WHERE f.id = ? AND f.status = 'free' AND f.owner_user_id IS ?)`
+      : `EXISTS (SELECT 1 FROM franchises f WHERE f.id = ? AND f.status = 'archived' AND f.owner_user_id IS NULL)`}
+    AND EXISTS (SELECT 1 FROM franchise_site_publications p WHERE p.id IS ? AND p.site_id = ? AND p.publication_status IS ?)
+    AND EXISTS (SELECT 1 FROM audit_events a WHERE a.entity_type = 'franchises' AND a.entity_id IS ? AND a.action IS ? AND json_extract(a.metadata, '$.decision_token') IS ?)`;
+  const invariantParams = [
+    review.id, status, token, auth.id,
+    review.franchise_id,
+    ...(approved ? [review.applicant_user_id] : []),
+    review.publication_id,
+    review.publication_site_id,
+    expectedPublication,
+    review.franchise_id,
+    `dashboard.brand_submission.${status}`,
+    token,
+  ];
+  statements.push(...commitGuardStatements(db, token, invariant, invariantParams));
   try {
     const results = await db.batch(statements);
-    if (results[0]?.meta?.changes !== 1 || results[1]?.meta?.changes !== 1 || (approved && results[2]?.meta?.changes !== 1)) {
+    if (results[0]?.meta?.changes !== 1) {
       return jsonResponse({ success: false, error: "BRAND_REVIEW_CONFLICT" }, { status: 409 });
     }
   } catch (error) {
-    if (/new_brand_(already_approved|already_reviewed|invalid_decision|evidence_required|not_pending|review_required)/.test(String(error))) {
-      return jsonResponse({ success: false, error: "BRAND_REVIEW_CONFLICT" }, { status: 409 });
+    if (/new_brand_|review_commit_guards|CHECK constraint|trademark_notice/.test(String(error))) {
+      return jsonResponse({ success: false, error: "BRAND_REVIEW_CONFLICT", message: "Pengajuan berubah atau sudah diputuskan. Muat ulang antrean review." }, { status: 409 });
     }
     throw error;
   }
-  return jsonResponse({ success: true, status, franchise_id: review.franchise_id });
+  return jsonResponse({ success: true, status, franchise_id: review.franchise_id, version: brandReviewVersion({ ...review, status, review_notes: notes, trademark_notice: null, trademark_notice_set_at: null, trademark_notice_set_by: null }) });
 }
+
+export async function handleRequestTrademarkProof(db, auth, data) {
+  assertAdmin(auth);
+  let notice;
+  try {
+    notice = normalizeTrademarkNotice(data.notice === undefined || data.notice === "" ? DEFAULT_TRADEMARK_NOTICE : data.notice);
+  } catch {
+    return jsonResponse({ success: false, error: "TRADEMARK_NOTICE_INVALID", message: "Teks pemberitahuan bukti merek tidak valid atau terlalu panjang." }, { status: 400 });
+  }
+  const review = await readBrandReview(db, data.review_id);
+  if (!review) return jsonResponse({ success: false, error: "BRAND_REVIEW_NOT_FOUND" }, { status: 404 });
+  if (review.status !== "pending") {
+    return jsonResponse({ success: false, error: "BRAND_ALREADY_REVIEWED", message: "Pengajuan sudah diputuskan." }, { status: 409 });
+  }
+  if (review.franchise_status !== "pending_review" || review.owner_user_id) {
+    return jsonResponse({ success: false, error: "BRAND_REVIEW_CONFLICT" }, { status: 409 });
+  }
+  if (typeof data.expected_version !== "string" || !isVersionMatch(data.expected_version, brandReviewVersion(review))) {
+    return jsonResponse({ success: false, error: "BRAND_REVIEW_STALE", message: "Data pengajuan berubah. Muat ulang antrean review." }, { status: 409 });
+  }
+  const result = await db
+    .prepare(
+      `UPDATE franchise_submission_reviews
+       SET trademark_notice = ?, trademark_notice_set_by = ?, trademark_notice_set_at = CURRENT_TIMESTAMP,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND franchise_id = ? AND status = 'pending'
+         AND review_notes IS ? AND created_at IS ? AND updated_at IS ?
+         AND trademark_notice IS ? AND trademark_notice_set_at IS ? AND trademark_notice_set_by IS ?
+         AND EXISTS (SELECT 1 FROM franchises f WHERE f.id = franchise_submission_reviews.franchise_id
+               AND f.brand_name IS ? AND f.status = 'pending_review' AND f.owner_user_id IS NULL)
+         AND ${adminActorPredicate("actor")}`,
+    )
+    .bind(
+      notice, auth.id, review.id, review.franchise_id,
+      nullish(review.review_notes), nullish(review.review_created_at), nullish(review.review_updated_at),
+      nullish(review.trademark_notice), nullish(review.trademark_notice_set_at), nullish(review.trademark_notice_set_by),
+      nullish(review.brand_name), auth.id,
+    )
+    .run();
+  if (result?.meta?.changes !== 1) {
+    return jsonResponse({ success: false, error: "TRADEMARK_NOTICE_STALE", message: "Pengajuan berubah atau sudah diputuskan." }, { status: 409 });
+  }
+  return jsonResponse({ success: true, review_id: review.id, trademark_notice: notice });
+}
+
+export async function handleClearTrademarkProof(db, auth, data) {
+  assertAdmin(auth);
+  const review = await readBrandReview(db, data.review_id);
+  if (!review) return jsonResponse({ success: false, error: "BRAND_REVIEW_NOT_FOUND" }, { status: 404 });
+  if (review.status !== "pending") {
+    return jsonResponse({ success: false, error: "BRAND_ALREADY_REVIEWED", message: "Pengajuan sudah diputuskan." }, { status: 409 });
+  }
+  if (typeof data.expected_version !== "string" || !isVersionMatch(data.expected_version, brandReviewVersion(review))) {
+    return jsonResponse({ success: false, error: "BRAND_REVIEW_STALE", message: "Data pengajuan berubah. Muat ulang antrean review." }, { status: 409 });
+  }
+  const result = await db
+    .prepare(
+      `UPDATE franchise_submission_reviews
+       SET trademark_notice = NULL, trademark_notice_set_by = NULL, trademark_notice_set_at = NULL,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND franchise_id = ? AND status = 'pending'
+         AND review_notes IS ? AND created_at IS ? AND updated_at IS ?
+         AND trademark_notice IS ? AND trademark_notice_set_at IS ? AND trademark_notice_set_by IS ?
+         AND EXISTS (SELECT 1 FROM franchises f WHERE f.id = franchise_submission_reviews.franchise_id
+               AND f.brand_name IS ? AND f.status = 'pending_review' AND f.owner_user_id IS NULL)
+         AND ${adminActorPredicate("actor")}`,
+    )
+    .bind(
+      review.id, review.franchise_id,
+      nullish(review.review_notes), nullish(review.review_created_at), nullish(review.review_updated_at),
+      nullish(review.trademark_notice), nullish(review.trademark_notice_set_at), nullish(review.trademark_notice_set_by),
+      nullish(review.brand_name), auth.id,
+    )
+    .run();
+  if (result?.meta?.changes !== 1) {
+    return jsonResponse({ success: false, error: "TRADEMARK_NOTICE_STALE", message: "Pengajuan berubah atau sudah diputuskan." }, { status: 409 });
+  }
+  return jsonResponse({ success: true, review_id: review.id, trademark_notice: null });
+}
+
+const CLAIM_REVIEW_SELECT = `SELECT fc.id, fc.franchise_id, fc.claimant_user_id, fc.franchisor_profile_id,
+    fc.status, fc.evidence_text, fc.review_notes,
+    fc.created_at AS claim_created_at, fc.updated_at AS claim_updated_at,
+    f.brand_name, f.status AS franchise_status, f.owner_user_id, f.source_sheet, f.verification_tier,
+    fp.company_name, fp.pic_name, fp.nib_number, fp.haki_status, fp.haki_number,
+    fp.email_contact, fp.whatsapp, fp.website_url,
+    u.primary_email AS claimant_email, u.status AS claimant_status
+  FROM franchise_claims fc
+  JOIN franchises f ON f.id = fc.franchise_id
+  LEFT JOIN franchisor_profiles fp ON fp.id = fc.franchisor_profile_id
+  LEFT JOIN users u ON u.id = fc.claimant_user_id
+  WHERE fc.id = ? AND fc.source_site_id = ?
+  LIMIT 1`;
+
+const CLAIM_PROFILE_EVIDENCE_COLUMNS = [
+  "company_name", "pic_name", "nib_number", "haki_status", "haki_number", "email_contact", "whatsapp", "website_url",
+];
 
 export async function handleReviewClaim(db, auth, data) {
   assertAdmin(auth);
-  const claim = await db
-    .prepare(
-      `SELECT fc.*, f.brand_name, f.status AS franchise_status, f.verification_tier, f.owner_user_id, f.source_sheet
-       FROM franchise_claims fc
-       JOIN franchises f ON f.id = fc.franchise_id
-       WHERE fc.id = ? AND fc.source_site_id = ?
-       LIMIT 1`
-    )
-    .bind(data.claim_id, SITE_ID)
-    .first();
-
+  const claim = await db.prepare(CLAIM_REVIEW_SELECT).bind(data.claim_id, SITE_ID).first();
   if (!claim) return jsonResponse({ success: false, error: "CLAIM_NOT_FOUND" }, { status: 404 });
   if (claim.status !== "pending") {
     return jsonResponse({ success: false, error: "CLAIM_ALREADY_REVIEWED", status: claim.status }, { status: 409 });
   }
-
   const approved = data.decision === "approve";
-  if (approved && (!data.notes?.trim() || !claim.claimant_user_id || !claim.franchisor_profile_id))
+  if (approved && (!data.notes?.trim() || !claim.claimant_user_id || !claim.franchisor_profile_id)) {
     return jsonResponse({ success: false, error: "CLAIM_EVIDENCE_REQUIRED", message: "Catat bukti verifikasi independen sebelum menyetujui klaim." }, { status: 400 });
-  if (approved && (claim.owner_user_id || claim.franchise_status !== "unclaimed" || claim.source_sheet !== "UNCLAIMED"))
+  }
+  if (claim.claimant_status && claim.claimant_status !== "active") {
+    return jsonResponse({ success: false, error: "CLAIM_OWNER_CONFLICT", message: "Akun pengaju tidak aktif. Klaim tidak dapat diputuskan." }, { status: 409 });
+  }
+  if (typeof data.expected_version !== "string") {
+    return jsonResponse({ success: false, error: "CLAIM_VERSION_REQUIRED", message: "Muat ulang antrean klaim sebelum memutuskan." }, { status: 409 });
+  }
+  if (!isVersionMatch(data.expected_version, claimReviewVersion(claim))) {
+    return jsonResponse({ success: false, error: "CLAIM_OWNER_CONFLICT", message: "Klaim atau data listing berubah sejak Anda membukanya. Muat ulang dashboard." }, { status: 409 });
+  }
+  if (approved && (claim.owner_user_id || claim.franchise_status !== "unclaimed" || claim.source_sheet !== "UNCLAIMED")) {
     return jsonResponse({ success: false, error: "CLAIM_OWNER_CONFLICT", message: "Listing tidak lagi tersedia untuk diklaim. Periksa pemilik dan statusnya." }, { status: 409 });
+  }
+  const token = decisionToken();
   const status = approved ? "approved" : "rejected";
-  const statements = [
-    db
-      .prepare(
-        `UPDATE franchise_claims
-         SET status = ?, reviewed_by_user_id = ?, reviewed_at = CURRENT_TIMESTAMP, review_notes = ?, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ?`
-      )
-      .bind(status, auth.id, data.notes, data.claim_id),
-    auditStatement(db, approved ? "dashboard.claim.approve" : "dashboard.claim.reject", "franchise_claims", data.claim_id, {
-      franchise_id: claim.franchise_id,
-      claimant_user_id: claim.claimant_user_id,
-      notes: data.notes,
-    }, auth.id),
-  ];
-
+  const notes = data.notes || "";
+  const profileClause = CLAIM_PROFILE_EVIDENCE_COLUMNS.map((column) => `fp.${column} IS ?`).join(" AND ");
+  const claimUpdate = db
+    .prepare(
+      `UPDATE franchise_claims
+       SET status = ?, reviewed_by_user_id = ?, reviewed_at = CURRENT_TIMESTAMP, review_notes = ?,
+           updated_at = CURRENT_TIMESTAMP, decision_token = ?
+       WHERE id = ? AND franchise_id = ? AND status = 'pending'
+         AND claimant_user_id IS ? AND franchisor_profile_id IS ?
+         AND evidence_text IS ? AND review_notes IS ? AND created_at IS ? AND updated_at IS ?
+         AND ${adminActorPredicate("actor")}
+         AND EXISTS (SELECT 1 FROM users u WHERE u.id = franchise_claims.claimant_user_id AND u.status = 'active')
+         AND EXISTS (
+           SELECT 1 FROM franchises f
+           WHERE f.id = franchise_claims.franchise_id AND f.brand_name IS ? AND f.status IS ?
+             AND f.owner_user_id IS ? AND f.source_sheet IS ? AND f.verification_tier IS ?
+         )
+         AND EXISTS (SELECT 1 FROM franchisor_profiles fp WHERE fp.id IS ? AND ${profileClause})`,
+    )
+    .bind(
+      status, auth.id, notes, token,
+      claim.id, claim.franchise_id, nullish(claim.claimant_user_id), nullish(claim.franchisor_profile_id),
+      nullish(claim.evidence_text), nullish(claim.review_notes), nullish(claim.claim_created_at), nullish(claim.claim_updated_at),
+      auth.id,
+      nullish(claim.brand_name), nullish(claim.franchise_status), nullish(claim.owner_user_id),
+      nullish(claim.source_sheet), nullish(claim.verification_tier),
+      nullish(claim.franchisor_profile_id), ...CLAIM_PROFILE_EVIDENCE_COLUMNS.map((column) => nullish(claim[column])),
+    );
+  const claimWon = `EXISTS (SELECT 1 FROM franchise_claims c WHERE c.id = ? AND c.status = ? AND c.decision_token = ?)`;
+  const claimWonParams = [claim.id, status, token];
+  const statements = [claimUpdate];
   if (approved) {
     statements.push(
       db
@@ -391,14 +765,41 @@ export async function handleReviewClaim(db, auth, data) {
                verification_tier = CASE WHEN verification_tier = 'unclaimed' THEN 'free' ELSE verification_tier END,
                source_sheet = 'FRANCHISOR',
                updated_at = CURRENT_TIMESTAMP
-           WHERE id = ? AND owner_user_id IS NULL AND status = 'unclaimed' AND source_sheet = 'UNCLAIMED'
-              AND EXISTS (SELECT 1 FROM franchise_claims WHERE id = ? AND status = 'approved' AND claimant_user_id = ?)`
+           WHERE id = ? AND owner_user_id IS NULL AND status = 'unclaimed' AND source_sheet = 'UNCLAIMED' AND ${claimWon}`,
         )
-        .bind(claim.claimant_user_id, claim.franchisor_profile_id, claim.franchise_id, data.claim_id, claim.claimant_user_id),
-      auditStatement(db, "dashboard.claim.apply_owner", "franchise", claim.franchise_id, {
-        claim_id: data.claim_id,
-        claimant_user_id: claim.claimant_user_id,
-      }, auth.id),
+        .bind(claim.claimant_user_id, claim.franchisor_profile_id, claim.franchise_id, ...claimWonParams),
+    );
+  }
+  statements.push(
+    db
+      .prepare(
+        `UPDATE franchisor_submission_attempts SET status = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE claim_id = ? AND status = 'pending' AND ${claimWon}`,
+      )
+      .bind(status, claim.id, ...claimWonParams),
+    guardedAuditStatement(
+      db,
+      claimWon,
+      claimWonParams,
+      approved ? "dashboard.claim.approve" : "dashboard.claim.reject",
+      "franchise_claims",
+      data.claim_id,
+      { franchise_id: claim.franchise_id, claimant_user_id: claim.claimant_user_id, notes: data.notes, decision_token: token },
+      auth.id,
+    ),
+  );
+  if (approved) {
+    statements.push(
+      guardedAuditStatement(
+        db,
+        claimWon,
+        claimWonParams,
+        "dashboard.claim.apply_owner",
+        "franchise",
+        claim.franchise_id,
+        { claim_id: data.claim_id, claimant_user_id: claim.claimant_user_id, decision_token: token },
+        auth.id,
+      ),
       ...fanoutSiteRebuildStatements(db, await getPublishedSiteIdsForFranchise(db, claim.franchise_id, SITE_ID), {
         franchiseId: claim.franchise_id,
         reason: "dashboard_claim_approved",
@@ -407,20 +808,41 @@ export async function handleReviewClaim(db, auth, data) {
         actorUserId: auth.id,
         source: "dashboard",
         metadata: { claimant_user_id: claim.claimant_user_id },
+        guardSql: claimWon,
+        guardParams: claimWonParams,
       }),
     );
   }
-
+  const expectedTier = approved && claim.verification_tier === "unclaimed" ? "free" : claim.verification_tier;
+  const invariant = `EXISTS (SELECT 1 FROM franchise_claims c WHERE c.id IS ? AND c.status IS ? AND c.decision_token IS ? AND c.reviewed_by_user_id IS ?)
+    AND ${approved
+      ? `EXISTS (SELECT 1 FROM franchises f WHERE f.id = ? AND f.owner_user_id IS ? AND f.franchisor_profile_id IS ? AND f.status = 'free' AND f.source_sheet = 'FRANCHISOR' AND f.verification_tier IS ?)`
+      : `EXISTS (SELECT 1 FROM franchises f WHERE f.id = ? AND f.owner_user_id IS ? AND f.status IS ? AND f.source_sheet IS ? AND f.verification_tier IS ?)`}
+    AND EXISTS (SELECT 1 FROM audit_events a WHERE a.entity_type = 'franchise_claims' AND a.entity_id IS ? AND json_extract(a.metadata, '$.decision_token') IS ?)`;
+  const invariantParams = approved
+    ? [
+        claim.id, status, token, auth.id,
+        claim.franchise_id, claim.claimant_user_id, claim.franchisor_profile_id, expectedTier,
+        claim.id, token,
+      ]
+    : [
+        claim.id, status, token, auth.id,
+        claim.franchise_id, claim.owner_user_id, claim.franchise_status, claim.source_sheet, claim.verification_tier,
+        claim.id, token,
+      ];
+  statements.push(...commitGuardStatements(db, token, invariant, invariantParams));
   try {
     const result = await db.batch(statements);
-    if (result[0]?.meta?.changes !== 1 || (approved && result[2]?.meta?.changes !== 1))
+    if (result[0]?.meta?.changes !== 1) {
       return jsonResponse({ success: false, error: "CLAIM_OWNER_CONFLICT", message: "Klaim atau pemilik berubah saat ditinjau. Muat ulang dashboard." }, { status: 409 });
+    }
   } catch (error) {
-    if (/claim_(target_not_unclaimed|already_pending|already_reviewed)/.test(String(error)))
-      return jsonResponse({ success: false, error: "CLAIM_OWNER_CONFLICT", message: "Listing tidak lagi tersedia untuk diklaim. Muat ulang dashboard." }, { status: 409 });
+    if (/claim_|review_commit_guards|CHECK constraint|owner_edit_/.test(String(error))) {
+      return jsonResponse({ success: false, error: "CLAIM_OWNER_CONFLICT", message: "Klaim atau pemilik berubah saat ditinjau. Muat ulang dashboard." }, { status: 409 });
+    }
     throw error;
   }
-  return jsonResponse({ success: true, status });
+  return jsonResponse({ success: true, status, version: claimReviewVersion({ ...claim, status, review_notes: notes }) });
 }
 
 export async function handleRefreshQualityChecks(db, auth) {
@@ -432,10 +854,11 @@ export async function handleUpdatePublication(db, auth, data) {
   assertAdmin(auth);
   const publication = await db
     .prepare(
-      `SELECT p.*, f.brand_name, r.status AS brand_review_status
+      `SELECT p.*, f.brand_name, f.status AS franchise_status,
+              (SELECT r.status FROM franchise_submission_reviews r WHERE r.franchise_id = f.id
+                ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS brand_review_status
        FROM franchise_site_publications p
        JOIN franchises f ON f.id = p.franchise_id
-       LEFT JOIN franchise_submission_reviews r ON r.franchise_id = f.id
        WHERE p.franchise_id = ? AND p.site_id = ?
        LIMIT 1`
     )
@@ -444,27 +867,58 @@ export async function handleUpdatePublication(db, auth, data) {
 
   if (!publication) return jsonResponse({ success: false, error: "PUBLICATION_NOT_FOUND" }, { status: 404 });
 
+  if (publication.brand_review_status === "pending") {
+    return jsonResponse({ success: false, error: "BRAND_REVIEW_REQUIRED", message: "Pengajuan brand masih menunggu kepemilikan. Selesaikan review brand sebelum mengubah publikasi." }, { status: 409 });
+  }
   if (data.publication_status === "published" && publication.brand_review_status && publication.brand_review_status !== "approved") {
     return jsonResponse({ success: false, error: "BRAND_REVIEW_REQUIRED", message: "Verifikasi kepemilikan brand sebelum menerbitkan listing." }, { status: 409 });
   }
+  if (data.publication_status === "published" && !["unclaimed", "free", "verified", "premium"].includes(String(publication.franchise_status || ""))) {
+    return jsonResponse({ success: false, error: "PUBLICATION_NOT_ELIGIBLE", message: "Status listing tidak memenuhi syarat untuk tayang publik." }, { status: 409 });
+  }
+  const token = decisionToken();
+  const guard = `EXISTS (SELECT 1 FROM review_commit_guards g WHERE g.token = ? AND g.ok = 1)`;
+  const predicate = `franchise_id = ? AND site_id = ? AND publication_status IS ?
+    AND NOT EXISTS (SELECT 1 FROM franchise_submission_reviews r WHERE r.franchise_id = ? AND r.status = 'pending' AND ? <> 'published')
+    AND ${adminActorPredicate("actor")}
+    AND NOT EXISTS (
+      SELECT 1 FROM franchises f
+      WHERE f.id = franchise_site_publications.franchise_id
+        AND ? = 'published'
+        AND (f.status NOT IN ('unclaimed', 'free', 'verified', 'premium')
+             OR EXISTS (SELECT 1 FROM franchise_submission_reviews sr WHERE sr.franchise_id = f.id AND sr.status <> 'approved'))
+    )`;
+  const predicateParams = [data.franchise_id, data.site_id, publication.publication_status, data.franchise_id, data.publication_status, auth.id, data.publication_status];
   const statements = [
+    db
+      .prepare(`INSERT INTO review_commit_guards (token, ok) SELECT ?, CASE WHEN EXISTS (SELECT 1 FROM franchise_site_publications WHERE ${predicate}) THEN 1 ELSE 0 END`)
+      .bind(token, ...predicateParams),
     db
       .prepare(
         `UPDATE franchise_site_publications
          SET publication_status = ?,
              first_published_at = CASE WHEN ? = 'published' AND first_published_at IS NULL THEN CURRENT_TIMESTAMP ELSE first_published_at END,
              updated_at = CURRENT_TIMESTAMP
-         WHERE franchise_id = ? AND site_id = ?`
+         WHERE franchise_id = ? AND site_id = ? AND publication_status IS ?
+           AND NOT EXISTS (SELECT 1 FROM franchise_submission_reviews r WHERE r.franchise_id = ? AND r.status = 'pending' AND ? <> 'published')
+           AND NOT EXISTS (
+             SELECT 1 FROM franchises f
+             WHERE f.id = franchise_site_publications.franchise_id
+               AND ? = 'published'
+               AND (f.status NOT IN ('unclaimed', 'free', 'verified', 'premium')
+                    OR EXISTS (SELECT 1 FROM franchise_submission_reviews sr WHERE sr.franchise_id = f.id AND sr.status <> 'approved'))
+           )
+           AND ${guard}`,
       )
-      .bind(data.publication_status, data.publication_status, data.franchise_id, data.site_id),
-    auditStatement(db, "dashboard.publication.update", "franchise_site_publications", publication.id, {
+      .bind(data.publication_status, data.publication_status, data.franchise_id, data.site_id, publication.publication_status, data.franchise_id, data.publication_status, data.publication_status, token),
+    guardedAuditStatement(db, guard, [token], "dashboard.publication.update", "franchise_site_publications", publication.id, {
       franchise_id: data.franchise_id,
       site_id: data.site_id,
       from: publication.publication_status,
       to: data.publication_status,
+      decision_token: token,
     }, auth.id),
   ];
-
   statements.push(
     ...siteRebuildStatements(db, {
       siteId: data.site_id,
@@ -475,10 +929,28 @@ export async function handleUpdatePublication(db, auth, data) {
       actorUserId: auth.id,
       source: "dashboard",
       metadata: { from: publication.publication_status, to: data.publication_status, brand_name: publication.brand_name },
+      guardSql: guard,
+      guardParams: [token],
     }),
   );
-
-  await db.batch(statements);
+  statements.push(
+    ...commitGuardStatements(
+      db,
+      `${token}_commit`,
+      `EXISTS (SELECT 1 FROM franchise_site_publications p WHERE p.id IS ? AND p.franchise_id IS ? AND p.site_id IS ? AND p.publication_status IS ?)
+       AND EXISTS (SELECT 1 FROM audit_events a WHERE a.entity_type = 'franchise_site_publications' AND a.entity_id IS ? AND json_extract(a.metadata, '$.decision_token') IS ?)`,
+      [publication.id, data.franchise_id, data.site_id, data.publication_status, publication.id, token],
+    ),
+    db.prepare("DELETE FROM review_commit_guards WHERE token = ?").bind(token),
+  );
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    if (/review_commit_guards|CHECK constraint|BRAND_REVIEW/.test(String(error))) {
+      return jsonResponse({ success: false, error: "PUBLICATION_CONFLICT", message: "Publikasi berubah atau pengajuan brand masih belum diputuskan. Muat ulang dashboard." }, { status: 409 });
+    }
+    throw error;
+  }
   return jsonResponse({ success: true, publication_status: data.publication_status });
 }
 

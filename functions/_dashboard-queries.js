@@ -1,5 +1,6 @@
 import { SITE_ID } from "./_dashboard-schemas.js";
 import { attachDocumentSuggestionEvidence } from "./_dashboard-review-evidence.js";
+import { brandReviewVersion, claimReviewVersion, editReviewVersion } from "./_review-guards.js";
 import { computeQualityChecks } from "./_quality-checks.js";
 import {
   normalizeGroupedCounts,
@@ -296,50 +297,179 @@ export async function getPremiumOperations(db) {
   };
 }
 
-export async function getPendingBrandSubmissions(db) {
-  const result = await db.prepare(`
-    SELECT r.id, r.franchise_id, r.status, r.created_at, r.review_notes,
-      f.brand_name, f.slug, fp.company_name, fp.pic_name, fp.nib_number,
-      fp.haki_status, fp.haki_number, fp.email_contact, fp.whatsapp, fp.website_url,
-      u.primary_email AS applicant_email, u.display_name AS applicant_name
-    FROM franchise_submission_reviews r
-    JOIN franchises f ON f.id = r.franchise_id
-    LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
-    LEFT JOIN users u ON u.id = r.applicant_user_id
-    WHERE f.source_site_id = ? AND ((r.status = 'pending' AND f.status = 'pending_review') OR (r.status = 'rejected' AND f.status = 'archived'))
-      AND r.status IN ('pending', 'rejected')
-    ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END, r.created_at DESC
-    LIMIT 50
-  `).bind(SITE_ID).all();
-  return result.results || [];
+const REVIEW_PAGE_SIZE = 50;
+const CLAIM_PAGE_SIZE = 25;
+
+export function encodeReviewCursor(createdAt, id) {
+  if (typeof createdAt !== "string" || typeof id !== "string") return null;
+  return `${createdAt}|${id}`;
 }
 
-export async function getPendingClaims(db) {
-  const result = await db
+export function parseReviewCursor(raw) {
+  if (raw === null || raw === undefined || raw === "") return null;
+  if (typeof raw !== "string" || raw.length > 200) return null;
+  const separator = raw.lastIndexOf("|");
+  if (separator <= 0) return null;
+  const createdAt = raw.slice(0, separator);
+  const id = raw.slice(separator + 1);
+  if (!/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z)?$/.test(createdAt)) return null;
+  if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(id)) return null;
+  return { createdAt, id };
+}
+
+function cursorFilter(alias, cursor, params) {
+  if (!cursor) return "";
+  params.push(cursor.createdAt, cursor.createdAt, cursor.id);
+  return ` AND (${alias}.created_at > ? OR (${alias}.created_at = ? AND ${alias}.id > ?))`;
+}
+
+function reviewAgeMinutes(oldestAt) {
+  if (!oldestAt) return null;
+  const normalized = String(oldestAt).includes("T") ? String(oldestAt) : `${String(oldestAt).replace(" ", "T")}Z`;
+  const ms = Date.parse(normalized);
+  if (!Number.isFinite(ms)) return null;
+  return Math.max(0, Math.floor((Date.now() - ms) / 60000));
+}
+
+const BRAND_REVIEW_COLUMNS = `r.id, r.franchise_id, r.applicant_user_id, r.status, r.review_notes,
+  r.created_at AS review_created_at, r.updated_at AS review_updated_at,
+  r.reviewed_by_user_id, r.reviewed_at,
+  r.trademark_notice, r.trademark_notice_set_by, r.trademark_notice_set_at,
+  f.brand_name, f.category, f.slug, f.status AS franchise_status, f.owner_user_id,
+  f.source_sheet, f.verification_tier,
+  p.id AS publication_id, p.site_id AS publication_site_id, p.slug AS publication_slug, p.publication_status,
+  fp.id AS profile_id, fp.company_name, fp.legal_name, fp.pic_name, fp.nib_number, fp.haki_status, fp.haki_number,
+  fp.email_contact, fp.whatsapp, fp.website_url, fp.instagram_url, fp.facebook_url, fp.tiktok_url, fp.youtube_url, fp.linkedin_url,
+  u.primary_email AS applicant_email, u.display_name AS applicant_name, u.status AS applicant_status`;
+
+export async function getPendingBrandSubmissions(db, options = {}) {
+  const cursor = parseReviewCursor(options.cursor);
+  const pageSize = Number.isInteger(options.limit) && options.limit > 0 && options.limit <= 100 ? options.limit : REVIEW_PAGE_SIZE;
+  const pendingParams = [SITE_ID];
+  const cursorSql = cursorFilter("r", cursor, pendingParams);
+  const pendingSql = `
+    SELECT ${BRAND_REVIEW_COLUMNS}
+    FROM franchise_submission_reviews r
+    JOIN franchises f ON f.id = r.franchise_id
+    LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
+    LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
+    LEFT JOIN users u ON u.id = r.applicant_user_id
+    WHERE f.source_site_id = ? AND r.status = 'pending' AND f.status = 'pending_review' AND f.owner_user_id IS NULL${cursorSql}
+    ORDER BY r.created_at ASC, r.id ASC
+    LIMIT ?`;
+  pendingParams.splice(1, 0, SITE_ID);
+  pendingParams.push(pageSize + 1);
+  const pendingResult = await db.prepare(pendingSql).bind(...pendingParams).all();
+  const fetchedPending = pendingResult.results || [];
+  const hasMore = fetchedPending.length > pageSize;
+  const pendingRows = fetchedPending.slice(0, pageSize).map((row) => ({
+    ...row,
+    version: brandReviewVersion(row),
+    age_minutes: reviewAgeMinutes(row.review_created_at),
+    cursor: encodeReviewCursor(row.review_created_at, row.id),
+  }));
+  const nextCursor = hasMore && pendingRows.length ? pendingRows[pendingRows.length - 1].cursor : null;
+  const summary = await db
     .prepare(
-      `SELECT
-        fc.id,
-        fc.status,
-        fc.evidence_text,
-        fc.created_at,
-        fp.company_name, fp.pic_name, fp.nib_number, fp.haki_status, fp.haki_number,
-        fp.email_contact, fp.whatsapp, fp.website_url,
-        f.brand_name,
-        p.slug,
-        u.primary_email AS claimant_email,
-        u.display_name AS claimant_name
-      FROM franchise_claims fc
-      JOIN franchises f ON f.id = fc.franchise_id
-      LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
-      LEFT JOIN users u ON u.id = fc.claimant_user_id
-      LEFT JOIN franchisor_profiles fp ON fp.id = fc.franchisor_profile_id
-      WHERE fc.source_site_id = ? AND fc.status = 'pending'
-      ORDER BY fc.created_at DESC
-      LIMIT 25`,
+      `SELECT COUNT(*) AS pending_count, MIN(r.created_at) AS oldest_pending_at
+       FROM franchise_submission_reviews r
+       JOIN franchises f ON f.id = r.franchise_id
+       WHERE f.source_site_id = ? AND r.status = 'pending' AND f.status = 'pending_review' AND f.owner_user_id IS NULL`,
+    )
+    .bind(SITE_ID)
+    .first();
+  const historyResult = await db
+    .prepare(
+      `SELECT ${BRAND_REVIEW_COLUMNS}
+       FROM franchise_submission_reviews r
+       JOIN franchises f ON f.id = r.franchise_id
+       LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
+       LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
+       LEFT JOIN users u ON u.id = r.applicant_user_id
+       WHERE f.source_site_id = ? AND r.status IN ('approved', 'rejected')
+       ORDER BY COALESCE(r.reviewed_at, r.updated_at) DESC, r.id DESC
+       LIMIT 50`,
     )
     .bind(SITE_ID, SITE_ID)
     .all();
-  return result.results || [];
+  return {
+    summary: {
+      pending_count: Number(summary?.pending_count || 0),
+      oldest_pending_at: summary?.oldest_pending_at || null,
+      oldest_age_minutes: reviewAgeMinutes(summary?.oldest_pending_at),
+    },
+    pending: pendingRows,
+    history: historyResult.results || [],
+    next_cursor: nextCursor,
+  };
+}
+
+const CLAIM_REVIEW_COLUMNS = `fc.id, fc.franchise_id, fc.claimant_user_id, fc.franchisor_profile_id,
+  fc.status, fc.evidence_text, fc.review_notes, fc.created_at AS claim_created_at, fc.updated_at AS claim_updated_at,
+  fc.reviewed_by_user_id, fc.reviewed_at,
+  f.brand_name, f.status AS franchise_status, f.owner_user_id, f.source_sheet, f.verification_tier,
+  p.slug,
+  fp.company_name, fp.pic_name, fp.nib_number, fp.haki_status, fp.haki_number,
+  fp.email_contact, fp.whatsapp, fp.website_url,
+  u.primary_email AS claimant_email, u.display_name AS claimant_name, u.status AS claimant_status`;
+
+export async function getPendingClaims(db, options = {}) {
+  const cursor = parseReviewCursor(options.cursor);
+  const pageSize = Number.isInteger(options.limit) && options.limit > 0 && options.limit <= 100 ? options.limit : CLAIM_PAGE_SIZE;
+  const pendingParams = [SITE_ID, SITE_ID];
+  const cursorSql = cursorFilter("fc", cursor, pendingParams);
+  const pendingSql = `
+    SELECT ${CLAIM_REVIEW_COLUMNS}
+    FROM franchise_claims fc
+    JOIN franchises f ON f.id = fc.franchise_id
+    LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
+    LEFT JOIN users u ON u.id = fc.claimant_user_id
+    LEFT JOIN franchisor_profiles fp ON fp.id = fc.franchisor_profile_id
+    WHERE fc.source_site_id = ? AND fc.status = 'pending'${cursorSql}
+    ORDER BY fc.created_at ASC, fc.id ASC
+    LIMIT ?`;
+  pendingParams.push(pageSize + 1);
+  const pendingResult = await db.prepare(pendingSql).bind(...pendingParams).all();
+  const fetchedPending = pendingResult.results || [];
+  const hasMore = fetchedPending.length > pageSize;
+  const pendingRows = fetchedPending.slice(0, pageSize).map((row) => ({
+    ...row,
+    version: claimReviewVersion(row),
+    age_minutes: reviewAgeMinutes(row.claim_created_at),
+    cursor: encodeReviewCursor(row.claim_created_at, row.id),
+  }));
+  const nextCursor = hasMore && pendingRows.length ? pendingRows[pendingRows.length - 1].cursor : null;
+  const summary = await db
+    .prepare(
+      `SELECT COUNT(*) AS pending_count, MIN(created_at) AS oldest_pending_at
+       FROM franchise_claims WHERE source_site_id = ? AND status = 'pending'`,
+    )
+    .bind(SITE_ID)
+    .first();
+  const historyResult = await db
+    .prepare(
+      `SELECT ${CLAIM_REVIEW_COLUMNS}
+       FROM franchise_claims fc
+       JOIN franchises f ON f.id = fc.franchise_id
+       LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
+       LEFT JOIN users u ON u.id = fc.claimant_user_id
+       LEFT JOIN franchisor_profiles fp ON fp.id = fc.franchisor_profile_id
+       WHERE fc.source_site_id = ? AND fc.status IN ('approved', 'rejected')
+       ORDER BY COALESCE(fc.reviewed_at, fc.updated_at) DESC, fc.id DESC
+       LIMIT 25`,
+    )
+    .bind(SITE_ID, SITE_ID)
+    .all();
+  return {
+    summary: {
+      pending_count: Number(summary?.pending_count || 0),
+      oldest_pending_at: summary?.oldest_pending_at || null,
+      oldest_age_minutes: reviewAgeMinutes(summary?.oldest_pending_at),
+    },
+    pending: pendingRows,
+    history: historyResult.results || [],
+    next_cursor: nextCursor,
+  };
 }
 
 export async function getEditableListings(db) {
@@ -460,19 +590,31 @@ export async function getEditSuggestions(db, canReviewProfiles = false) {
         `SELECT
           les.id,
           les.franchise_id,
+          les.site_id,
+          les.suggested_by_user_id,
           les.status,
           les.field_name,
           les.old_value,
           les.suggested_value,
           les.reason,
+          les.review_notes,
           les.created_at,
+          les.created_at AS suggestion_created_at,
+          les.updated_at AS suggestion_updated_at,
           f.brand_name,
+          f.owner_user_id,
+          f.status AS franchise_status,
+          f.updated_at AS franchise_updated_at,
           p.slug,
+          p.publication_status,
+          fp.id AS profile_id,
+          fp.updated_at AS profile_updated_at,
           u.display_name AS suggested_by_name,
           u.primary_email AS suggested_by_email
          FROM listing_edit_suggestions les
          JOIN franchises f ON f.id = les.franchise_id
          LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = les.site_id
+         LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
          LEFT JOIN users u ON u.id = les.suggested_by_user_id
          WHERE les.site_id = ? AND les.status = 'pending'
           AND (les.field_name <> 'franchisor_profile' OR ? = 1)
@@ -485,6 +627,7 @@ export async function getEditSuggestions(db, canReviewProfiles = false) {
 
   const pendingRows = (pending.results || []).map((row) => ({
     ...row,
+    version: editReviewVersion(row),
     old_value: parseJson(row.old_value, {}),
     suggested_value: parseJson(row.suggested_value, {}),
     public_url: row.slug ? `/peluang-usaha/${row.slug}` : "",

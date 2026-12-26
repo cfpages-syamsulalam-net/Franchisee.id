@@ -9,6 +9,9 @@ import { loadOwnerAnalytics } from "./_profile-owner-analytics.js";
 import { loadFranchiseeRecommendations } from "./_profile-recommendations.js";
 import { getPrimaryEmail, isMissingSavedTableError } from "./_profile-utils.js";
 import { SITE_FRANCHISEE_ID } from "./_site-publish-queue.js";
+import { ownableFranchiseSql } from "./_ownership.js";
+import { applicantNotice } from "./_trademark-notice.js";
+import { PUBLIC_LISTING_PREDICATE, PUBLIC_LISTING_STATUSES } from "../src/lib/public-listing.js";
 
 const RECOMMENDATION_LIMIT = 6;
 
@@ -36,7 +39,7 @@ export async function loadProfileData(db, actor) {
 
   const owned = await db
     .prepare(
-      `SELECT f.id, f.brand_name, f.slug, f.category, f.status, f.verification_tier,
+      `SELECT f.id, f.brand_name, COALESCE(p.slug, f.slug) AS slug, f.category, f.status, f.verification_tier,
               f.year_established, f.city_origin, f.brand_country, f.outlet_type, f.target_market, f.location_requirement,
               f.min_area_sqm, f.min_staff_count, f.setup_duration_days,
               f.rent_cost_text, f.fee_license_idr, f.fee_capex_idr, f.fee_construction_idr,
@@ -67,8 +70,9 @@ export async function loadProfileData(db, actor) {
        LEFT JOIN franchise_site_publications p
          ON p.franchise_id = f.id
         AND p.site_id = ?
-       WHERE f.owner_user_id = ?
-          OR (? IS NOT NULL AND f.franchisor_profile_id = ?)
+       WHERE (f.owner_user_id = ?
+          OR (? IS NOT NULL AND f.franchisor_profile_id = ?))
+         AND ${ownableFranchiseSql("f")}
        ORDER BY f.updated_at DESC, f.brand_name ASC`,
     )
     .bind(
@@ -84,7 +88,7 @@ export async function loadProfileData(db, actor) {
 
   const claims = await db
     .prepare(
-      `SELECT c.id, c.franchise_id, c.status, c.evidence_text, c.review_notes, c.created_at, c.reviewed_at,
+      `SELECT c.id, c.franchise_id, c.status, c.created_at, c.reviewed_at,
               f.brand_name, f.slug
        FROM franchise_claims c
        LEFT JOIN franchises f ON f.id = c.franchise_id
@@ -111,6 +115,36 @@ export async function loadProfileData(db, actor) {
   const email = actor.primary_email || getPrimaryEmail(actor.clerk_user) || "";
   const displayName = actor.display_name || actor.clerk_user?.fullName || actor.clerk_user?.firstName || email.split("@")[0] || "";
 
+  const noticesResult = await db
+    .prepare(
+      `SELECT r.id AS review_id, r.franchise_id, r.trademark_notice, r.trademark_notice_set_at,
+              f.brand_name
+       FROM franchise_submission_reviews r
+       JOIN franchises f ON f.id = r.franchise_id
+       WHERE r.applicant_user_id = ? AND r.status = 'pending'
+         AND r.trademark_notice IS NOT NULL AND TRIM(r.trademark_notice) <> ''
+         AND f.status = 'pending_review' AND f.owner_user_id IS NULL
+       ORDER BY r.created_at ASC
+       LIMIT 10`,
+    )
+    .bind(actor.id)
+    .all();
+  const applicantNotices = (noticesResult.results || [])
+    .map((row) => {
+      const notice = applicantNotice(row.trademark_notice);
+      if (!notice) return null;
+      return {
+        review_id: row.review_id,
+        franchise_id: row.franchise_id,
+        brand_name: row.brand_name,
+        set_at: row.trademark_notice_set_at,
+        ...notice,
+      };
+    })
+    .filter(Boolean);
+
+  const applicationHistory = await loadApplicantApplicationHistory(db, actor.id);
+
   return {
     user: {
       id: actor.id,
@@ -122,7 +156,7 @@ export async function loadProfileData(db, actor) {
     },
     completion: {
       franchisee: Boolean(franchiseeProfile),
-      franchisor: Boolean(franchisorProfile && (owned.results || []).length),
+      franchisor: Boolean(franchisorProfile && ownedRows.length),
     },
     franchisee_profile: franchiseeProfile || null,
     franchisor_profile: franchisorProfile || null,
@@ -135,6 +169,8 @@ export async function loadProfileData(db, actor) {
       edit_interval_hours: OWNER_LISTING_EDIT_INTERVAL_HOURS,
     })),
     claims: claims.results || [],
+    applicant_notices: applicantNotices,
+    application_history: applicationHistory,
     franchisee_recommendations: recommendations,
     saved_opportunities: savedOpportunities,
     inquiry_history: inquiryHistory,
@@ -142,6 +178,165 @@ export async function loadProfileData(db, actor) {
     premium_membership: premiumMembership,
     owner_analytics: ownerAnalytics,
   };
+}
+
+async function loadApplicantApplicationHistory(db, userId) {
+  const reviewsResult = await db
+    .prepare(
+      `SELECT r.id AS review_id, r.franchise_id, r.status, r.created_at, r.reviewed_at,
+              r.trademark_notice_set_at, f.brand_name, f.slug, f.status AS franchise_status,
+              f.owner_user_id
+       FROM franchise_submission_reviews r
+       JOIN franchises f ON f.id = r.franchise_id
+       WHERE r.applicant_user_id = ?
+       ORDER BY r.created_at DESC
+       LIMIT 50`,
+    )
+    .bind(userId)
+    .all();
+  const reviews = reviewsResult.results || [];
+  if (!reviews.length) return [];
+  const attemptsResult = await db
+    .prepare(
+      `SELECT id, franchise_id, claim_id, public_id, kind, status, created_at
+       FROM franchisor_submission_attempts
+       WHERE user_id = ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT 50`,
+    )
+    .bind(userId)
+    .all();
+  const attempts = attemptsResult.results || [];
+  const franchiseIds = reviews.map((row) => row.franchise_id);
+  const placeholders = franchiseIds.map(() => "?").join(",");
+  const publicationsResult = await db
+    .prepare(
+      `SELECT p.franchise_id, p.site_id, p.slug, p.publication_status, p.first_published_at,
+              ns.domain, ns.name
+       FROM franchise_site_publications p
+       LEFT JOIN network_sites ns ON ns.id = p.site_id
+       WHERE p.franchise_id IN (${placeholders})
+       ORDER BY p.is_primary DESC, p.site_id ASC`,
+    )
+    .bind(...franchiseIds)
+    .all();
+  const publications = publicationsResult.results || [];
+  const rebuildsResult = await db
+    .prepare(
+      `SELECT franchise_id, site_id, status, created_at, updated_at, deployed_at, metadata
+       FROM site_rebuild_requests
+       WHERE franchise_id IN (${placeholders}) AND status IN ('pending', 'queued', 'deployed', 'failed_retryable')
+       ORDER BY CASE WHEN status IN ('pending', 'queued', 'failed_retryable') THEN 0 ELSE 1 END ASC,
+                created_at DESC, rowid DESC`,
+    )
+    .bind(...franchiseIds)
+    .all();
+  const rebuilds = rebuildsResult.results || [];
+
+  return reviews.map((review) => {
+    const attempt = attempts.find((item) => item.franchise_id === review.franchise_id) || null;
+    const siteRows = publications.filter((pub) => pub.franchise_id === review.franchise_id);
+    const perSite = siteRows.map((pub) => {
+      const siteRebuilds = rebuilds.filter((item) => item.franchise_id === review.franchise_id && item.site_id === pub.site_id);
+      const openRebuild = siteRebuilds.find((item) => ["pending", "queued", "failed_retryable"].includes(item.status)) || null;
+      const latestDeployed = siteRebuilds.find((item) => item.status === "deployed") || null;
+      const latest = openRebuild || latestDeployed;
+      if (review.status !== "approved" || !PUBLIC_LISTING_STATUSES.includes(String(review.franchise_status || "").toLowerCase())) {
+        return {
+          site_id: pub.site_id,
+          domain: pub.domain || pub.name || pub.site_id,
+          delivery_status: "not_published",
+          verified: false,
+          verified_at: null,
+          public_url: null,
+        };
+      }
+      if (pub.publication_status !== "published") {
+        return {
+          site_id: pub.site_id,
+          domain: pub.domain || pub.name || pub.site_id,
+          delivery_status: "not_published",
+          verified: false,
+          verified_at: null,
+          public_url: null,
+        };
+      }
+      if (!latest) {
+        return {
+          site_id: pub.site_id,
+          domain: pub.domain || pub.name || pub.site_id,
+          delivery_status: "unverified",
+          verified: false,
+          verified_at: null,
+          public_url: null,
+        };
+      }
+      if (!openRebuild && latest.status === "deployed" && latest.deployed_at) {
+        let receiptDigest = null;
+        try {
+          const meta = JSON.parse(latest.metadata || "{}");
+          if (meta && typeof meta.publish_receipt_digest === "string" && meta.publish_receipt_digest.length > 0 && meta.publish_receipt_digest.length <= 200) {
+            receiptDigest = meta.publish_receipt_digest;
+          }
+        } catch (_error) {
+          receiptDigest = null;
+        }
+        if (receiptDigest) {
+          return {
+            site_id: pub.site_id,
+            domain: pub.domain || pub.name || pub.site_id,
+            delivery_status: "verified",
+            verified: true,
+            verified_at: latest.deployed_at,
+            public_url: `https://${pub.domain || "franchisee.id"}/peluang-usaha/${pub.slug}`,
+          };
+        }
+        return {
+          site_id: pub.site_id,
+          domain: pub.domain || pub.name || pub.site_id,
+          delivery_status: "unverified",
+          verified: false,
+          verified_at: null,
+          public_url: null,
+        };
+      }
+      return {
+        site_id: pub.site_id,
+        domain: pub.domain || pub.name || pub.site_id,
+        delivery_status: openRebuild ? openRebuild.status : "unverified",
+        verified: false,
+        verified_at: null,
+        public_url: null,
+      };
+    });
+    let deliveryState = "not_applicable";
+    if (review.status === "approved") {
+      if (perSite.length > 0 && perSite.every((item) => item.verified)) deliveryState = "verified";
+      else deliveryState = "delivery_unresolved";
+    }
+    const statusLabel = review.status === "pending"
+      ? "Diterima, menunggu verifikasi"
+      : review.status === "rejected"
+        ? "Ditolak"
+        : deliveryState === "verified"
+          ? "Sudah tayang"
+          : "Disetujui, menunggu penerbitan";
+    return {
+      review_id: review.review_id,
+      franchise_id: review.franchise_id,
+      brand_name: review.brand_name,
+      status: review.status,
+      status_label: statusLabel,
+      submitted_at: review.created_at,
+      decided_at: review.reviewed_at,
+      delivery_state: deliveryState,
+      receipt: attempt?.public_id || review.review_id,
+      attempt_id: attempt?.id || null,
+      correction_url: review.status === "rejected" ? "/daftar/?role=franchisor&continue=1&correction=1" : null,
+      notice_cleared: review.status !== "pending" ? true : review.trademark_notice_set_at ? false : null,
+      per_site_delivery: perSite,
+    };
+  });
 }
 
 async function loadFranchiseeProfile(db, userId) {
@@ -160,7 +355,7 @@ async function loadFranchiseeProfile(db, userId) {
 async function loadPublicOpportunity(db, franchiseId) {
   return await db
     .prepare(
-      `SELECT f.id, f.brand_name, f.slug, f.category, f.city_origin, f.status, f.verification_tier,
+      `SELECT f.id, f.brand_name, p.slug AS slug, f.category, f.city_origin, f.status, f.verification_tier,
               f.min_investment_idr, f.max_investment_idr, f.total_investment_idr,
               f.estimated_bep_months, f.short_desc, f.logo_url, f.cover_url,
               p.canonical_url, p.publication_status
@@ -168,8 +363,7 @@ async function loadPublicOpportunity(db, franchiseId) {
        INNER JOIN franchise_site_publications p
           ON p.franchise_id = f.id
          AND p.site_id = ?
-         AND p.publication_status = 'published'
-       WHERE f.id = ?
+       WHERE f.id = ? AND ${PUBLIC_LISTING_PREDICATE}
        LIMIT 1`,
     )
     .bind(SITE_FRANCHISEE_ID, franchiseId)
@@ -181,17 +375,18 @@ async function loadSavedOpportunities(db, userId) {
     const result = await db
       .prepare(
         `SELECT s.id AS saved_id, s.note, s.created_at AS saved_at,
-                f.id, f.brand_name, f.slug, f.category, f.city_origin, f.status, f.verification_tier,
+                f.id, f.brand_name, p.slug AS slug, f.category, f.city_origin, f.status, f.verification_tier,
                 f.min_investment_idr, f.max_investment_idr, f.total_investment_idr,
                 f.estimated_bep_months, f.short_desc, f.logo_url, f.cover_url,
                 p.canonical_url, p.publication_status
          FROM franchise_saved_opportunities s
          INNER JOIN franchises f ON f.id = s.franchise_id
-         LEFT JOIN franchise_site_publications p
+         INNER JOIN franchise_site_publications p
            ON p.franchise_id = f.id
           AND p.site_id = s.source_site_id
          WHERE s.user_id = ?
            AND s.source_site_id = ?
+           AND ${PUBLIC_LISTING_PREDICATE}
          ORDER BY s.updated_at DESC, s.created_at DESC
          LIMIT 24`,
       )

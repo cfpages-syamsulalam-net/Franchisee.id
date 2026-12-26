@@ -95,13 +95,18 @@ document.addEventListener('DOMContentLoaded', function () {
 
     async function enforceDaftarAuthAndPrefill() {
         if (!window.FranchiseAuth || typeof window.FranchiseAuth.init !== 'function') return;
+        let clerk = null;
         try {
-            const clerk = await window.FranchiseAuth.init();
-            if (!clerk || !clerk.session) {
-                redirectToLogin();
-                return;
-            }
-
+            clerk = await window.FranchiseAuth.init();
+        } catch (error) {
+            showDaftarRetry('Pemeriksaan sesi login sementara gagal. Sesi Anda tetap aktif; silakan coba lagi.');
+            return;
+        }
+        if (!clerk || !clerk.session) {
+            redirectToLogin();
+            return;
+        }
+        try {
             const user = typeof window.FranchiseAuth.syncUser === 'function'
                 ? await window.FranchiseAuth.syncUser()
                 : null;
@@ -110,8 +115,30 @@ document.addEventListener('DOMContentLoaded', function () {
             updateDaftarHeading(true);
         } catch (error) {
             console.warn('[FranchiseForm] Auth check failed:', error && error.message ? error.message : error);
-            redirectToLogin();
+            showDaftarRetry('Akun Anda masih login, tetapi pemeriksaan data akun sementara gagal. Sesi tidak berakhir; silakan coba lagi.');
         }
+    }
+
+    function showDaftarRetry(message) {
+        const existing = document.getElementById('daftar-auth-retry');
+        if (existing) existing.remove();
+        const panel = document.createElement('div');
+        panel.id = 'daftar-auth-retry';
+        panel.className = 'form-alert form-alert-danger';
+        panel.setAttribute('role', 'alert');
+        panel.textContent = message + ' ';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'form-btn form-btn-secondary';
+        button.setAttribute('data-daftar-auth-retry', '');
+        button.textContent = 'Coba lagi';
+        button.addEventListener('click', function () {
+            panel.remove();
+            enforceDaftarAuthAndPrefill();
+        });
+        panel.appendChild(button);
+        const anchor = document.getElementById('franchiseeForm') || document.getElementById('franchiseListingForm') || document.body;
+        if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(panel, anchor);
     }
 
     function redirectToLogin() {
@@ -131,7 +158,10 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     async function redirectCompletedProfileIfNeeded(currentParams, selectedRole, activeClaimState) {
-        if (currentParams.get('force') === '1' || currentParams.get('claim') || currentParams.get('dev') === '1') return;
+        if (currentParams.get('force') === '1' || currentParams.get('claim') || currentParams.get('claim_id')) return;
+        if (currentParams.get('dev') === '1') return;
+        // Explicit role, correction, continue or edit intent must reach the form instead of being redirected away.
+        if (currentParams.get('role') || currentParams.get('continue') || currentParams.get('correction') || currentParams.get('edit')) return;
         if (activeClaimState && activeClaimState.active) return;
         if (!window.FranchiseAuth || typeof window.FranchiseAuth.getAuthHeaders !== 'function') return;
 

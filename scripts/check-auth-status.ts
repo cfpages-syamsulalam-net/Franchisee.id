@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const requireHelper = createRequire(import.meta.url);
@@ -57,14 +58,15 @@ import { encodePath, decodePath } from "../scripts/render-signature.mjs";
  * loudly rather than pretending to have passed.
  */
 
-const MIGRATIONS_DIR = "../Franchisee.id/migrations";
+const MIGRATIONS_DIR = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "migrations");
+const IN_PAGES_BUILD_SANDBOX = process.env.CF_PAGES === "1";
 
 if (!DatabaseSync || !existsSync(MIGRATIONS_DIR)) {
-  console.log(
-    `SKIP auth status check: ${!DatabaseSync ? "node:sqlite not available" : `shared migrations not found at ${MIGRATIONS_DIR}`} (a skip is not a pass). ` +
-      "Run it where both repositories and Node with SQLite support are present."
+  console.error(
+    `UNVERIFIED auth status check: ${!DatabaseSync ? "node:sqlite not available on this Node runtime" : `local migrations not found at ${MIGRATIONS_DIR}`} ` +
+      "(unverified is not a pass)."
   );
-  process.exit(0);
+  process.exit(IN_PAGES_BUILD_SANDBOX ? 0 : 1);
 }
 
 /** Minimal D1-shaped adapter over node:sqlite, so the resolver runs against real tables and constraints. */

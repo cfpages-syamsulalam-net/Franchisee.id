@@ -71,6 +71,7 @@ const ReviewEditSuggestionSchema = z.object({
   decision: DashboardDecisionSchema,
   approved_fields: z.array(ReviewableFieldSchema).max(80).optional(),
   notes: z.string().trim().max(1200).optional().default(""),
+  expected_version: z.string().trim().min(1).max(256).optional(),
 });
 
 const ReviewBrandSubmissionSchema = z.object({
@@ -78,6 +79,7 @@ const ReviewBrandSubmissionSchema = z.object({
   review_id: z.string().trim().min(1),
   decision: DashboardDecisionSchema,
   notes: z.string().trim().min(1).max(1200),
+  expected_version: z.string().trim().min(1).max(256).optional(),
 });
 
 const ReviewClaimSchema = z.object({
@@ -85,6 +87,20 @@ const ReviewClaimSchema = z.object({
   claim_id: z.string().trim().min(1),
   decision: DashboardDecisionSchema,
   notes: z.string().trim().max(1200).optional().default(""),
+  expected_version: z.string().trim().min(1).max(256).optional(),
+});
+
+const RequestTrademarkProofSchema = z.object({
+  action: z.literal("request_trademark_proof"),
+  review_id: z.string().trim().min(1),
+  notice: z.string().max(2000).optional(),
+  expected_version: z.string().trim().min(1).max(256).optional(),
+});
+
+const ClearTrademarkProofSchema = z.object({
+  action: z.literal("clear_trademark_proof"),
+  review_id: z.string().trim().min(1),
+  expected_version: z.string().trim().min(1).max(256).optional(),
 });
 
 const RefreshQualityChecksSchema = z.object({
@@ -167,6 +183,8 @@ export const DashboardActionSchema = z.discriminatedUnion("action", [
   ReviewEditSuggestionSchema,
   ReviewClaimSchema,
   ReviewBrandSubmissionSchema,
+  RequestTrademarkProofSchema,
+  ClearTrademarkProofSchema,
   RefreshQualityChecksSchema,
   UpdatePublicationSchema,
   UpdateListingLocationsSchema,

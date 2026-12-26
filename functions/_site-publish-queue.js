@@ -12,6 +12,8 @@ export function siteRebuildStatements(db, options) {
     source: options.source || "app",
   };
   const metadataJson = JSON.stringify(metadata);
+  const guardSql = typeof options.guardSql === "string" && options.guardSql.trim() ? ` AND (${options.guardSql})` : "";
+  const guardParams = Array.isArray(options.guardParams) ? options.guardParams : [];
 
   return [
     db
@@ -26,9 +28,9 @@ export function siteRebuildStatements(db, options) {
            AND COALESCE(franchise_id, '') = COALESCE(?, '')
            AND reason = ?
            AND COALESCE(entity_type, '') = COALESCE(?, '')
-           AND COALESCE(entity_id, '') = COALESCE(?, '')`
+           AND COALESCE(entity_id, '') = COALESCE(?, '')${guardSql}`
       )
-      .bind(actorUserId, metadataJson, siteId, franchiseId, reason, entityType, entityId),
+      .bind(actorUserId, metadataJson, siteId, franchiseId, reason, entityType, entityId, ...guardParams),
     db
       .prepare(
         `INSERT INTO site_rebuild_requests (
@@ -45,7 +47,7 @@ export function siteRebuildStatements(db, options) {
             AND reason = ?
             AND COALESCE(entity_type, '') = COALESCE(?, '')
             AND COALESCE(entity_id, '') = COALESCE(?, '')
-        )`
+        )${guardSql}`
       )
       .bind(
         `rebuild_${randomId()}`,
@@ -60,26 +62,29 @@ export function siteRebuildStatements(db, options) {
         franchiseId,
         reason,
         entityType,
-        entityId
+        entityId,
+        ...guardParams
       ),
     db
       .prepare(
         `INSERT INTO site_publish_state (
-          site_id, dirty_since, last_change_at, pending_count, updated_at
-        ) VALUES (
+          site_id, dirty_since, last_change_at, pending_count, queued_count, updated_at
+        ) SELECT
           ?,
           CURRENT_TIMESTAMP,
           CURRENT_TIMESTAMP,
           (SELECT COUNT(*) FROM site_rebuild_requests WHERE site_id = ? AND status IN ('pending', 'failed_retryable')),
+          (SELECT COUNT(*) FROM site_rebuild_requests WHERE site_id = ? AND status = 'queued'),
           CURRENT_TIMESTAMP
-        )
+        WHERE (${options.guardSql && options.guardSql.trim() ? options.guardSql : "1 = 1"})
         ON CONFLICT(site_id) DO UPDATE SET
           dirty_since = COALESCE(site_publish_state.dirty_since, excluded.dirty_since),
           last_change_at = CURRENT_TIMESTAMP,
           pending_count = (SELECT COUNT(*) FROM site_rebuild_requests WHERE site_id = excluded.site_id AND status IN ('pending', 'failed_retryable')),
+          queued_count = (SELECT COUNT(*) FROM site_rebuild_requests WHERE site_id = excluded.site_id AND status = 'queued'),
           updated_at = CURRENT_TIMESTAMP`
       )
-      .bind(siteId, siteId),
+      .bind(siteId, siteId, siteId, ...guardParams),
   ];
 }
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ownableFranchiseSql } from "./_ownership.js";
 import {
   PREMIUM_BASE_AMOUNT,
   PREMIUM_ORDER_WINDOW_HOURS,
@@ -367,9 +368,10 @@ async function loadOwnedListingForPremium(db, actor, franchiseId) {
   return await db
     .prepare(
       `SELECT id, brand_name, owner_user_id, franchisor_profile_id
-       FROM franchises
-       WHERE id = ?
-         AND (owner_user_id = ? OR (? IS NOT NULL AND franchisor_profile_id = ?))
+       FROM franchises f
+       WHERE f.id = ?
+         AND (f.owner_user_id = ? OR (? IS NOT NULL AND f.franchisor_profile_id = ?))
+         AND ${ownableFranchiseSql("f")}
        LIMIT 1`,
     )
     .bind(franchiseId, actor.id, franchisorProfile?.id || null, franchisorProfile?.id || null)

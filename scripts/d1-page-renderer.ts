@@ -7,6 +7,7 @@ import { canonicalCategoryLabel } from "../src/shared/franchise-category-route.m
 import { generatePremiumLeadPanel } from "../src/lib/franchise-premium-detail";
 import { injectDetailAssets } from "../src/lib/franchise-static-assets";
 import type { D1FranchiseRow } from "../src/lib/shared-schemas";
+import { escapeScriptJson } from "../src/lib/public-listing.js";
 
 const GENERATED_MARKER = "<!-- d1-generated:franchisee.id";
 const SITE_FALLBACK_IMAGE = "/wp-content/uploads/2025/09/franchise.id-favicon-logo.png";
@@ -169,7 +170,7 @@ function generateJsonLd(row: D1FranchiseRow, description: string, logoUrl: strin
     logo: logoUrl,
     category: canonicalCategoryLabel(row.category) || "Franchise",
   };
-  return `<script type="application/ld+json">${JSON.stringify(schema)}</script>`;
+  return `<script type="application/ld+json">${escapeScriptJson(schema)}</script>`;
 }
 
 function generateBreadcrumbs(row: D1FranchiseRow) {

@@ -128,25 +128,47 @@ Adopt this as the target direction:
 
 ## Implementation Status
 
-Implemented on 2026-06-18:
+Implemented on 2026-06-18, redesigned 2026-12-26 around durable attempts and verified receipts:
 
 - `migrations/0003_site_publish_queue.sql` creates `site_rebuild_requests` and `site_publish_state`.
-- The migration has been applied to remote D1 `franchise_db`.
-- `functions/_site-publish-queue.js` provides `siteRebuildStatements()` for Pages Functions.
-- `functions/form-submit.js` enqueues rebuild requests for franchisor listing submissions, claim submissions, dev unclaimed creation, and dev test-data clearing.
-- `scripts/d1-static-publish-poller.mjs` checks D1 through the Cloudflare API, expires stale queued requests, enforces per-site guardrails, calls the deploy hook in the default publish mode, and supports direct deploy fallback state marking.
-- `.github/workflows/d1-static-publish.yaml` runs the poller at minutes 7 and 37 every hour plus manual `workflow_dispatch`.
-- `package.json` exposes `pnpm run publish:d1:poll` for local poller execution when the required environment variables are present, and `pnpm run build` as the conventional Cloudflare Pages build entrypoint.
-- `wrangler.toml` declares `pages_build_output_dir = "dist"` so Pages treats the repository config as valid for Pages builds.
-- `wrangler.toml` must not include `account_id`; Pages rejects that key before the build starts. The GitHub poller still uses `CLOUDFLARE_ACCOUNT_ID` for D1 HTTP API and direct-deploy fallback context.
-- The Pages build itself runs `pnpm run build`, and the D1 static builder uses the Cloudflare D1 HTTP API when `CLOUDFLARE_API_TOKEN` is present. Set that token as a Cloudflare Pages secret as well as a GitHub secret.
-- The Pages build output is hybrid. `astro build` writes D1-backed pages first, then `scripts/copy-legacy-static.mjs` copies the legacy static export into `dist` without overwriting Astro output and without copying legacy top-level `/peluang-usaha`.
+- `migrations/0048_site_publish_attempts.sql` (additive) adds `site_publish_attempts`, one active attempt per site, guarded transitions, budget reservation, queue-row advancement/finalization/release, and exact `pending_count`/`queued_count` reconciliation.
+- `functions/_site-publish-queue.js` provides `siteRebuildStatements()`. It writes the queue row and reconciles `site_publish_state` from indexed rows (including `queued_count`); it coalesces only `pending`/`failed_retryable` rows and never mutates a `queued` snapshot. It accepts `guardSql`/`guardParams` so a review decision can enqueue only when its winning conditional update exists.
+- `/form-submit` brand and claim submissions do not queue a build while pending; they queue only after approval. Profile owner edits, dashboard list-edit approvals, claim approvals, Premium publications and media uploads use the same producer.
+- `scripts/d1-static-publish-poller.mjs` and `.github/workflows/d1-static-publish.yaml` implement the six phases:
+  1. **Poll**: reads one allowlisted `site_publish_state` row and a bounded queue read (`site_rebuild_requests`, column `error_message`). Missing state, unknown mode/site, malformed counts, disabled flag, daily cap or interval gate means no dispatch; configuration errors are reported separately from an idle poll. `FORCE_PUBLISH` bypasses only the interval gate. Daily date/count are UTC.
+  2. **Claim**: one guarded insert claims a bounded oldest set of text ids ordered by `created_at,id` (snapshot digest includes status/created_at/metadata). A queued-rows-without-active-attempt state becomes an `unconfirmed` `recovery` attempt and is never auto-retried.
+  3. **Reserve and dispatch once**: `reserve` (claimed → reserved) atomically records `reserved_at`/`reservation_date` and increments the daily count and last-trigger timestamp. Only the matching attempt can dispatch. Hook mode requires `DEPLOY_HOOK_URL` and a valid JSON acknowledgement (`success: true`, optional `result.id`). Direct mode requires no hook URL and reserves before build/seal/upload.
+  4. **Hook outcomes**: 4xx (except 408/425/429) is a confirmed provider refusal — the attempt and its queued rows go to `failed_retryable` with sanitized `error_message` and the budget unit stays used. 5xx, 429, network failure, redirects, or an invalid acknowledgement leave the attempt `dispatched` as an unknown outcome with a sanitized note and are never retried by age. There is no blind re-dispatch.
+  5. **Verify**: the poller fetches the production `/publish-receipt.json`, checks schema/attempt/site/mode/target ref/snapshot digest/source revision/routes/removed routes and every artifact sha256/size, and checks removed routes return 404/410. Hook acceptance alone never reports live. Direct mode seals a deterministic receipt and verifies the staged distribution before upload and the production receipt afterwards.
+  6. **Finalize/recover**: only the exact site, `queued` status, attempt and matching row set may advance to `deployed` with `deployed_at`; confirmed failures set `failed_at` and sanitized `error_message`. Reconciliation runs on every `run` (including zero-work runs with an unfinished attempt): claimed attempts with an intact snapshot can continue, reserved-before-dispatch attempts are released, `dispatched` waits for proof, `unconfirmed` requires operator reconciliation. State `pending_count`, `queued_count`, `dirty_since` and `last_published_at` are recomputed from indexed rows.
+- Every workflow step has a timeout, the poller passes a validated `--attempt-id` between steps, and the hook call happens inside the poller (redirects rejected, deadline enforced) instead of an unverified `curl`.
+- Direct mode runs `prepare-receipt` after the build and before `seal-dist`. `prepare-receipt` derives the expected public listing routes and removed/renamed routes from D1 plus the claimed attempt snapshot, verifies every expected route artifact exists (and every removed route is absent) in `dist/`, and writes `dist/publish-receipt.json`. `seal-dist` refuses to seal without that real template; it no longer self-signs a template from whatever files happened to exist. Hook-mode builds run without an attempt id, so they fail closed as unverified/unconfirmed until a verified provider correlation (or direct mode) is used; a hook deployment is never reported live without the production receipt.
+- `scripts/test-d1-static-publish-poller.mjs` is the executable contract test: it applies the supplied `live-schema.sql` baseline plus additive migrations, separately replays `migrations/` and compares schema objects (excluding `d1_migrations`), then runs 17 cases including both sites, both modes, text-id ordering, 35 queued + 1 pending recovery, two pollers, UTC rollover, cap/interval, 4xx vs unknown outcomes, receipt mismatch, failed staging and CLI entry. `scripts/check-site-publish-queue.ts` runs the producer statements against the same baseline.
+- `scripts/check-auth-status.ts` runs against local `migrations/` and reports `UNVERIFIED` (nonzero outside a Cloudflare Pages build sandbox) if `node:sqlite` or migrations are missing; `scripts/check-clerk-resolver-parity.mjs` reports `UNVERIFIED` (exit 2 outside `CF_PAGES=1`) when no sibling checkout exists instead of exiting 0.
+- `package.json` exposes `pnpm run publish:d1:poll` for local poller execution when the required environment variables are present, `pnpm run build:astro` as the release-gated build (runs `auth:status:check` and `resolver:parity:check`), and `pnpm run build:astro:site` as the deploy-path site build (astro sync/build/copy/sitemap only, no release gates). The direct-deploy workflow calls `build:astro:site` so GitHub Actions Node 20 without `node:sqlite` or a sibling checkout can build and verify; the release gates stay loud outside the deploy build. `scripts/check-deploy-build-path.ts` verifies this separation.
+- `wrangler.toml` declares `pages_build_output_dir = "dist"` and must not include `account_id`.
+- The Pages build runs `pnpm run build`; the D1 static builder uses the Cloudflare D1 HTTP API when `CLOUDFLARE_API_TOKEN` is present (strict envelope validation, shared public visibility predicate, staged atomic promotion with rollback). The Pages build output is hybrid: `astro build` writes D1-backed pages first, then `scripts/copy-legacy-static.mjs` copies legacy static files without overwriting Astro output.
+
+Unknown-outcome handling and owner check:
+
+- A `dispatched` attempt without a matching production receipt is unknown. Do not reset it, do not dispatch again by age, and do not mark it live. Use the operator runbook below.
+- `mark-failed` only releases `claimed` or `reserved` attempts (work definitely not dispatched). It refuses `dispatched`/`unconfirmed`.
+- The poller's configured identity is checked against the repository, site id, Pages project, Cloudflare account/database ids, target ref (must equal the allowlisted production branch `main`), hook URL (when required) and full source revision before any D1 read/write.
+
+Safe recovery for existing stuck rows (operator, after authorization; do not run automatically):
+
+1. Pause dispatch for the site (`is_enabled = 0`) and prevent concurrent manual runs. Snapshot the exact stuck ids, status, timestamps, reason, metadata and publication targets; stop on drift.
+2. Match each queued row to provider activity and the served version/removal. Finalize only proven deliveries with their real delivery time; hold ambiguous outcomes; move only confirmed failed or never-dispatched rows to `failed_retryable` using original site/id/queued-time/version/status as compare-and-set preconditions. Never reset all queued rows by age.
+3. Inspect the pending row separately. If draft-only, preserve the review and cancel only the demonstrably obsolete public request with an audit reason; never approve a brand as a recovery side effect.
+4. For remaining eligible work, run the normal poller (one bounded site build) and verify intended additions/removals against the production receipt before finalizing exactly those ids. Compare counts/last-published time/proof, then re-enable the site. A rerun must dispatch nothing for already proven rows.
+5. On mismatch stop and keep the snapshot. If bad output was served, restore the last verified artifact through the authorized release process and record that delivery truthfully. A database rollback cannot undo a sent hook.
 
 Still required before GitHub automation is live:
 
 - Add GitHub secret `CLOUDFLARE_API_TOKEN` with D1 query/write permission for `franchise_db`.
-- Add GitHub secret `PAGES_DEPLOY_HOOK_FRANCHISEE_ID` containing the full Cloudflare Pages Deploy Hook URL.
+- Add GitHub secret `PAGES_DEPLOY_HOOK_FRANCHISEE_ID` containing the full Cloudflare Pages Deploy Hook URL (not required for `github_direct_deploy` mode).
 - In Cloudflare Pages project settings, set build command to `pnpm run build` and output directory to `dist` for both Git push builds and Deploy Hook builds.
 - Add Cloudflare Pages secret `CLOUDFLARE_API_TOKEN` so the build can read D1 through the Cloudflare HTTP API. Optional Pages variables: `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_D1_DATABASE_ID`.
 - Optionally add GitHub variables `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`, and `PAGES_PROJECT_NAME`; defaults are present for the current `franchisee.id` project.
-- Push the workflow to GitHub and verify the first dirty D1 edit triggers exactly one Pages build.
+- Apply additive migrations `0048`/`0049` to D1 before enabling the new workflow and run the check suite where both network repositories are checked out (sibling resolver parity).
+- Push the workflow to GitHub and verify the first dirty D1 edit triggers exactly one dispatch and a verified receipt.

@@ -8,6 +8,7 @@
   const AnalyticsClient = window.FranchiseProfileAnalytics || {};
   const FranchiseeClient = window.FranchiseProfileFranchisee || {};
   const FranchisorClient = window.FranchiseProfileFranchisor || {};
+  const ApplicantClient = window.FranchiseProfileApplicant || {};
   const ProfileUi = window.FranchiseProfileUi || {};
   const {
     attr,
@@ -121,6 +122,12 @@
   const claimsPanel = FranchisorRenderer.claimsPanel || function () {
     return errorBox("Klaim brand belum bisa ditampilkan. Muat ulang halaman.");
   };
+  const ApplicantRenderer = ApplicantClient.createRenderer
+    ? ApplicantClient.createRenderer(state, { attr, escapeHtml })
+    : {};
+  const applicantNoticesPanel = ApplicantRenderer.noticesPanel || function () {
+    return "";
+  };
 
   const TAB_DEFS = [
     ["summary", "fa-gauge-high", "Ringkasan"],
@@ -153,7 +160,9 @@
       await loadProfile();
       bindRootEvents();
     } catch (error) {
-      root.innerHTML = errorBox(error.message || "Profil gagal dimuat.");
+      root.innerHTML = errorBox(error.message || "Profil gagal dimuat.") + '<div class="fr-profile-actions"><button type="button" class="fr-profile-button" data-profile-retry>Coba lagi</button></div>';
+      var retryButton = root.querySelector("[data-profile-retry]");
+      if (retryButton) retryButton.addEventListener("click", function () { init(); });
     }
   }
 
@@ -290,12 +299,25 @@
         <div class="fr-profile-badges">${roleBadges(data.user.roles)}</div>
       </div>
       ${nextActionPanel()}
+      ${applicantNoticesPanel()}
       <div class="fr-profile-layout">
         <aside class="fr-profile-tabs" aria-label="Menu profil">${renderTabs()}</aside>
         <section class="fr-profile-panel">${renderActivePanel()}</section>
       </div>
       ${state.confirmRole ? roleConfirmModal(state.confirmRole) : ""}
     `;
+    scrollProfileHashTarget();
+  }
+
+  function scrollProfileHashTarget() {
+    var hash = window.location.hash || "";
+    if (!hash || hash.length < 2) return;
+    var target = document.getElementById(hash.slice(1));
+    if (target && typeof target.scrollIntoView === "function") {
+      window.setTimeout(function () {
+        target.scrollIntoView({ block: "start" });
+      }, 0);
+    }
   }
 
   function renderTabs() {

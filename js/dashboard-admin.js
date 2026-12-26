@@ -101,6 +101,8 @@
     isAdmin: function () { return currentUserIsAdmin; },
     postDashboardAction: postDashboardAction,
     reloadDashboard: reloadDashboard,
+    loadMoreBrands: loadMoreBrands,
+    loadMoreClaims: loadMoreClaims,
     setStatus: setStatus
   });
   var ocrOperations = ocrClient.createOperations({
@@ -312,19 +314,63 @@
     setStatus(options.cached ? "Dashboard dibuka dari cache sesi. Data sedang diperbarui..." : "Dashboard aktif untuk site franchisee.id.", false);
     renderAuthDebug(options.cached ? "dashboard:cache_ready" : "dashboard:ready", { roles: data.user.roles || [], cached: Boolean(options.cached) });
     userEl.textContent = (data.user.name || data.user.email || "Admin/staff") + " - " + data.user.roles.join(", ");
-    setMetric("total_listings", data.overview.total_listings);
-    setMetric("unclaimed_listings", data.overview.unclaimed_listings);
-    setMetric("verified_listings", data.overview.verified_listings + data.overview.premium_listings);
-    setMetric("pending_publish", (data.publish_state.requests_by_status.pending || 0) + (data.publish_state.requests_by_status.failed_retryable || 0));
-    dashboardOperations.render(data);
-    reviewOperations.render(data);
-    premiumOperations.render(data.premium_operations || {});
-    ocrOperations.render(data.ocr_providers || {}, data.ocr_jobs || {}, data.ocr_schedulers || {});
+    var overview = data.overview || {};
+    var publishState = data.publish_state || {};
+    var publishStatuses = publishState.requests_by_status || {};
+    setMetric("total_listings", overview.total_listings);
+    setMetric("unclaimed_listings", overview.unclaimed_listings);
+    setMetric("verified_listings", Number(overview.verified_listings || 0) + Number(overview.premium_listings || 0));
+    setMetric("pending_publish", Number(publishStatuses.pending || 0) + Number(publishStatuses.failed_retryable || 0));
+    var brandReviewSummary = (data.pending_brand_submissions && data.pending_brand_submissions.summary) || {};
+    setMetric("pending_brand_review", brandReviewSummary.pending_count || 0);
+    try { dashboardOperations.render(data); } catch (error) { setStatus((error && error.message) || "Panel operasional gagal dimuat.", true); }
+    try { reviewOperations.render(data); } catch (error) { setStatus((error && error.message) || "Panel review gagal dimuat.", true); }
+    if (data.review_error) setStatus("Sebagian data review belum bisa dimuat. Gunakan tombol muat ulang untuk mencoba lagi.", true);
+    try { premiumOperations.render(data.premium_operations || {}); } catch (_error) { /* independent optional tab */ }
+    try { ocrOperations.render(data.ocr_providers || {}, data.ocr_jobs || {}, data.ocr_schedulers || {}); } catch (_error) { /* independent optional tab */ }
     if (window.FranchiseTooltip && typeof window.FranchiseTooltip.refresh === "function") {
       window.FranchiseTooltip.refresh();
     }
     activateDashboardDeepLink((window.location.hash || "").replace(/^#/, ""));
     consumeGoogleContactsCallbackStatus();
+  }
+
+  async function loadMoreBrands(cursor) {
+    if (!cursor) return;
+    var headers = await window.FranchiseAuth.getAuthHeaders();
+    var response = await fetch("/dashboard-data?brand_cursor=" + encodeURIComponent(cursor), { headers: headers, cache: "no-store" });
+    var data = await readDashboardJson(response, "Halaman review brand gagal dimuat.");
+    if (!response.ok || !data.success) throw dashboardLoadError(response, data, "Halaman review brand gagal dimuat.");
+    if (dashboardState) {
+      var current = dashboardState.pending_brand_submissions || {};
+      var next = data.pending_brand_submissions || {};
+      dashboardState.pending_brand_submissions = {
+        summary: next.summary || current.summary,
+        pending: (current.pending || []).concat(next.pending || []),
+        history: next.history || current.history || [],
+        next_cursor: next.next_cursor || null
+      };
+      reviewOperations.render(dashboardState);
+    }
+  }
+
+  async function loadMoreClaims(cursor) {
+    if (!cursor) return;
+    var headers = await window.FranchiseAuth.getAuthHeaders();
+    var response = await fetch("/dashboard-data?claim_cursor=" + encodeURIComponent(cursor), { headers: headers, cache: "no-store" });
+    var data = await readDashboardJson(response, "Halaman review claim gagal dimuat.");
+    if (!response.ok || !data.success) throw dashboardLoadError(response, data, "Halaman review claim gagal dimuat.");
+    if (dashboardState) {
+      var current = dashboardState.pending_claims || {};
+      var next = data.pending_claims || {};
+      dashboardState.pending_claims = {
+        summary: next.summary || current.summary,
+        pending: (current.pending || []).concat(next.pending || []),
+        history: next.history || current.history || [],
+        next_cursor: next.next_cursor || null
+      };
+      reviewOperations.render(dashboardState);
+    }
   }
 
   async function reloadDashboard() {

@@ -2,6 +2,7 @@ import { authErrorResponse, requireD1User } from "./_clerk-auth.js";
 import { SITE_FRANCHISEE_ID, siteRebuildStatements } from "./_site-publish-queue.js";
 import { logOperationEvent } from "./_telemetry.js";
 import { OWNER_REVIEW_REASON, queueOwnerReview } from "./_profile-owner-review.js";
+import { ownableFranchiseSql } from "./_ownership.js";
 import { extractProposalKnowledge, proposalKnowledgeStatements } from "./_proposal-knowledge.js";
 
 const ASSET_TYPES = {
@@ -187,9 +188,10 @@ async function loadOwnedListing(db, actor, franchiseId) {
       `SELECT id, owner_user_id, franchisor_profile_id, brand_name, slug,
               outlet_type, location_requirement, total_investment_idr, fee_license_idr,
               estimated_bep_months, royalty_percent, net_profit_percent, support_system
-       FROM franchises
-       WHERE id = ?
-         AND (owner_user_id = ? OR (? IS NOT NULL AND franchisor_profile_id = ?))
+       FROM franchises f
+       WHERE f.id = ?
+         AND (f.owner_user_id = ? OR (? IS NOT NULL AND f.franchisor_profile_id = ?))
+         AND ${ownableFranchiseSql("f")}
        LIMIT 1`
     )
     .bind(franchiseId, actor.id, franchisorProfile?.id || null, franchisorProfile?.id || null)

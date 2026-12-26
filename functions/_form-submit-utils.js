@@ -4,6 +4,7 @@ import {
 } from "./_shared-schemas.js";
 import { DEFAULT_COUNTRY_NAME, countryNameFromDialCode } from "./_country-metadata.js";
 import { SITE_FRANCHISEE_ID } from "./_site-publish-queue.js";
+import { isReservedListingSlug } from "../src/lib/public-listing.js";
 
 export function franchiseBindValues(data, profileId, publicId, now, investment) {
   return [
@@ -50,8 +51,20 @@ export function franchiseBindValues(data, profileId, publicId, now, investment) 
     textOrNull(data.gallery_urls),
     textOrNull(data.video_url),
     textOrNull(data.proposal_url),
-    JSON.stringify(cleanPayload(data)),
+    JSON.stringify(publicListingPayload(data)),
   ];
+}
+
+export function publicListingPayload(data) {
+  const payload = cleanPayload(data);
+  for (const key of [
+    "email_contact", "email", "nib_number", "haki_number", "haki_status",
+    "pic_name", "company_name", "website_url", "instagram_url", "facebook_url",
+    "tiktok_url", "youtube_url", "linkedin_url", "form_type",
+  ]) {
+    delete payload[key];
+  }
+  return payload;
 }
 
 function listingBrandCountry(data) {
@@ -72,14 +85,25 @@ export async function hasDuplicateFranchisee(db, email, whatsapp) {
   return (result.results || []).some((row) => lowerOrNull(row.email) === lowerOrNull(email) || digitsOnly(row.whatsapp) === cleanWhatsapp);
 }
 
-export async function hasDuplicateFranchisor(db, email, whatsapp) {
+export async function hasDuplicateFranchisor(db, email, whatsapp, actorUserId = null) {
   const cleanWhatsapp = digitsOnly(whatsapp);
   const result = await db
-    .prepare("SELECT email_contact, whatsapp FROM franchisor_profiles WHERE LOWER(COALESCE(email_contact, '')) = LOWER(?) OR whatsapp = ? LIMIT 20")
-    .bind(lowerOrNull(email), normalizeWhatsapp(whatsapp))
+    .prepare(
+      `SELECT email_contact, whatsapp, user_id FROM franchisor_profiles
+       WHERE (LOWER(COALESCE(email_contact, '')) = LOWER(?) OR whatsapp = ?)
+         AND COALESCE(user_id, '') <> COALESCE(?, '')
+       LIMIT 20`,
+    )
+    .bind(lowerOrNull(email), normalizeWhatsapp(whatsapp), actorUserId)
     .all();
 
   return (result.results || []).some((row) => lowerOrNull(row.email_contact) === lowerOrNull(email) || digitsOnly(row.whatsapp) === cleanWhatsapp);
+}
+
+export async function sha256Hex(value) {
+  const bytes = new TextEncoder().encode(String(value));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 // One projection for the early form notice and the final duplicate guard.
@@ -139,7 +163,7 @@ export async function uniqueSlug(db, brandName, fallbackId) {
   let candidate = base;
   let suffix = 2;
 
-  while (await slugExists(db, candidate)) {
+  while (isReservedListingSlug(candidate) || (await slugExists(db, candidate))) {
     candidate = `${base}-${suffix}`;
     suffix += 1;
   }

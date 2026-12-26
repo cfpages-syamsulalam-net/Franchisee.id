@@ -1,6 +1,7 @@
 import { recordProductEvent } from "./_analytics.js";
 import { auditStatement, isMissingSavedTableError, jsonResponse, normalizeWhatsapp, randomId, textOrNull } from "./_profile-utils.js";
 import { SITE_FRANCHISEE_ID } from "./_site-publish-queue.js";
+import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-listing.js";
 
 export async function updateFranchiseeProfile(db, actor, data, loaders) {
   const existing = await db
@@ -43,13 +44,12 @@ export async function createFranchiseInquiry(db, actor, data, loaders) {
 
   const franchise = await db
     .prepare(
-      `SELECT f.id, f.brand_name, f.slug
+      `SELECT f.id, f.brand_name, p.slug AS slug
        FROM franchises f
        INNER JOIN franchise_site_publications p
           ON p.franchise_id = f.id
          AND p.site_id = ?
-         AND p.publication_status = 'published'
-       WHERE f.id = ?
+       WHERE f.id = ? AND ${PUBLIC_LISTING_PREDICATE}
        LIMIT 1`,
     )
     .bind(SITE_FRANCHISEE_ID, data.franchise_id)

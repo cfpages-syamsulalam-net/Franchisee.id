@@ -39,12 +39,40 @@
     function render(data) {
       data = data || {};
       renderRoleCopy();
-      renderQuality(data.data_quality || []);
-      renderBrandSubmissions(data.pending_brand_submissions || []);
-      renderClaims(data.pending_claims || []);
-      renderListingOptions(data.editable_listings || []);
-      ensureEditFieldRows();
-      renderEditSuggestions(data.edit_suggestions || { summary: {}, pending: [] });
+      // Review panels render independently so one failed tab cannot hide them.
+      try { renderBrandSubmissions(data.pending_brand_submissions || {}); } catch (error) { reportPanelError(options.brandSubmissionRows, error); }
+      try { renderClaims(data.pending_claims || {}); } catch (error) { reportPanelError(options.claimRows, error); }
+      try { renderQuality(data.data_quality || []); } catch (error) { reportPanelError(options.qualityRows, error); }
+      try { renderListingOptions(data.editable_listings || []); } catch (error) { reportPanelError(options.listingSelect, error); }
+      try { ensureEditFieldRows(); } catch (_error) { /* optional editor */ }
+      try { renderEditSuggestions(data.edit_suggestions || { summary: {}, pending: [] }); } catch (error) { reportPanelError(options.editRows, error); }
+    }
+
+    function reportPanelError(target, error) {
+      if (!target) return;
+      target.innerHTML = '<tr><td colspan="4" class="dash-empty">Panel ini gagal dimuat. Muat ulang dashboard untuk mencoba lagi.</td></tr>';
+      if (options.setStatus) options.setStatus((error && error.message) || "Sebagian panel review gagal dimuat.", true);
+    }
+
+    function normalizeReviewPayload(payload, key) {
+      if (Array.isArray(payload)) {
+        return { summary: { pending_count: payload.length, oldest_age_minutes: null }, pending: payload, history: [], next_cursor: null };
+      }
+      return {
+        summary: (payload && payload.summary) || { pending_count: 0, oldest_age_minutes: null },
+        pending: (payload && Array.isArray(payload[key])) ? payload[key] : [],
+        history: (payload && Array.isArray(payload.history)) ? payload.history : [],
+        next_cursor: payload && payload.next_cursor ? payload.next_cursor : null,
+      };
+    }
+
+    function formatAge(minutes) {
+      if (minutes === null || minutes === undefined) return "-";
+      var value = Number(minutes);
+      if (!Number.isFinite(value) || value < 0) return "-";
+      if (value < 60) return value + " menit";
+      if (value < 1440) return Math.floor(value / 60) + " jam";
+      return Math.floor(value / 1440) + " hari";
     }
 
     function renderRoleCopy() {
@@ -111,21 +139,42 @@
       });
     }
 
-    function renderBrandSubmissions(rows) {
+    function renderBrandSubmissions(payload) {
       if (!options.brandSubmissionRows) return;
+      var review = normalizeReviewPayload(payload, "pending");
+      var rows = review.pending || [];
+      var history = review.history || [];
+      var summary = review.summary || {};
+      var summaryHtml = '<li class="dash-review-summary"><strong>' + Number(summary.pending_count || 0).toLocaleString("id-ID") + ' menunggu review</strong>' +
+        '<span>Terlama: ' + utils.escapeHtml(formatAge(summary.oldest_age_minutes)) + ' (' + utils.escapeHtml(summary.oldest_pending_at || "-") + ')</span></li>';
       if (!rows.length) {
-        options.brandSubmissionRows.innerHTML = '<li><strong>Tidak ada pendaftaran menunggu review</strong></li>';
+        options.brandSubmissionRows.innerHTML = summaryHtml + '<li><strong>Tidak ada pendaftaran menunggu review</strong></li>' + renderBrandHistory(history);
+        bindBrandActions();
         return;
       }
-      options.brandSubmissionRows.innerHTML = rows.map(function (row) {
-        var actions = isAdmin() && row.status === "pending" ? utils.renderActionToolbar([
-          utils.renderActionButton({ label: "Setujui brand", icon: "fas fa-check", tone: "success", attrs: {
-            "data-review-brand": "", "data-review-id": row.id, "data-decision": "approve"
-          } }),
-          utils.renderActionButton({ label: "Tolak brand", icon: "fas fa-times", tone: "danger", attrs: {
-            "data-review-brand": "", "data-review-id": row.id, "data-decision": "reject"
-          } })
-        ], "Review brand baru") : row.status === "rejected" ? '<span>Pengajuan telah ditolak. Pemohon dapat mendaftar ulang.</span>' : '<span>Keputusan hanya untuk admin.</span>';
+      var pendingHtml = rows.map(function (row) {
+        var tools = [];
+        if (isAdmin() && row.status === "pending") {
+          tools.push(utils.renderActionButton({ label: "Setujui brand", icon: "fas fa-check", tone: "success", attrs: {
+            "data-review-brand": "", "data-review-id": row.id, "data-decision": "approve",
+            "data-review-version": row.version || ""
+          } }));
+          tools.push(utils.renderActionButton({ label: "Tolak brand", icon: "fas fa-times", tone: "danger", attrs: {
+            "data-review-brand": "", "data-review-id": row.id, "data-decision": "reject",
+            "data-review-version": row.version || ""
+          } }));
+          tools.push(utils.renderPillActionButton({ label: "Minta bukti merek", icon: "fas fa-file-signature", tone: "warning", attrs: {
+            "data-trademark-action": "request", "data-review-id": row.id,
+            "data-review-version": row.version || ""
+          } }));
+          if (row.trademark_notice) {
+            tools.push(utils.renderPillActionButton({ label: "Hapus permintaan bukti merek", icon: "fas fa-eraser", tone: "danger", attrs: {
+              "data-trademark-action": "clear", "data-review-id": row.id,
+              "data-review-version": row.version || ""
+            } }));
+          }
+        }
+        var actions = tools.length ? utils.renderActionToolbar(tools, "Review brand baru") : '<span>Keputusan hanya untuk admin.</span>';
         var fields = [
           ["Pengaju", row.applicant_email || row.applicant_name], ["Perusahaan", row.company_name],
           ["PIC", row.pic_name], ["Email", row.email_contact], ["WhatsApp", row.whatsapp],
@@ -134,23 +183,60 @@
         ].filter(function (entry) { return entry[1]; }).map(function (entry) {
           return '<span>' + utils.escapeHtml(entry[0]) + ': ' + utils.escapeHtml(entry[1]) + '</span>';
         }).join('');
-        var state = row.status === "rejected" ? "Ditolak; pemohon dapat mengajukan ulang." : "Menunggu verifikasi kepemilikan.";
-        var notes = row.status === "rejected" && row.review_notes ? '<span>Catatan: ' + utils.escapeHtml(row.review_notes) + '</span>' : '';
+        var notice = row.trademark_notice
+          ? '<span class="dash-review-notice"><strong>Permintaan bukti merek aktif:</strong> ' + utils.escapeHtml(row.trademark_notice) + '</span>'
+          : '';
         return '<li><strong>' + utils.escapeHtml(row.brand_name) + '</strong>' + fields +
-          '<span>' + state + ' Diajukan ' + utils.escapeHtml(row.created_at) + '.</span>' + notes + actions + '</li>';
+          '<span>Menunggu verifikasi kepemilikan. Diajukan ' + utils.escapeHtml(row.review_created_at || row.created_at) + ' (' + utils.escapeHtml(formatAge(row.age_minutes)) + ' lalu).</span>' +
+          notice + actions + '</li>';
       }).join("");
+      var next = review.next_cursor
+        ? '<li><button type="button" class="dash-pill-action" data-brand-next="' + utils.escapeAttr(review.next_cursor) + '">Muat pendaftaran berikutnya</button></li>'
+        : '';
+      options.brandSubmissionRows.innerHTML = summaryHtml + pendingHtml + next + renderBrandHistory(history);
+      bindBrandActions();
+    }
+
+    function renderBrandHistory(history) {
+      if (!history.length) return "";
+      return '<li class="dash-review-history"><strong>Riwayat keputusan</strong>' +
+        history.map(function (row) {
+          return '<span>' + utils.escapeHtml(row.brand_name) + ' · ' + utils.escapeHtml(row.status) +
+            (row.review_notes ? ' · ' + utils.escapeHtml(row.review_notes) : '') +
+            ' · ' + utils.escapeHtml(row.reviewed_at || row.review_updated_at || row.review_created_at || '') + '</span>';
+        }).join("") + '</li>';
+    }
+
+    function bindBrandActions() {
+      if (!options.brandSubmissionRows) return;
       options.brandSubmissionRows.querySelectorAll("[data-review-brand]").forEach(function (button) {
         button.addEventListener("click", function () { reviewBrandSubmission(button); });
       });
+      options.brandSubmissionRows.querySelectorAll("[data-trademark-action]").forEach(function (button) {
+        button.addEventListener("click", function () { trademarkAction(button); });
+      });
+      options.brandSubmissionRows.querySelectorAll("[data-brand-next]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          if (options.loadMoreBrands) options.loadMoreBrands(button.getAttribute("data-brand-next"));
+        });
+      });
     }
 
-    function renderClaims(rows) {
+    function renderClaims(payload) {
       if (!options.claimRows) return;
+      var review = normalizeReviewPayload(payload, "pending");
+      var rows = review.pending || [];
+      var history = review.history || [];
+      var summary = review.summary || {};
+      var summaryHtml = '<li class="dash-review-summary"><strong>' + Number(summary.pending_count || 0).toLocaleString("id-ID") + ' claim menunggu review</strong>' +
+        '<span>Terlama: ' + utils.escapeHtml(formatAge(summary.oldest_age_minutes)) + ' (' + utils.escapeHtml(summary.oldest_pending_at || "-") + ')</span></li>';
       if (!rows.length) {
-        options.claimRows.innerHTML = '<li><strong>Tidak ada claim pending</strong><span>Queue claim kosong.</span></li>';
+        options.claimRows.innerHTML = summaryHtml + '<li><strong>Tidak ada claim pending</strong><span>Queue claim kosong.</span></li>' +
+          renderClaimHistory(history);
+        bindClaimActions();
         return;
       }
-      options.claimRows.innerHTML = rows.map(function (row) {
+      var pendingHtml = rows.map(function (row) {
         var actions = isAdmin()
           ? utils.renderActionToolbar([
             utils.renderActionButton({
@@ -160,7 +246,8 @@
               attrs: {
                 "data-review-claim": "",
                 "data-claim-id": row.id,
-                "data-decision": "approve"
+                "data-decision": "approve",
+                "data-review-version": row.version || ""
               }
             }),
             utils.renderActionButton({
@@ -170,7 +257,8 @@
               attrs: {
                 "data-review-claim": "",
                 "data-claim-id": row.id,
-                "data-decision": "reject"
+                "data-decision": "reject",
+                "data-review-version": row.version || ""
               }
             })
           ], "Review claim")
@@ -184,12 +272,34 @@
           return '<span>' + utils.escapeHtml(item[0]) + ': ' + utils.escapeHtml(item[1]) + '</span>';
         }).join('');
         return '<li><strong>' + utils.escapeHtml(row.brand_name) + '</strong>' + fields +
-          '<span>Diajukan ' + utils.escapeHtml(row.created_at) + '. Semua keterangan pengaju belum diverifikasi. Periksa kepemilikan melalui sumber independen sebelum menyetujui.</span>' + actions + '</li>';
+          '<span>Diajukan ' + utils.escapeHtml(row.claim_created_at || row.created_at) + ' (' + utils.escapeHtml(formatAge(row.age_minutes)) + ' lalu). Semua keterangan pengaju belum diverifikasi. Periksa kepemilikan melalui sumber independen sebelum menyetujui.</span>' + actions + '</li>';
       }).join("");
+      var next = review.next_cursor
+        ? '<li><button type="button" class="dash-pill-action" data-claim-next="' + utils.escapeAttr(review.next_cursor) + '">Muat claim berikutnya</button></li>'
+        : '';
+      options.claimRows.innerHTML = summaryHtml + pendingHtml + next + renderClaimHistory(history);
+      bindClaimActions();
+    }
 
+    function renderClaimHistory(history) {
+      if (!history.length) return "";
+      return '<li class="dash-review-history"><strong>Riwayat claim</strong>' +
+        history.map(function (row) {
+          return '<span>' + utils.escapeHtml(row.brand_name) + ' · ' + utils.escapeHtml(row.status) +
+            ' · ' + utils.escapeHtml(row.reviewed_at || row.claim_updated_at || '') + '</span>';
+        }).join("") + '</li>';
+    }
+
+    function bindClaimActions() {
+      if (!options.claimRows) return;
       options.claimRows.querySelectorAll("[data-review-claim]").forEach(function (button) {
         button.addEventListener("click", function () {
           reviewClaim(button);
+        });
+      });
+      options.claimRows.querySelectorAll("[data-claim-next]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          if (options.loadMoreClaims) options.loadMoreClaims(button.getAttribute("data-claim-next"));
         });
       });
     }
@@ -239,7 +349,8 @@
               attrs: {
                 "data-review-edit": "",
                 "data-suggestion-id": row.id,
-                "data-decision": "approve"
+                "data-decision": "approve",
+                "data-review-version": row.version || ""
               }
             }),
             utils.renderActionButton({
@@ -249,7 +360,8 @@
               attrs: {
                 "data-review-edit": "",
                 "data-suggestion-id": row.id,
-                "data-decision": "reject"
+                "data-decision": "reject",
+                "data-review-version": row.version || ""
               }
             })
           ], "Review edit")
@@ -682,7 +794,8 @@
           action: "review_edit_suggestion",
           suggestion_id: button.getAttribute("data-suggestion-id"),
           decision: decision,
-          notes: ""
+          notes: "",
+          expected_version: button.getAttribute("data-review-version") || ""
         };
         if (decision === "approve") {
           payload.approved_fields = collectSelectedReviewFields(button);
@@ -695,7 +808,8 @@
           suggestion_id: payload.suggestion_id,
           decision: payload.decision,
           approved_fields: payload.approved_fields,
-          notes: payload.notes
+          notes: payload.notes,
+          expected_version: payload.expected_version
         });
         await options.reloadDashboard();
       } catch (error) {
@@ -726,8 +840,33 @@
         if (notes === null || !notes.trim()) { button.disabled = false; return; }
         await options.postDashboardAction({
           action: "review_brand_submission", review_id: button.getAttribute("data-review-id"),
-          decision: decision, notes: notes.trim()
+          decision: decision, notes: notes.trim(),
+          expected_version: button.getAttribute("data-review-version") || ""
         });
+        await options.reloadDashboard();
+      } catch (error) {
+        button.disabled = false;
+        options.setStatus(error.message, true);
+      }
+    }
+
+    async function trademarkAction(button) {
+      try {
+        button.disabled = true;
+        var action = button.getAttribute("data-trademark-action");
+        var payload = {
+          action: action === "request" ? "request_trademark_proof" : "clear_trademark_proof",
+          review_id: button.getAttribute("data-review-id"),
+          expected_version: button.getAttribute("data-review-version") || ""
+        };
+        if (action === "request") {
+          var defaultText = "Untuk memverifikasi kepemilikan merek Anda, kami memerlukan bukti hubungan dengan pemilik merek: surat lisensi atau surat kuasa, atau sertifikat merek atas nama Anda atau perusahaan Anda. Tanpa dokumen ini, kepemilikan merek belum dapat kami nyatakan terverifikasi. Kirimkan dokumen tersebut melalui email ke email@franchisee.id atau melalui halaman Kontak di /kontak-kami.";
+          var notice = window.prompt("Teks pemberitahuan bukti merek untuk pemohon (boleh diedit, maksimal 2000 karakter):", defaultText);
+          if (notice === null) { button.disabled = false; return; }
+          if (!notice.trim()) { button.disabled = false; options.setStatus("Teks pemberitahuan bukti merek wajib diisi.", true); return; }
+          payload.notice = notice.trim();
+        }
+        await options.postDashboardAction(payload);
         await options.reloadDashboard();
       } catch (error) {
         button.disabled = false;
@@ -750,7 +889,8 @@
           action: "review_claim",
           claim_id: button.getAttribute("data-claim-id"),
           decision: decision,
-          notes: notes.trim()
+          notes: notes.trim(),
+          expected_version: button.getAttribute("data-review-version") || ""
         });
         await options.reloadDashboard();
       } catch (error) {

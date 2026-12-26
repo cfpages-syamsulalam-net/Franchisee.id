@@ -1,3 +1,12 @@
+## 2026-12-26 — Publishing and review queue repair (part 1 of 6)
+
+- Publisher: claim, reserve, deploy and confirm steps with durable attempt records; the matching `d1-static-publish.yaml` update is a separate commit; until it is on GitHub the scheduled publisher stops without changing anything.
+- Review queue and dashboard: decision tokens enforced by the handlers, pagination, applicant notice for trademark proof (worded as not blocking publication).
+- Public pages: one visibility rule shared by the generator, API and Astro pages.
+- Migrations `0048` and `0049` applied to remote D1. `0049` carries no token trigger on the review tables shared with Franchisor.id; `scripts/check-shared-review-tables.ts` keeps it that way.
+- `scripts/check-deploy-build-path.ts` handles a machine with the sibling checkout; `fixtures/live-schema.sql` (structure only) added for the release checks.
+- Known: `pnpm exec tsc --noEmit` errors in `scripts/` (some predate this change) and `auth:outage:check` (planned in the sign-in part) still fail.
+
 ## 2026-12-26 — PRD: publishing blockers and brand proof rules
 
 - `PRD.md`: added the owner rules that every publishing-blocker notice links to its fix, stays until resolved, and that verified brand proof approves a listing automatically.

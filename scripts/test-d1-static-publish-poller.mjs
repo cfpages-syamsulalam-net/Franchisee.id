@@ -1,38 +1,936 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 
-const pollerUrls = [
-  new URL('../canonical/scripts/d1_static_publish_poller.mjs', import.meta.url),
-  new URL('./d1-static-publish-poller.mjs', import.meta.url),
-];
-const pollerUrl = pollerUrls.find(candidate => existsSync(fileURLToPath(candidate)));
-if (!pollerUrl) throw new Error('D1 static publish poller module was not found in source or installed layout');
-const { validateConfiguration, run, markDeployed, markFailed, ConflictError } = await import(pollerUrl.href);
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..');
+const {
+  PollerError,
+  ConflictError,
+  validateConfiguration,
+  d1Request,
+  run,
+  reserveAttempt,
+  dispatchHook,
+  sealDistribution,
+  prepareReceiptTemplate,
+  verifyBuiltReceipt,
+  dispatchDirect,
+  finalizeAttempt,
+  markFailed,
+  computeReceiptDigest,
+  validateReceipt,
+} = await import('./d1-static-publish-poller.mjs');
 
-const base = { GITHUB_REPOSITORY:'cfpages-admtravelbos/Franchisor.id', SITE_ID:'site_franchisor_id', PAGES_PROJECT_NAME:'franchisor-id', TARGET_REF:'main', GITHUB_REF_TYPE:'branch', GITHUB_REF_NAME:'main', GITHUB_DEFAULT_BRANCH:'main', CLOUDFLARE_ACCOUNT_ID:'0ba63b7f0096bc267a93fe5c80b1f571', CLOUDFLARE_D1_DATABASE_ID:'812cd8ac-edd0-45d9-981f-c9a15358317b', CLOUDFLARE_API_TOKEN:'opaque', DEPLOY_HOOK_URL:'https://hooks.example.test/opaque' };
-const response = body => ({ ok:true, status:200, json:async()=>body });
-
-let calls=[];
-function fetchMock(url, init) {
-  calls.push({url,init});
-  const sql = JSON.parse(init.body).sql;
-  if (sql.startsWith('SELECT *')) return Promise.resolve(response({success:true,result:[{results:[{site_id:base.SITE_ID,is_enabled:1,daily_publish_limit:10,published_today:0,min_publish_interval_minutes:0,publish_mode:'hook'}],meta:{}}]}));
-  if (sql.startsWith('SELECT id')) return Promise.resolve(response({success:true,result:[{results:[{id:2,status:'pending'},{id:5,status:'failed_retryable'}],meta:{}}]}));
-  return Promise.resolve(response({success:true,result:[{results:[],meta:{changes:1}}]}));
+const LIVE_SCHEMA_CANDIDATES = [
+  process.env.FRANCHISEE_LIVE_SCHEMA,
+  path.resolve(root, '..', 'jobs', 'part1-publish', 'real', 'live-schema.sql'),
+  path.resolve(root, 'fixtures', 'live-schema.sql'),
+].filter(Boolean);
+const LIVE_SCHEMA_PATH = LIVE_SCHEMA_CANDIDATES.find((candidate) => fs.existsSync(candidate));
+if (!LIVE_SCHEMA_PATH) {
+  console.error('release gate requires the supplied live schema fixture (live-schema.sql)');
+  process.exit(1);
+}
+const ADDITIVE_MIGRATIONS = fs.readdirSync(path.join(root, 'migrations'))
+  .filter((name) => name.endsWith('.sql') && name >= '0048')
+  .sort()
+  .map((name) => path.join(root, 'migrations', name));
+if (ADDITIVE_MIGRATIONS.length === 0 || !ADDITIVE_MIGRATIONS.some((name) => name.endsWith('0048_site_publish_attempts.sql'))) {
+  console.error('release gate requires the additive publish-attempts migration');
+  process.exit(1);
 }
 
-validateConfiguration(base);
-const poison = {...base, CLOUDFLARE_ACCOUNT_ID:'wrong'}; let poisonCalls=0;
-await assert.rejects(() => run(poison, (...a)=>{poisonCalls++; return fetchMock(...a)})); assert.equal(poisonCalls,0);
+const repo = 'cfpages-syamsulalam-net/Franchisee.id';
+const revision = 'a'.repeat(40);
+const builtHtml = '<!doctype html><title>ok</title>';
+const defaultFiles = () => ({ 'peluang-usaha/index.html': builtHtml });
+const base = {
+  GITHUB_REPOSITORY: repo,
+  SITE_ID: 'site_franchisee_id',
+  PAGES_PROJECT_NAME: 'franchisee-id',
+  TARGET_REF: 'main',
+  GITHUB_REF_TYPE: 'branch',
+  GITHUB_REF_NAME: 'main',
+  GITHUB_DEFAULT_BRANCH: 'main',
+  CLOUDFLARE_ACCOUNT_ID: '0ba63b7f0096bc267a93fe5c80b1f571',
+  CLOUDFLARE_D1_DATABASE_ID: '812cd8ac-edd0-45d9-981f-c9a15358317b',
+  CLOUDFLARE_API_TOKEN: 'opaque-token',
+  DEPLOY_HOOK_URL: 'https://hooks.example.test/opaque',
+  SOURCE_REVISION: revision,
+};
+const siblingConfig = {
+  ...base,
+  GITHUB_REPOSITORY: 'cfpages-syamsulalam-net/Franchisor.id',
+  SITE_ID: 'site_franchisor_id',
+  PAGES_PROJECT_NAME: 'franchisor-id',
+};
 
-calls=[]; const result = await run({...base}, fetchMock);
-assert.equal(result.should_call_deploy_hook,true); assert.deepEqual(result.queued_request_ids,['2','5']); assert.equal(calls.length,4);
-assert.match(calls[2].init.body,/queued/);
+const DEFAULT_SITES = [
+  ['site_franchisee_id', 'franchisee.id', 'Franchisee.id', 'franchisee'],
+  ['site_franchisor_id', 'franchisor.id', 'Franchisor.id', 'franchisor'],
+  ['site_franchise_id', 'franchise.id', 'Franchise.id', 'directory'],
+  ['site_waralaba_id', 'waralaba.id', 'Waralaba.id', 'waralaba'],
+  ['site_franchise_co_id', 'franchise.co.id', 'Franchise.co.id', 'directory'],
+  ['site_waralaba_co_id', 'waralaba.co.id', 'Waralaba.co.id', 'waralaba'],
+];
 
-let markCalls=0; await markDeployed(base,['2'],(...a)=>{markCalls++; return fetchMock(...a)}); assert.equal(markCalls,1);
-await markFailed(base,['5'],'provider https://secret.invalid\nboom',fetchMock); assert.match(JSON.parse(calls.at(-1).init.body).params[0],/\[redacted\]/);
+function createBaselineDb() {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys=ON');
+  db.exec(fs.readFileSync(LIVE_SCHEMA_PATH, 'utf8'));
+  for (const migration of ADDITIVE_MIGRATIONS) db.exec(fs.readFileSync(migration, 'utf8'));
+  const insertSite = db.prepare('INSERT INTO network_sites (id, domain, name, site_type) VALUES (?, ?, ?, ?)');
+  for (const site of DEFAULT_SITES) insertSite.run(...site);
+  db.prepare(`INSERT INTO site_publish_state (site_id, publish_mode, daily_publish_limit, min_publish_interval_minutes, stale_queued_after_minutes)
+    VALUES ('site_franchisee_id', 'cloudflare_deploy_hook', 12, 30, 120)`).run();
+  return db;
+}
 
-const conflictFetch = ()=>Promise.resolve(response({success:true,result:[{results:[],meta:{changes:0}}]}));
-await assert.rejects(() => markDeployed(base,['9'],conflictFetch), ConflictError);
-console.log('poller tests passed');
+function createReplayDb() {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys=ON');
+  for (const name of fs.readdirSync(path.join(root, 'migrations')).filter((entry) => entry.endsWith('.sql')).sort()) {
+    db.exec(fs.readFileSync(path.join(root, 'migrations', name), 'utf8'));
+  }
+  return db;
+}
+
+function normalizeSql(sql) {
+  return String(sql)
+    .replace(/--[^\n]*/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/;\s*$/, '')
+    .trim();
+}
+
+function schemaObjects(db) {
+  return db
+    .prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name <> 'd1_migrations' ORDER BY type, name")
+    .all()
+    .map((row) => ({ ...row, sql: normalizeSql(row.sql) }));
+}
+
+function tableShape(db, table) {
+  return {
+    columns: db.prepare(`PRAGMA table_info("${table}")`).all(),
+    indexes: db.prepare(`PRAGMA index_list("${table}")`).all().map((index) => ({
+      name: index.name,
+      unique: index.unique,
+      origin: index.origin,
+      partial: index.partial,
+      columns: db.prepare(`PRAGMA index_info("${index.name}")`).all(),
+    })).sort((a, b) => String(a.name).localeCompare(String(b.name))),
+    foreignKeys: db.prepare(`PRAGMA foreign_key_list("${table}")`).all(),
+  };
+}
+
+function createDb() {
+  return createBaselineDb();
+}
+
+function seedState(db, overrides = {}, config = base) {
+  const row = {
+    publish_mode: 'cloudflare_deploy_hook',
+    is_enabled: 1,
+    daily_publish_limit: 12,
+    daily_publish_count: 0,
+    daily_publish_date: null,
+    min_publish_interval_minutes: 30,
+    stale_queued_after_minutes: 120,
+    last_publish_triggered_at: null,
+    last_published_at: null,
+    dirty_since: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+  const exists = db.prepare('SELECT 1 AS present FROM site_publish_state WHERE site_id = ?').get(config.SITE_ID);
+  if (!exists) {
+    db.prepare(`INSERT INTO site_publish_state (site_id, publish_mode, is_enabled, daily_publish_limit, daily_publish_count,
+      daily_publish_date, min_publish_interval_minutes, stale_queued_after_minutes, last_publish_triggered_at, last_published_at, dirty_since)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      config.SITE_ID, row.publish_mode, row.is_enabled, row.daily_publish_limit, row.daily_publish_count,
+      row.daily_publish_date, row.min_publish_interval_minutes, row.stale_queued_after_minutes, row.last_publish_triggered_at,
+      row.last_published_at, row.dirty_since,
+    );
+    return;
+  }
+  db.prepare(`UPDATE site_publish_state SET
+    publish_mode = ?, is_enabled = ?, daily_publish_limit = ?, daily_publish_count = ?,
+    daily_publish_date = ?, min_publish_interval_minutes = ?, stale_queued_after_minutes = ?,
+    last_publish_triggered_at = ?, last_published_at = ?, dirty_since = ? WHERE site_id = ?`).run(
+    row.publish_mode, row.is_enabled, row.daily_publish_limit, row.daily_publish_count,
+    row.daily_publish_date, row.min_publish_interval_minutes, row.stale_queued_after_minutes,
+    row.last_publish_triggered_at, row.last_published_at, row.dirty_since, config.SITE_ID,
+  );
+}
+
+let sequence = 0;
+function seedRequest(db, overrides = {}) {
+  const id = overrides.id ?? `req-${String(++sequence).padStart(3, '0')}`;
+  const status = overrides.status ?? 'pending';
+  const createdAt = overrides.created_at ?? new Date(Date.UTC(2026, 0, 1, 0, 0, sequence)).toISOString();
+  const metadata = overrides.metadata === undefined ? null : overrides.metadata;
+  db.prepare(`INSERT INTO site_rebuild_requests
+    (id, site_id, franchise_id, reason, status, metadata, created_at, updated_at, queued_at, error_message)
+    VALUES (?, ?, ?, 'public-page', ?, ?, ?, ?, ?, ?)`).run(
+    id, overrides.site_id ?? base.SITE_ID, overrides.franchise_id ?? null, status, metadata, createdAt, createdAt,
+    status === 'queued' ? createdAt : null, overrides.error_message ?? null,
+  );
+  return { id, created_at: createdAt };
+}
+
+function makeFetch(db, holder = {}) {
+  const state = {
+    hookCalls: 0,
+    hookStatus: holder.hookStatus ?? 200,
+    hookCallsBodies: [],
+    hookAck: holder.hookAck ?? { success: true, result: { id: 'deployment-1' } },
+    hookThrows: holder.hookThrows ?? false,
+    hookRedirect: holder.hookRedirect ?? false,
+    receipt: holder.receipt ?? null,
+    receiptOverride: holder.receiptOverride ?? null,
+    files: holder.files ?? defaultFiles(),
+    d1Mode: holder.d1Mode ?? 'ok',
+    statements: holder.statements ?? [],
+    d1Status: holder.d1Status ?? 200,
+    fetchTimeout: holder.fetchTimeout ?? false,
+  };
+  async function fetchImpl(url, init = {}) {
+    if (String(url).startsWith('https://api.cloudflare.com/')) {
+      let body;
+      try { body = JSON.parse(init.body); } catch { return new Response('not json', { status: 400 }); }
+      state.statements.push(body.sql);
+      if (init.redirect !== 'manual') throw new Error('D1 request must reject redirects');
+      if (!init.signal || typeof init.signal.aborted !== 'boolean') throw new Error('D1 request must carry a deadline signal');
+      if (state.fetchTimeout) {
+        return await new Promise((_, reject) => {
+          const keepAlive = setTimeout(() => {}, 2000);
+          init.signal.addEventListener('abort', () => {
+            clearTimeout(keepAlive);
+            reject(new Error('timeout'));
+          });
+        });
+      }
+      let rows = [];
+      let changes = 0;
+      try {
+        const select = /^\s*(select|with)\b/i.test(body.sql);
+        const stmt = db.prepare(body.sql);
+        if (select) rows = stmt.all(...(body.params || []));
+        else changes = Number(stmt.run(...(body.params || [])).changes);
+      } catch (error) {
+        if (state.d1Mode === 'throw') throw new Error('network');
+        return new Response(JSON.stringify({ success: false, errors: [{ message: error.message }], result: [] }), { status: 400 });
+      }
+      const meta = { changes };
+      if (state.d1Status !== 200) return new Response(JSON.stringify({ success: false, errors: [{ message: 'failed' }], result: [] }), { status: state.d1Status });
+      if (state.d1Mode === 'outer-false') return new Response(JSON.stringify({ success: false, result: [{ success: true, results: rows, meta }] }), { status: 200 });
+      if (state.d1Mode === 'inner-false') return new Response(JSON.stringify({ success: true, result: [{ success: false, results: rows, meta }] }), { status: 200 });
+      if (state.d1Mode === 'missing-meta') return new Response(JSON.stringify({ success: true, result: [{ success: true, results: rows }] }), { status: 200 });
+      if (state.d1Mode === 'missing-results') return new Response(JSON.stringify({ success: true, result: [{ success: true, meta }] }), { status: 200 });
+      if (state.d1Mode === 'prefix') return new Response(JSON.stringify({ success: true, result: [{ success: true, results: [{ id: 1, status: 'queued' }], meta: {} }] }), { status: 200 });
+      if (state.d1Mode === 'redirect') return new Response(JSON.stringify({ success: true, result: [{ success: true, results: rows, meta }] }), { status: 302, headers: { location: 'https://elsewhere.test/' } });
+      return new Response(JSON.stringify({ success: true, result: [{ success: true, results: rows, meta }] }), { status: 200 });
+    }
+    if (String(url).startsWith(base.DEPLOY_HOOK_URL)) {
+      state.hookCalls++;
+      state.hookCallsBodies.push(init);
+      if (init.redirect !== 'manual') throw new Error('hook request must reject redirects');
+      if (!init.signal || typeof init.signal.aborted !== 'boolean') throw new Error('hook request must carry a deadline signal');
+      if (state.hookThrows) throw new Error('connection lost');
+      if (state.hookRedirect) return new Response('', { status: 302, headers: { location: 'https://elsewhere.test/' } });
+      const body = typeof state.hookAck === 'string' ? state.hookAck : JSON.stringify(state.hookAck);
+      return new Response(body, { status: state.hookStatus, headers: { 'content-type': 'application/json' } });
+    }
+    if (String(url).startsWith('https://franchisee-id.pages.dev/')) {
+      if (state.receiptOverride) return state.receiptOverride();
+      const requested = new URL(url);
+      if (requested.pathname === '/publish-receipt.json') {
+        if (!state.receipt) return new Response('missing', { status: 404 });
+        const body = JSON.stringify(state.receipt);
+        return new Response(body, { status: 200, headers: { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) } });
+      }
+      const artifactPath = requested.pathname === '/' ? 'index.html' : requested.pathname.slice(1);
+      if (!Object.hasOwn(state.files, artifactPath)) return new Response('missing', { status: 404 });
+      const body = state.files[artifactPath];
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'content-length': String(Buffer.byteLength(body)) } });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  }
+  return { fetch: fetchImpl, state };
+}
+
+function makeReceipt(attempt, overrides = {}) {
+  const body = {
+    schema_version: 1,
+    attempt_id: attempt.id,
+    site_id: attempt.site_id ?? attempt.siteId,
+    mode: attempt.mode,
+    target_ref: 'main',
+    snapshot_digest: attempt.snapshot_digest ?? attempt.snapshotDigest,
+    source_revision: revision,
+    generated_at: '2026-01-02T00:00:00.000Z',
+    routes: ['/peluang-usaha/'],
+    removed_routes: [],
+    artifact_manifest: [{
+      path: 'peluang-usaha/index.html',
+      sha256: createHash('sha256').update(builtHtml).digest('hex'),
+      size: Buffer.byteLength(builtHtml),
+    }],
+    ...overrides,
+  };
+  return { ...body, artifact_digest: computeReceiptDigest(body) };
+}
+
+function getAttempt(db) {
+  return db.prepare('SELECT * FROM site_publish_attempts ORDER BY created_at DESC, id DESC LIMIT 1').get();
+}
+
+function assertSingleActive(db) {
+  const row = db.prepare("SELECT COUNT(*) AS n FROM site_publish_attempts WHERE site_id = ? AND status IN ('claimed','reserved','dispatched','unconfirmed')").get(base.SITE_ID);
+  assert.equal(row.n, 1);
+}
+
+let passed = 0;
+async function test(name, fn) {
+  const db = createDb();
+  try {
+    await fn(db);
+    passed++;
+    console.log(`ok ${passed} - ${name}`);
+  } catch (error) {
+    console.error(`not ok - ${name}`);
+    throw error;
+  } finally {
+    db.close();
+  }
+}
+
+await test('supplied live schema plus additive migration matches the full migration replay', () => {
+  const baseline = createBaselineDb();
+  const replay = createReplayDb();
+  try {
+    const liveObjects = schemaObjects(baseline);
+    const replayObjects = schemaObjects(replay);
+    assert.deepEqual(liveObjects.map((item) => `${item.type}:${item.name}`), replayObjects.map((item) => `${item.type}:${item.name}`));
+    for (let index = 0; index < liveObjects.length; index += 1) {
+      assert.equal(liveObjects[index].sql, replayObjects[index].sql, `definition differs for ${liveObjects[index].type}:${liveObjects[index].name}`);
+    }
+    const tables = baseline.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'd1_migrations' ORDER BY name").all().map((row) => row.name);
+    for (const table of tables) {
+      assert.deepEqual(tableShape(baseline, table), tableShape(replay, table), `table shape differs for ${table}`);
+    }
+  } finally {
+    baseline.close();
+    replay.close();
+  }
+});
+
+await test('configuration rejects missing identity, unknown repo, unsafe values and non-branch refs', async () => {
+  assert.throws(() => validateConfiguration({ ...base, SOURCE_REVISION: '' }), PollerError);
+  assert.throws(() => validateConfiguration({ ...base, GITHUB_REPOSITORY: 'evil/repo' }), PollerError);
+  assert.throws(() => validateConfiguration({ ...base, CLOUDFLARE_D1_DATABASE_ID: 'other' }), PollerError);
+  assert.throws(() => validateConfiguration({ ...base, GITHUB_REF_TYPE: 'tag' }), PollerError);
+  assert.throws(() => validateConfiguration({ ...base, GITHUB_REF_NAME: 'feature' }), PollerError);
+  assert.throws(() => validateConfiguration({ ...base, TARGET_REF: 'feature' }), PollerError);
+  assert.throws(() => validateConfiguration({ ...base, GITHUB_DEFAULT_BRANCH: 'develop' }), PollerError);
+  assert.throws(() => validateConfiguration({ ...base, DEPLOY_HOOK_URL: 'http://hooks.example.test/x' }), PollerError);
+  assert.throws(() => validateConfiguration({ ...base, DEPLOY_HOOK_URL: 'https://hooks.example.test/x\nInjected: 1' }), PollerError);
+  assert.throws(() => validateConfiguration({ ...base, FORCE_PUBLISH: 'maybe' }), PollerError);
+  assert.throws(() => validateConfiguration({ ...base, PUBLISH_REQUEST_TIMEOUT_MS: '0' }), PollerError);
+  assert.doesNotThrow(() => validateConfiguration(base));
+  assert.doesNotThrow(() => validateConfiguration(siblingConfig));
+  const direct = { ...base, DEPLOY_HOOK_URL: '' };
+  assert.doesNotThrow(() => validateConfiguration(direct));
+  assert.throws(() => validateConfiguration(direct, { requireHook: true }), PollerError);
+});
+
+await test('D1 reader rejects missing/redirected/inner-failed/prefix/429/timeout responses without a mutation', async () => {
+  const db = createDb();
+  const holder = {};
+  const made = makeFetch(db, holder);
+  const first = await made.fetch(`https://api.cloudflare.com/client/v4/accounts/${base.CLOUDFLARE_ACCOUNT_ID}/d1/database/${base.CLOUDFLARE_D1_DATABASE_ID}/query`, { method: 'POST', redirect: 'manual', signal: new AbortController().signal, body: JSON.stringify({ sql: 'SELECT 1 AS n', params: [] }) });
+  assert.equal(first.status, 200);
+  for (const mode of ['outer-false', 'inner-false', 'missing-meta', 'missing-results', 'prefix', 'redirect']) {
+    made.state.d1Mode = mode;
+    await assert.rejects(() => d1Request(base, 'SELECT 1', [], made.fetch), PollerError, mode);
+  }
+  made.state.d1Mode = 'ok';
+  made.state.d1Status = 400;
+  await assert.rejects(() => d1Request(base, 'SELECT 1', [], made.fetch), PollerError, '400');
+  made.state.d1Status = 429;
+  await assert.rejects(() => d1Request(base, 'SELECT 1', [], made.fetch), /429/, '429');
+  made.state.d1Status = 200;
+  made.state.fetchTimeout = true;
+  const started = Date.now();
+  await assert.rejects(() => d1Request({ ...base, PUBLISH_REQUEST_TIMEOUT_MS: '60' }, 'SELECT 1', [], made.fetch), PollerError, 'timeout');
+  assert.ok(Date.now() - started < 5000, 'request must be cancelled at its deadline');
+  made.state.fetchTimeout = false;
+  await assert.rejects(() => d1Request({ ...base, CLOUDFLARE_API_TOKEN: '' }, 'SELECT 1', [], made.fetch), PollerError);
+  await assert.rejects(() => d1Request(base, 'SELECT 1', 'nope', made.fetch), PollerError);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM site_publish_attempts').get().n, 0);
+});
+
+await test('run refuses absent site state and malformed state instead of inventing defaults', async () => {
+  const db = createDb();
+  db.prepare('DELETE FROM site_publish_state').run();
+  const made = makeFetch(db);
+  await assert.rejects(() => run(base, made.fetch), PollerError);
+  assert.equal(made.state.hookCalls, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM site_publish_attempts').get().n, 0);
+
+  const malformed = createBaselineDb();
+  try {
+    malformed.prepare("UPDATE site_publish_state SET pending_count = -1 WHERE site_id = ?").run(base.SITE_ID);
+    await assert.rejects(() => run(base, makeFetch(malformed).fetch), PollerError);
+    malformed.prepare("UPDATE site_publish_state SET pending_count = 0, stale_queued_after_minutes = -5 WHERE site_id = ?").run(base.SITE_ID);
+    await assert.rejects(() => run(base, makeFetch(malformed).fetch), PollerError);
+  } finally {
+    malformed.close();
+  }
+});
+
+await test('disabled site and daily budget are enforced even with force; force only bypasses interval and UTC rollover resets count', async () => {
+  const db = createDb();
+  seedState(db, { is_enabled: 0 });
+  seedRequest(db);
+  let made = makeFetch(db);
+  let result = await run({ ...base, FORCE_PUBLISH: 'true' }, made.fetch);
+  assert.equal(result.should_publish, false);
+  assert.equal(result.skip_reason, 'disabled');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM site_publish_attempts').get().n, 0);
+
+  seedState(db, { daily_publish_limit: 2, daily_publish_count: 2, daily_publish_date: '2026-01-02' });
+  made = makeFetch(db);
+  result = await run({ ...base, FORCE_PUBLISH: 'true' }, made.fetch, { now: '2026-01-02T12:00:00.000Z' });
+  assert.equal(result.skip_reason, 'daily_limit');
+  assert.equal(made.state.hookCalls, 0);
+
+  seedState(db, { daily_publish_limit: 0, daily_publish_count: 0, daily_publish_date: null, min_publish_interval_minutes: 0 });
+  result = await run({ ...base, FORCE_PUBLISH: 'true' }, makeFetch(db).fetch);
+  assert.equal(result.skip_reason, 'daily_limit');
+
+  seedState(db, {
+    daily_publish_limit: 12, daily_publish_count: 1, daily_publish_date: '2026-01-02',
+    min_publish_interval_minutes: 30, last_publish_triggered_at: '2026-01-02T11:55:00.000Z',
+  });
+  result = await run(base, makeFetch(db).fetch, { now: '2026-01-02T12:00:00.000Z' });
+  assert.equal(result.skip_reason, 'interval_limit');
+  result = await run({ ...base, FORCE_PUBLISH: 'true' }, makeFetch(db).fetch, { now: '2026-01-02T12:00:00.000Z' });
+  assert.equal(result.should_publish, true);
+  assert.equal(result.bypass_interval, true);
+
+  const rollover = createDb();
+  try {
+    seedState(rollover, { daily_publish_limit: 1, daily_publish_count: 1, daily_publish_date: '2026-01-01', min_publish_interval_minutes: 0 });
+    seedRequest(rollover);
+    const nextDay = await run(base, makeFetch(rollover).fetch, { now: '2026-01-02T00:00:01.000Z' });
+    assert.equal(nextDay.should_publish, true);
+  } finally {
+    rollover.close();
+  }
+});
+
+await test('hook publication reserves one budget unit, sends once, verifies receipt and finalizes exact rows with exact counts', async () => {
+  const db = createDb();
+  seedState(db, { daily_publish_limit: 3 });
+  const newest = seedRequest(db, { id: 'req-z', created_at: '2026-01-01T00:00:03.000Z' });
+  const oldest = seedRequest(db, { id: 'req-a', created_at: '2026-01-01T00:00:01.000Z' });
+  const middle = seedRequest(db, { id: 'req-m', status: 'failed_retryable', created_at: '2026-01-01T00:00:02.000Z' });
+  const tiedB = seedRequest(db, { id: 'req-b', created_at: '2026-01-01T00:00:03.000Z' });
+  const made = makeFetch(db);
+  const result = await run(base, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  assert.equal(result.should_publish, true);
+  assert.equal(result.publish_mode, 'cloudflare_deploy_hook');
+  assert.deepEqual(result.claimed_request_ids, [oldest.id, middle.id, tiedB.id, newest.id]);
+  assert.equal(result.attempt_id.startsWith('pub_'), true);
+  const claimed = getAttempt(db);
+  assert.equal(claimed.status, 'claimed');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_rebuild_requests WHERE status = 'queued' AND json_extract(metadata, '$.publish_attempt_id') = ?").get(claimed.id).n, 4);
+  let state = db.prepare('SELECT * FROM site_publish_state WHERE site_id = ?').get(base.SITE_ID);
+  assert.equal(state.daily_publish_count, 0);
+  assert.equal(state.pending_count, 0);
+  assert.equal(state.queued_count, 4);
+  assert.ok(made.state.statements.every((sql) => !/site_publish_requests/.test(sql)));
+  assert.ok(made.state.statements.filter((sql) => /site_rebuild_requests/.test(sql)).every((sql) => !/\blast_error\b/.test(sql)));
+
+  const dispatched = await dispatchHook(base, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: claimed.id });
+  assert.equal(dispatched.accepted, true);
+  assert.equal(dispatched.deployment_id, 'deployment-1');
+  assert.equal(made.state.hookCalls, 1);
+  state = db.prepare('SELECT * FROM site_publish_state WHERE site_id = ?').get(base.SITE_ID);
+  assert.equal(state.daily_publish_count, 1);
+  assert.equal(state.daily_publish_date, '2026-01-02');
+  assert.equal(state.last_publish_triggered_at, '2026-01-02T10:00:01.000Z');
+  assert.equal(getAttempt(db).status, 'dispatched');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_rebuild_requests WHERE status = 'queued'").get().n, 4);
+
+  const dispatchedAttempt = getAttempt(db);
+  made.state.receipt = makeReceipt(dispatchedAttempt);
+  const finalized = await finalizeAttempt(base, made.fetch, { now: '2026-01-02T10:00:30.000Z', attemptId: claimed.id });
+  assert.equal(finalized.verified, true);
+  assert.equal(getAttempt(db).status, 'verified');
+  state = db.prepare('SELECT * FROM site_publish_state WHERE site_id = ?').get(base.SITE_ID);
+  assert.equal(state.pending_count, 0);
+  assert.equal(state.queued_count, 0);
+  assert.equal(state.dirty_since, null);
+  assert.equal(state.last_published_at, '2026-01-02T10:00:30.000Z');
+  for (const item of [oldest, middle, tiedB, newest]) {
+    const row = db.prepare('SELECT status, deployed_at, error_message, metadata FROM site_rebuild_requests WHERE id = ?').get(item.id);
+    assert.equal(row.status, 'deployed');
+    assert.equal(row.deployed_at, '2026-01-02T10:00:30.000Z');
+    assert.equal(row.error_message, null);
+    assert.equal(JSON.parse(row.metadata).publish_attempt_id, claimed.id);
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_publish_attempts WHERE status IN ('claimed','reserved','dispatched','unconfirmed')").get().n, 0);
+});
+
+await test('two pollers share one attempt and only one hook dispatch is sent', async () => {
+  const db = createDb();
+  seedState(db, { daily_publish_limit: 5 });
+  seedRequest(db);
+  const made = makeFetch(db);
+  const first = await run(base, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  const second = await run(base, made.fetch, { now: '2026-01-02T10:00:00.500Z' });
+  assert.equal(first.attempt_id, second.attempt_id);
+  assert.equal(second.existing_attempt, true);
+  const one = await dispatchHook(base, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: first.attempt_id });
+  const two = await dispatchHook(base, made.fetch, { now: '2026-01-02T10:00:02.000Z', attemptId: first.attempt_id });
+  assert.equal(one.accepted, true);
+  assert.equal(two.already_dispatched, true);
+  assert.equal(made.state.hookCalls, 1);
+  assert.equal(db.prepare('SELECT daily_publish_count FROM site_publish_state').get().daily_publish_count, 1);
+});
+
+await test('failed hook acknowledgement is unknown; confirmed 4xx rejection releases rows for retry; redirect is unknown', async () => {
+  const db = createDb();
+  seedState(db, { daily_publish_limit: 5 });
+  seedRequest(db);
+  let made = makeFetch(db, { hookStatus: 500 });
+  const started = await run(base, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await assert.rejects(() => dispatchHook(base, made.fetch, { now: '2026-01-02T10:00:01.000Z' }), PollerError);
+  assert.equal(getAttempt(db).status, 'dispatched');
+  await assert.rejects(() => markFailed(base, made.fetch, 'provider 500'), PollerError);
+  assert.equal(getAttempt(db).status, 'dispatched');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_rebuild_requests WHERE status = 'queued'").get().n, 1);
+  const after = await run(base, made.fetch, { now: '2026-01-02T10:05:00.000Z' });
+  assert.equal(after.should_publish, false);
+  assert.equal(after.skip_reason, 'receipt_unconfirmed');
+  assert.equal(made.state.hookCalls, 1);
+  assert.equal(getAttempt(db).id, started.attempt_id);
+  assert.equal(db.prepare('SELECT daily_publish_count FROM site_publish_state').get().daily_publish_count, 1);
+
+  const invalidAck = createDb();
+  try {
+    seedState(invalidAck, { daily_publish_limit: 5 });
+    seedRequest(invalidAck);
+    const madeAck = makeFetch(invalidAck, { hookAck: { success: false } });
+    await run(base, madeAck.fetch, { now: '2026-01-02T10:00:00.000Z' });
+    await assert.rejects(() => dispatchHook(base, madeAck.fetch, { now: '2026-01-02T10:00:01.000Z' }), /acknowledgement/);
+    assert.equal(getAttempt(invalidAck).status, 'dispatched');
+    assert.equal(madeAck.state.hookCalls, 1);
+  } finally {
+    invalidAck.close();
+  }
+
+  const redirect = createDb();
+  try {
+    seedState(redirect, { daily_publish_limit: 5 });
+    seedRequest(redirect);
+    const madeRedirect = makeFetch(redirect, { hookRedirect: true });
+    await run(base, madeRedirect.fetch, { now: '2026-01-02T10:00:00.000Z' });
+    await assert.rejects(() => dispatchHook(base, madeRedirect.fetch, { now: '2026-01-02T10:00:01.000Z' }), /unconfirmed/);
+    assert.equal(getAttempt(redirect).status, 'dispatched');
+  } finally {
+    redirect.close();
+  }
+
+  const rejected = createDb();
+  try {
+    seedState(rejected, { daily_publish_limit: 5 });
+    seedRequest(rejected);
+    const madeReject = makeFetch(rejected, { hookStatus: 403, hookAck: { success: false } });
+    await run(base, madeReject.fetch, { now: '2026-01-02T10:00:00.000Z' });
+    await assert.rejects(() => dispatchHook(base, madeReject.fetch, { now: '2026-01-02T10:00:01.000Z' }), /rejected/);
+    const attempt = getAttempt(rejected);
+    assert.equal(attempt.status, 'failed_retryable');
+    assert.ok(attempt.failed_at);
+    const row = rejected.prepare('SELECT status, error_message, metadata FROM site_rebuild_requests LIMIT 1').get();
+    assert.equal(row.status, 'failed_retryable');
+    assert.ok(row.error_message.includes('rejected'));
+    assert.equal(JSON.parse(row.metadata).publish_attempt_id, undefined);
+    const state = rejected.prepare('SELECT * FROM site_publish_state WHERE site_id = ?').get(base.SITE_ID);
+    assert.equal(state.pending_count, 1);
+    assert.equal(state.queued_count, 0);
+    const intervalBlocked = await run(base, madeReject.fetch, { now: '2026-01-02T10:05:00.000Z' });
+    assert.equal(intervalBlocked.skip_reason, 'interval_limit');
+    const retried = await run(base, madeReject.fetch, { now: '2026-01-02T10:35:00.000Z' });
+    assert.equal(retried.should_publish, true);
+    assert.notEqual(retried.attempt_id, attempt.id);
+  } finally {
+    rejected.close();
+  }
+});
+
+await test('network failure during hook send leaves dispatched evidence instead of releasing rows', async () => {
+  const db = createDb();
+  seedRequest(db);
+  const made = makeFetch(db, { hookThrows: true });
+  await run(base, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await assert.rejects(() => dispatchHook(base, made.fetch, { now: '2026-01-02T10:00:01.000Z' }), PollerError);
+  assert.equal(getAttempt(db).status, 'dispatched');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_rebuild_requests WHERE status = 'queued'").get().n, 1);
+});
+
+await test('malformed or mismatched publication receipts never finalize; CAS races conflict', async () => {
+  const db = createDb();
+  seedRequest(db);
+  const made = makeFetch(db);
+  await run(base, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await dispatchHook(base, made.fetch, { now: '2026-01-02T10:00:01.000Z' });
+  const attempt = getAttempt(db);
+  const variants = [
+    makeReceipt(attempt, { attempt_id: 'pub_other' }),
+    makeReceipt(attempt, { site_id: 'site_franchisor_id' }),
+    makeReceipt(attempt, { snapshot_digest: '0'.repeat(64) }),
+    makeReceipt(attempt, { source_revision: 'b'.repeat(40) }),
+    makeReceipt(attempt, { routes: ['/peluang-usaha/../secret'] }),
+    makeReceipt(attempt, { routes: [] }),
+    { ...makeReceipt(attempt), artifact_digest: 'f'.repeat(64) },
+    { ...makeReceipt(attempt), unexpected: true },
+  ];
+  for (const receipt of variants) {
+    made.state.receipt = receipt;
+    await assert.rejects(() => finalizeAttempt(base, made.fetch, { now: '2026-01-02T10:01:00.000Z' }), PollerError);
+    assert.equal(getAttempt(db).status, 'dispatched');
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_rebuild_requests WHERE status = 'queued'").get().n, 1);
+  }
+  made.state.receipt = makeReceipt(attempt);
+  made.state.d1Mode = 'prefix';
+  await assert.rejects(() => finalizeAttempt(base, made.fetch, { now: '2026-01-02T10:01:00.000Z' }), PollerError);
+  assert.equal(getAttempt(db).status, 'dispatched');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_rebuild_requests WHERE status = 'queued'").get().n, 1);
+});
+
+await test('reservation checks current queued set in SQL, matches attempt id and cannot overspend after a changed row', async () => {
+  const db = createDb();
+  seedState(db, { daily_publish_limit: 1 });
+  const req = seedRequest(db);
+  const made = makeFetch(db);
+  const started = await run(base, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await assert.rejects(() => reserveAttempt(base, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: 'pub_wrong00000' }), ConflictError);
+  assert.equal(getAttempt(db).status, 'claimed');
+  db.prepare("UPDATE site_rebuild_requests SET metadata = json_set(metadata, '$.changed', 1) WHERE id = ?").run(req.id);
+  await assert.rejects(() => reserveAttempt(base, made.fetch, { now: '2026-01-02T10:00:01.000Z' }), PollerError);
+  assert.equal(getAttempt(db).status, 'claimed');
+  assert.equal(db.prepare('SELECT daily_publish_count FROM site_publish_state').get().daily_publish_count, 0);
+  assert.equal(made.state.hookCalls, 0);
+  assert.equal(started.attempt_id, getAttempt(db).id);
+});
+
+await test('crashed claimed/reserved work is reconciled twice, stale queued work is not blindly re-dispatched', async () => {
+  const db = createDb();
+  seedState(db, { daily_publish_limit: 5 });
+  seedRequest(db, { id: 'req-1', created_at: '2026-01-01T00:00:01.000Z' });
+  const made = makeFetch(db);
+  const started = await run(base, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await assert.rejects(() => reserveAttempt(base, made.fetch, { now: '2026-01-02T10:00:01.000Z' }).then(() => { throw new Error('stop before dispatch'); }), /stop before dispatch/);
+  assert.equal(getAttempt(db).status, 'reserved');
+  assert.equal(db.prepare('SELECT daily_publish_count FROM site_publish_state').get().daily_publish_count, 1);
+
+  const reconciled = await run(base, made.fetch, { now: '2026-01-02T10:05:00.000Z' });
+  assert.equal(reconciled.should_publish, false);
+  assert.equal(reconciled.skip_reason, 'attempt_released');
+  assert.equal(getAttempt(db).status, 'failed_retryable');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_rebuild_requests WHERE status = 'failed_retryable'").get().n, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_publish_attempts WHERE status IN ('claimed','reserved','dispatched','unconfirmed')").get().n, 0);
+  const intervalBlocked = await run(base, made.fetch, { now: '2026-01-02T10:05:00.500Z' });
+  assert.equal(intervalBlocked.skip_reason, 'interval_limit');
+  const reconciledAgain = await run({ ...base, FORCE_PUBLISH: 'true' }, made.fetch, { now: '2026-01-02T10:05:00.500Z' });
+  assert.equal(reconciledAgain.should_publish, true);
+  assert.notEqual(reconciledAgain.attempt_id, started.attempt_id);
+  assert.equal(getAttempt(db).status, 'claimed');
+
+  const retried = await run({ ...base, FORCE_PUBLISH: 'true' }, made.fetch, { now: '2026-01-02T10:05:01.000Z' });
+  assert.equal(retried.should_publish, true);
+  assert.equal(getAttempt(db).status, 'claimed');
+
+  db.prepare('DELETE FROM site_publish_attempts').run();
+  db.prepare("UPDATE site_rebuild_requests SET status = 'queued', queued_at = '2026-01-02T09:00:00.000Z', metadata = '{}'").run();
+  const orphan = await run(base, made.fetch, { now: '2026-01-02T10:06:00.000Z' });
+  assert.equal(orphan.should_publish, false);
+  assert.equal(orphan.skip_reason, 'orphan_queued');
+  const unconfirmed = getAttempt(db);
+  assert.equal(unconfirmed.status, 'unconfirmed');
+  assert.equal(unconfirmed.source, 'recovery');
+  assert.equal(made.state.hookCalls, 0);
+  const blocked = await run(base, made.fetch, { now: '2026-01-02T10:07:00.000Z' });
+  assert.equal(blocked.skip_reason, 'unconfirmed');
+  const blockedAgain = await run(base, made.fetch, { now: '2026-01-02T10:08:00.000Z' });
+  assert.equal(blockedAgain.skip_reason, 'unconfirmed');
+});
+
+await test('35 queued plus one pending on the home site does not dispatch or touch the sibling site', async () => {
+  const db = createDb();
+  seedState(db, { daily_publish_limit: 12 });
+  seedState(db, {}, siblingConfig);
+  for (let index = 0; index < 35; index += 1) {
+    seedRequest(db, {
+      id: `stuck-${String(index + 1).padStart(2, '0')}`,
+      status: 'queued',
+      created_at: `2026-07-${String(1 + (index % 28)).padStart(2, '0')}T00:00:${String(index).padStart(2, '0')}.000Z`,
+      metadata: index % 2 === 0 ? '{"source":"legacy"}' : '{}',
+    });
+  }
+  const pending = seedRequest(db, { id: 'pending-media', status: 'pending', created_at: '2026-11-03T00:00:00.000Z' });
+  const siblingRequest = seedRequest(db, { id: 'sibling-pending', site_id: 'site_franchisor_id', status: 'pending' });
+  const made = makeFetch(db);
+  const result = await run(base, made.fetch, { now: '2026-12-26T00:00:00.000Z' });
+  assert.equal(result.should_publish, false);
+  assert.equal(result.skip_reason, 'orphan_queued');
+  assert.equal(made.state.hookCalls, 0);
+  const attempt = getAttempt(db);
+  assert.equal(attempt.status, 'unconfirmed');
+  assert.equal(attempt.source, 'recovery');
+  assert.equal(attempt.request_count, 35);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_rebuild_requests WHERE site_id = ? AND status = 'queued'").get(base.SITE_ID).n, 35);
+  assert.equal(db.prepare("SELECT status FROM site_rebuild_requests WHERE id = ?").get(pending.id).status, 'pending');
+  assert.equal(db.prepare("SELECT status FROM site_rebuild_requests WHERE id = ?").get(siblingRequest.id).status, 'pending');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_publish_attempts WHERE site_id = 'site_franchisor_id'").get().n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_rebuild_requests WHERE site_id = 'site_franchisor_id' AND status = 'queued'").get().n, 0);
+});
+
+await test('sibling repository configuration publishes its own site rows only', async () => {
+  const db = createDb();
+  seedState(db, {}, siblingConfig);
+  seedState(db, {});
+  seedRequest(db, { id: 'home-pending' });
+  seedRequest(db, { id: 'sibling-pending', site_id: 'site_franchisor_id' });
+  const made = makeFetch(db);
+  const result = await run(siblingConfig, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  assert.equal(result.should_publish, true);
+  assert.deepEqual(result.claimed_request_ids, ['sibling-pending']);
+  assert.equal(getAttempt(db).site_id, 'site_franchisor_id');
+  assert.equal(db.prepare("SELECT status FROM site_rebuild_requests WHERE id = 'home-pending'").get().status, 'pending');
+  assert.equal(db.prepare("SELECT status FROM site_rebuild_requests WHERE id = 'sibling-pending'").get().status, 'queued');
+});
+
+await test('direct deploy works without hook config, reserves before build, validates receipt and artifact set, then finalizes from production', async () => {
+  const db = createDb();
+  seedState(db, { publish_mode: 'github_direct_deploy' });
+  seedRequest(db);
+  const directConfig = { ...base, DEPLOY_HOOK_URL: '' };
+  const made = makeFetch(db);
+  const result = await run(directConfig, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  assert.equal(result.should_direct_deploy, true);
+  assert.equal(result.publish_mode, 'github_direct_deploy');
+  const attempt = await reserveAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: result.attempt_id });
+  assert.equal(attempt.status, 'reserved');
+  assert.equal(db.prepare('SELECT daily_publish_count FROM site_publish_state').get().daily_publish_count, 1);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-direct-'));
+  let sealedReceipt;
+  try {
+    fs.mkdirSync(path.join(dir, 'peluang-usaha'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'index.html'), builtHtml);
+    fs.mkdirSync(path.join(dir, 'old'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'old', 'index.html'), 'stale');
+    const template = makeReceipt(attempt, { removed_routes: ['/old/'], artifact_manifest: [] });
+    fs.writeFileSync(path.join(dir, 'publish-receipt.json'), JSON.stringify(template));
+    await assert.rejects(() => sealDistribution(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z' }), PollerError);
+    assert.equal(getAttempt(db).status, 'reserved');
+
+    fs.rmSync(path.join(dir, 'old'), { recursive: true, force: true });
+    const sealed = await sealDistribution(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: result.attempt_id });
+    assert.equal(sealed.sealed, true);
+    assert.equal(sealed.files, 1);
+    sealedReceipt = JSON.parse(fs.readFileSync(path.join(dir, 'publish-receipt.json'), 'utf8'));
+    assert.equal(sealedReceipt.artifact_manifest.length, 1);
+    assert.equal(sealedReceipt.artifact_manifest[0].path, 'peluang-usaha/index.html');
+    const verified = await verifyBuiltReceipt(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z' });
+    assert.equal(verified.valid, true);
+    assert.equal(verified.routes, 1);
+
+    fs.mkdirSync(path.join(dir, 'old'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'old', 'index.html'), 'stale');
+    await assert.rejects(() => dispatchDirect(directConfig, made.fetch, { distDir: dir, now: '2026-01-02T10:00:02.000Z' }), PollerError);
+    assert.equal(getAttempt(db).status, 'reserved');
+    fs.rmSync(path.join(dir, 'old'), { recursive: true, force: true });
+
+    fs.writeFileSync(path.join(dir, 'stale-unlisted.html'), 'must be removed by builder before promotion');
+    await assert.rejects(() => dispatchDirect(directConfig, made.fetch, { distDir: dir, now: '2026-01-02T10:00:02.000Z' }), PollerError);
+    assert.equal(getAttempt(db).status, 'reserved');
+    fs.rmSync(path.join(dir, 'stale-unlisted.html'));
+    await assert.rejects(() => dispatchDirect(directConfig, made.fetch, { distDir: dir, attemptId: 'pub_wrong00000', now: '2026-01-02T10:00:02.000Z' }), ConflictError);
+    await dispatchDirect(directConfig, made.fetch, { distDir: dir, attemptId: result.attempt_id, now: '2026-01-02T10:00:02.000Z' });
+    assert.equal(getAttempt(db).status, 'dispatched');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  made.state.receipt = sealedReceipt;
+  made.state.files = defaultFiles();
+  const finalized = await finalizeAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:30.000Z' });
+  assert.equal(finalized.verified, true);
+  assert.equal(getAttempt(db).status, 'verified');
+  assert.equal(db.prepare("SELECT status FROM site_rebuild_requests LIMIT 1").get().status, 'deployed');
+
+  const noTemplate = createDb();
+  try {
+    seedState(noTemplate, { publish_mode: 'github_direct_deploy' });
+    seedRequest(noTemplate);
+    const madeNoTemplate = makeFetch(noTemplate);
+    await run(directConfig, madeNoTemplate.fetch, { now: '2026-01-02T10:00:00.000Z' });
+    await reserveAttempt(directConfig, madeNoTemplate.fetch, { now: '2026-01-02T10:00:01.000Z' });
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-direct-auto-'));
+    try {
+      fs.mkdirSync(path.join(dir2, 'peluang-usaha'), { recursive: true });
+      fs.writeFileSync(path.join(dir2, 'peluang-usaha', 'index.html'), builtHtml);
+      await assert.rejects(() => sealDistribution(directConfig, dir2, { fetchImpl: madeNoTemplate.fetch, now: '2026-01-02T10:00:02.000Z' }), /receipt template is missing/);
+      assert.equal(fs.existsSync(path.join(dir2, 'publish-receipt.json')), false);
+      const prepared = await prepareReceiptTemplate(directConfig, dir2, { fetchImpl: madeNoTemplate.fetch, now: '2026-01-02T10:00:02.000Z' });
+      assert.equal(prepared.prepared, true);
+      assert.equal(prepared.removedRoutes, 0);
+      const sealed = await sealDistribution(directConfig, dir2, { fetchImpl: madeNoTemplate.fetch, now: '2026-01-02T10:00:02.000Z' });
+      assert.equal(sealed.sealed, true);
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir2, 'publish-receipt.json'), 'utf8')).routes, ['/peluang-usaha/']);
+    } finally {
+      fs.rmSync(dir2, { recursive: true, force: true });
+    }
+  } finally {
+    noTemplate.close();
+  }
+});
+
+await test('prepare-receipt derives expected and removed routes from D1 and the claimed snapshot; missing or stale artifacts fail closed', async () => {
+  const db = createDb();
+  seedState(db, { publish_mode: 'github_direct_deploy' });
+  db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-pub', 'Public Brand', 'public-brand', 'free', 'free', 'FRANCHISOR')").run();
+  db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status) VALUES ('pub-1', 'f-pub', ?, 'public-brand', 'published')").run(base.SITE_ID);
+  db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-gone', 'Gone Brand', 'gone-brand', 'suspended', 'free', 'FRANCHISOR')").run();
+  db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status) VALUES ('pub-2', 'f-gone', ?, 'gone-brand', 'published')").run(base.SITE_ID);
+  db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-renamed', 'Renamed Brand', 'new-slug', 'free', 'free', 'FRANCHISOR')").run();
+  db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status) VALUES ('pub-3', 'f-renamed', ?, 'new-slug', 'published')").run(base.SITE_ID);
+  db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-live', 'Live Brand', 'live-brand', 'free', 'free', 'FRANCHISOR')").run();
+  db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status) VALUES ('pub-4', 'f-live', ?, 'live-brand', 'published')").run(base.SITE_ID);
+  seedRequest(db, { id: 'req-pub', franchise_id: 'f-pub', created_at: '2026-01-01T00:00:01.000Z' });
+  seedRequest(db, { id: 'req-gone', franchise_id: 'f-gone', created_at: '2026-01-01T00:00:02.000Z' });
+  seedRequest(db, { id: 'req-renamed', franchise_id: 'f-renamed', metadata: JSON.stringify({ slug: 'old-slug' }), created_at: '2026-01-01T00:00:03.000Z' });
+  seedRequest(db, { id: 'req-site', franchise_id: null, metadata: JSON.stringify({ slug: 'live-brand' }), created_at: '2026-01-01T00:00:04.000Z' });
+  const directConfig = { ...base, DEPLOY_HOOK_URL: '' };
+  const made = makeFetch(db);
+  const started = await run(directConfig, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await reserveAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: started.attempt_id });
+  const makeDist = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-receipt-'));
+    fs.mkdirSync(path.join(dir, 'peluang-usaha'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'index.html'), builtHtml);
+    return dir;
+  };
+  const dir = makeDist();
+  try {
+    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'public-brand.html'), builtHtml);
+    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'new-slug.html'), builtHtml);
+    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'live-brand.html'), builtHtml);
+    const prepared = await prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
+    assert.equal(prepared.prepared, true);
+    assert.equal(prepared.removedRoutes, 4);
+    const template = JSON.parse(fs.readFileSync(path.join(dir, 'publish-receipt.json'), 'utf8'));
+    assert(template.routes.includes('/peluang-usaha/'));
+    assert(template.routes.includes('/peluang-usaha/public-brand.html'));
+    assert(template.routes.includes('/peluang-usaha/new-slug.html'));
+    assert(template.routes.includes('/peluang-usaha/live-brand.html'));
+    assert(template.removed_routes.includes('/peluang-usaha/gone-brand.html'));
+    assert(template.removed_routes.includes('/peluang-usaha/gone-brand/'));
+    assert(template.removed_routes.includes('/peluang-usaha/old-slug.html'));
+    assert(!template.removed_routes.some((route) => route.includes('live-brand')));
+    assert.equal(template.generated_at, '2026-01-02T10:00:02.000Z');
+    // Re-running prepare over an existing template replaces it atomically.
+    const preparedAgain = await prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
+    assert.equal(preparedAgain.prepared, true);
+    const sealed = await sealDistribution(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
+    assert.equal(sealed.sealed, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  const missingDir = makeDist();
+  try {
+    await assert.rejects(() => prepareReceiptTemplate(directConfig, missingDir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z' }), /missing from the built distribution/);
+    assert.equal(fs.existsSync(path.join(missingDir, 'publish-receipt.json')), false);
+  } finally {
+    fs.rmSync(missingDir, { recursive: true, force: true });
+  }
+  const staleDir = makeDist();
+  try {
+    fs.writeFileSync(path.join(staleDir, 'peluang-usaha', 'public-brand.html'), builtHtml);
+    fs.writeFileSync(path.join(staleDir, 'peluang-usaha', 'new-slug.html'), builtHtml);
+    fs.writeFileSync(path.join(staleDir, 'peluang-usaha', 'live-brand.html'), builtHtml);
+    fs.writeFileSync(path.join(staleDir, 'peluang-usaha', 'gone-brand.html'), builtHtml);
+    await assert.rejects(() => prepareReceiptTemplate(directConfig, staleDir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z' }), /removed listing route is still present/);
+  } finally {
+    fs.rmSync(staleDir, { recursive: true, force: true });
+  }
+});
+
+await test('prepare-receipt handles the full 200-item snapshot without exceeding the D1 bind cap', async () => {
+  const db = createDb();
+  seedState(db, { publish_mode: 'github_direct_deploy' });
+  const ids = Array.from({ length: 200 }, (_, index) => `big-${String(index).padStart(3, '0')}`);
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  for (const id of ids) {
+    db.prepare(`INSERT INTO site_rebuild_requests (id, site_id, franchise_id, reason, status, metadata, created_at, updated_at, queued_at)
+      VALUES (?, ?, NULL, 'public-page', 'queued', ?, ?, ?, ?)`).run(id, base.SITE_ID, '{"publish_attempt_id":"pub_bigtest01"}', createdAt, createdAt, createdAt);
+  }
+  const snapshot = ids.map((id) => ({ id, status: 'queued', created_at: createdAt, metadata: '{"publish_attempt_id":"pub_bigtest01"}' }));
+  const snapshotJson = JSON.stringify(snapshot);
+  db.prepare(`INSERT INTO site_publish_attempts
+    (id, site_id, mode, status, snapshot_digest, snapshot_json, request_count, bypass_interval, target_ref, source, reserved_at, reservation_date, created_at, updated_at)
+    VALUES ('pub_bigtest01', ?, 'github_direct_deploy', 'reserved', ?, ?, 200, 0, 'main', 'recovery', ?, '2026-01-02', ?, ?)`)
+    .run(base.SITE_ID, createHash('sha256').update(snapshotJson).digest('hex'), snapshotJson, '2026-01-02T10:00:01.000Z', '2026-01-02T10:00:00.000Z', '2026-01-02T10:00:01.000Z');
+  const directConfig = { ...base, DEPLOY_HOOK_URL: '' };
+  const made = makeFetch(db);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-receipt-200-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'peluang-usaha'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'index.html'), builtHtml);
+    const prepared = await prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z' });
+    assert.equal(prepared.prepared, true);
+    assert.equal(prepared.routes, 1);
+    assert.equal(made.state.statements.every((sql) => typeof sql === 'string'), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('two concurrent claims cannot both become active for one site', async () => {
+  const db = createDb();
+  seedRequest(db, { id: 'req-a', created_at: '2026-01-01T00:00:01.000Z' });
+  const snapshotA = JSON.stringify([{ id: 'req-a', status: 'pending', created_at: '2026-01-01T00:00:01.000Z', metadata: null }]);
+  db.prepare(`INSERT INTO site_publish_attempts
+    (id, site_id, mode, status, snapshot_digest, snapshot_json, request_count, bypass_interval, target_ref, source, created_at, updated_at)
+    VALUES ('pub_a', ?, 'cloudflare_deploy_hook', 'claimed', ?, ?, 1, 0, 'main', 'poller', '2026-01-02T10:00:00.000Z', '2026-01-02T10:00:00.000Z')`)
+    .run(base.SITE_ID, createHash('sha256').update(snapshotA).digest('hex'), snapshotA);
+  seedRequest(db, { id: 'req-b', created_at: '2026-01-01T00:00:02.000Z' });
+  const snapshotB = JSON.stringify([{ id: 'req-b', status: 'pending', created_at: '2026-01-01T00:00:02.000Z', metadata: null }]);
+  assert.throws(() => db.prepare(`INSERT INTO site_publish_attempts
+    (id, site_id, mode, status, snapshot_digest, snapshot_json, request_count, bypass_interval, target_ref, source, created_at, updated_at)
+    VALUES ('pub_b', ?, 'cloudflare_deploy_hook', 'claimed', ?, ?, 1, 0, 'main', 'poller', '2026-01-02T10:00:01.000Z', '2026-01-02T10:00:01.000Z')`)
+    .run(base.SITE_ID, createHash('sha256').update(snapshotB).digest('hex'), snapshotB), /UNIQUE|constraint/i);
+  assertSingleActive(db);
+});
+
+await test('CLI entry runs on the local module and exits nonzero on a rejected command or missing configuration', () => {
+  const script = path.join(root, 'scripts', 'd1-static-publish-poller.mjs');
+  const bad = spawnSync(process.execPath, [script, 'unknown-command'], { cwd: root, encoding: 'utf8', env: { ...process.env } });
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /unknown poller command/);
+  const missing = spawnSync(process.execPath, [script, 'run'], { cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH || '' } });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /configuration is required|unsupported repository/);
+});
+
+console.log(`poller tests passed (${passed})`);

@@ -32,7 +32,7 @@ export const OWNER_PROFILE_FIELDS = [
 
 const PROFILE_FIELDS = new Set(OWNER_PROFILE_FIELDS);
 
-export async function reviewedProfileStatements(db, suggestion, selected, reviewerId) {
+export async function reviewedProfileStatements(db, suggestion, selected, reviewerId, guard = null) {
   const changes = Object.entries(selected).map(([field, value]) => {
     const column = field.startsWith('profile_') ? field.slice(8) : '';
     if (!PROFILE_FIELDS.has(column) || (value !== null && typeof value !== 'string')) {
@@ -64,15 +64,41 @@ export async function reviewedProfileStatements(db, suggestion, selected, review
     .bind(profile.id, suggestion.suggested_by_user_id).all();
   if (!publications.results?.length) return null;
   const fields = changes.map(([column]) => column);
-  const statements = [db.prepare(`UPDATE franchisor_profiles SET ${fields.map((field) => `${field} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
-    .bind(...changes.map(([, value]) => value), profile.id),
-    auditStatement(db, 'dashboard.profile.review_applied', 'franchisor_profiles', profile.id,
-      { suggestion_id: suggestion.id, fields }, reviewerId)];
+  const token = guard?.token || null;
+  const wonSql = token ? `EXISTS (SELECT 1 FROM listing_edit_suggestions s WHERE s.id = ? AND s.status = 'approved' AND s.decision_token = ?)` : '1 = 1';
+  const wonParams = token ? [suggestion.id, token] : [];
+  const oldFieldGuards = changes.map(([column]) => `${column} IS ?`).join(' AND ');
+  const oldFieldValues = changes.map(([column]) => oldValues[`profile_${column}`] ?? null);
+  const updateSql = token
+    ? `UPDATE franchisor_profiles SET ${fields.map((field) => `${field} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND ${oldFieldGuards} AND ${wonSql}`
+    : `UPDATE franchisor_profiles SET ${fields.map((field) => `${field} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`;
+  const updateBind = token
+    ? [...changes.map(([, value]) => value), profile.id, ...oldFieldValues, ...wonParams]
+    : [...changes.map(([, value]) => value), profile.id];
+  const statements = [db.prepare(updateSql).bind(...updateBind)];
+  if (token) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO audit_events (id, actor_user_id, source_site_id, action, entity_type, entity_id, metadata)
+           SELECT ?, ?, 'site_franchisee_id', 'dashboard.profile.review_applied', 'franchisor_profiles', ?, ?
+           WHERE ${wonSql}`,
+        )
+        .bind(`audit_${randomId()}`, reviewerId || null, profile.id, JSON.stringify({ suggestion_id: suggestion.id, fields, decision_token: token }), ...wonParams),
+    );
+  } else {
+    statements.push(
+      auditStatement(db, 'dashboard.profile.review_applied', 'franchisor_profiles', profile.id,
+        { suggestion_id: suggestion.id, fields }, reviewerId),
+    );
+  }
   for (const pub of publications.results) {
     statements.push(...siteRebuildStatements(db, {
       siteId: pub.site_id, franchiseId: pub.franchise_id, reason: 'franchisor_contact_review_approved',
       entityType: 'listing_edit_suggestions', entityId: suggestion.id, actorUserId: reviewerId,
       source: 'dashboard', metadata: { fields },
+      guardSql: token ? wonSql : undefined,
+      guardParams: token ? wonParams : undefined,
     }));
   }
   return statements;

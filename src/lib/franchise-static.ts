@@ -32,6 +32,7 @@ import {
   truncate,
 } from "./franchise-text";
 import { D1FranchiseRowSchema } from "./shared-schemas";
+import { escapeScriptJson, isPublicListingRow, isValidListingSlug } from "./public-listing.js";
 export { slugify } from "./franchise-text";
 export { getAlphabeticalRows, getCapitalRouteEntries, getCategoryRouteEntries, getCityRouteEntries, getPopularRows, getRecommendedRows };
 export type { CategoryRouteEntry, DirectoryPageOptions } from "./franchise-directory-types";
@@ -49,7 +50,9 @@ export type FranchiseStaticRow = z.infer<typeof FranchiseStaticRowSchema>;
 
 export function loadFranchiseStaticRows() {
   const parsed = JSON.parse(readFileSync(STATIC_DATA_PATH, "utf8"));
-  return z.array(FranchiseStaticRowSchema).parse(parsed);
+  const rows = z.array(FranchiseStaticRowSchema).parse(parsed);
+  // Defense in depth: only public, eligible rows with non-reserved slugs become routes.
+  return rows.filter((row) => isPublicListingRow(row as unknown as Record<string, unknown>) && isValidListingSlug(row.slug));
 }
 
 export function renderListingPage(rows: FranchiseStaticRow[], options?: DirectoryPageOptions) {
@@ -565,7 +568,7 @@ function generateJsonLd(row: FranchiseStaticRow, description: string, logoUrl: s
     category: canonicalCategoryLabel(row.category) || "Franchise",
   };
   if (logoUrl) Object.assign(brand, { logo: logoUrl, image: imageUrl });
-  return `<script type="application/ld+json">${JSON.stringify(brand)}</script>`;
+  return `<script type="application/ld+json">${escapeScriptJson(brand)}</script>`;
 }
 
 function generateBreadcrumbs(row: FranchiseStaticRow) {
@@ -598,7 +601,7 @@ function generateBreadcrumbJsonLd(row: FranchiseStaticRow) {
       { "@type": "ListItem", position: 4, name: brandName, item: `https://franchisee.id/peluang-usaha/${row.slug}` },
     ],
   };
-  return `<script type="application/ld+json" class="franchise-breadcrumb-schema">${JSON.stringify(schema)}</script>`;
+  return `<script type="application/ld+json" class="franchise-breadcrumb-schema">${escapeScriptJson(schema)}</script>`;
 }
 
 function generateStickyBar(row: FranchiseStaticRow) {

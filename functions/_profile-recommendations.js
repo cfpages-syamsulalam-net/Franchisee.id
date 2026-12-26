@@ -1,11 +1,12 @@
 import { analyticsScore, loadProductEventCounts } from "./_analytics.js";
 import { SITE_FRANCHISEE_ID } from "./_site-publish-queue.js";
 import { normalizeText, textOrNull } from "./_profile-utils.js";
+import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-listing.js";
 
 export async function loadFranchiseeRecommendations(db, profile, ownedIds, limit = 6) {
   const result = await db
     .prepare(
-      `SELECT f.id, f.brand_name, f.slug, f.category, f.city_origin, f.status, f.verification_tier,
+      `SELECT f.id, f.brand_name, p.slug AS slug, f.category, f.city_origin, f.status, f.verification_tier,
               f.min_investment_idr, f.max_investment_idr, f.total_investment_idr,
               f.estimated_bep_months, f.short_desc, f.logo_url, f.cover_url,
               p.canonical_url, p.publication_status
@@ -13,7 +14,7 @@ export async function loadFranchiseeRecommendations(db, profile, ownedIds, limit
        INNER JOIN franchise_site_publications p
           ON p.franchise_id = f.id
          AND p.site_id = ?
-         AND p.publication_status = 'published'
+       WHERE ${PUBLIC_LISTING_PREDICATE}
        ORDER BY f.updated_at DESC, f.brand_name ASC
        LIMIT 220`,
     )

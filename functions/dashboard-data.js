@@ -6,6 +6,8 @@ import {
   handleReviewPremiumPayment,
   handleReviewClaim,
   handleReviewBrandSubmission,
+  handleRequestTrademarkProof,
+  handleClearTrademarkProof,
   handleReviewEditSuggestion,
   handleSuggestEdit,
   handleUpdatePaymentMethod,
@@ -24,6 +26,7 @@ import {
   getOverview,
   getPendingClaims,
   getPendingBrandSubmissions,
+  parseReviewCursor,
   getPendingPremiumPayments,
   getPremiumOperations,
   getPublishState,
@@ -62,30 +65,47 @@ export async function onRequestGet({ request, env }) {
   try {
     const auth = await requireDashboardAccess(request, env, { fast: true });
     const db = env.franchise_db;
+    const url = new URL(request.url);
+    const brandCursor = parseReviewCursor(url.searchParams.get("brand_cursor"));
+    const claimCursor = parseReviewCursor(url.searchParams.get("claim_cursor"));
+    if ((url.searchParams.get("brand_cursor") && !brandCursor) || (url.searchParams.get("claim_cursor") && !claimCursor)) {
+      return jsonResponse({ success: false, error: "INVALID_REVIEW_CURSOR" }, { status: 400 });
+    }
+    const fallback = (value) => Promise.resolve(value).catch(() => null);
+    // Review data loads independently of the other dashboard tabs: a failure in an
+    // unrelated feature must not hide pending review work.
+    let pendingBrandSubmissions = { summary: { pending_count: 0, oldest_pending_at: null, oldest_age_minutes: null }, pending: [], history: [], next_cursor: null };
+    let pendingClaims = { summary: { pending_count: 0, oldest_pending_at: null, oldest_age_minutes: null }, pending: [], history: [], next_cursor: null };
+    let reviewError = null;
+    if (isAdmin(auth)) {
+      const [brandResult, claimResult] = await Promise.allSettled([
+        getPendingBrandSubmissions(db, { cursor: brandCursor }),
+        getPendingClaims(db, { cursor: claimCursor }),
+      ]);
+      if (brandResult.status === "fulfilled") pendingBrandSubmissions = brandResult.value;
+      else reviewError = "BRAND_REVIEW_LOAD_FAILED";
+      if (claimResult.status === "fulfilled") pendingClaims = claimResult.value;
+      else reviewError = reviewError || "CLAIM_REVIEW_LOAD_FAILED";
+    }
 
-    const [overview, dataQuality, publishState, publicationControls, outreachQueue, outreachSummary, googleContacts, pendingClaims, pendingBrandSubmissions, pendingPremiumPayments, premiumOperations, recentOutreach, editSuggestions, editableListings, leadSummary, systemHealth, ocrProviders, ocrJobs, ocrSchedulers] = await Promise.all([
-      getOverview(db),
-      getDataQuality(db),
-      getPublishState(db),
-      getPublicationControls(db),
-      getUnclaimedOutreachQueue(db),
-      getUnclaimedOutreachSummary(db),
-      getStaffGoogleContactsState(db, auth, env),
-      // Claim decisions are admin-only, and the claim queue carries claimant NIB, HAKI
-      // and contact details. Gate the whole queue rather than trimming columns, so staff
-      // responses never contain another applicant's private evidence.
-      isAdmin(auth) ? getPendingClaims(db) : Promise.resolve([]),
-      isAdmin(auth) ? getPendingBrandSubmissions(db) : Promise.resolve([]),
-      getPendingPremiumPayments(db),
-      getPremiumOperations(db),
-      getRecentOutreach(db),
-      getEditSuggestions(db, isAdmin(auth)),
-      getEditableListings(db),
-      getLeadSummary(db),
-      getSystemHealth(db, env),
-      getOcrProviderConfigs(db, auth),
-      getOcrJobState(db, auth, env),
-      getOcrSchedulerState(db, auth, env),
+    const [overview, dataQuality, publishState, publicationControls, outreachQueue, outreachSummary, googleContacts, pendingPremiumPayments, premiumOperations, recentOutreach, editSuggestions, editableListings, leadSummary, systemHealth, ocrProviders, ocrJobs, ocrSchedulers] = await Promise.all([
+      fallback(getOverview(db)),
+      fallback(getDataQuality(db)),
+      fallback(getPublishState(db)),
+      fallback(getPublicationControls(db)),
+      fallback(getUnclaimedOutreachQueue(db)),
+      fallback(getUnclaimedOutreachSummary(db)),
+      fallback(getStaffGoogleContactsState(db, auth, env)),
+      fallback(getPendingPremiumPayments(db)),
+      fallback(getPremiumOperations(db)),
+      fallback(getRecentOutreach(db)),
+      fallback(getEditSuggestions(db, isAdmin(auth))),
+      fallback(getEditableListings(db)),
+      fallback(getLeadSummary(db)),
+      fallback(getSystemHealth(db, env)),
+      fallback(getOcrProviderConfigs(db, auth)),
+      fallback(getOcrJobState(db, auth, env)),
+      fallback(getOcrSchedulerState(db, auth, env)),
     ]);
 
     return jsonResponse({
@@ -109,9 +129,11 @@ export async function onRequestGet({ request, env }) {
       outreach_summary: outreachSummary,
       outreach_pipeline: OUTREACH_PIPELINE_STATUSES,
       google_contacts: googleContacts,
+      review_ready: !reviewError,
+      review_error: reviewError,
       pending_claims: pendingClaims,
       pending_brand_submissions: pendingBrandSubmissions,
-      pending_premium_payments: pendingPremiumPayments,
+      pending_premium_payments: pendingPremiumPayments || [],
       premium_operations: premiumOperations,
       recent_outreach: recentOutreach,
       edit_suggestions: editSuggestions,
@@ -158,6 +180,8 @@ export async function onRequestPost({ request, env }) {
     if (data.action === "review_edit_suggestion") return handleReviewEditSuggestion(env.franchise_db, auth, data);
     if (data.action === "review_claim") return handleReviewClaim(env.franchise_db, auth, data);
     if (data.action === "review_brand_submission") return handleReviewBrandSubmission(env.franchise_db, auth, data);
+    if (data.action === "request_trademark_proof") return handleRequestTrademarkProof(env.franchise_db, auth, data);
+    if (data.action === "clear_trademark_proof") return handleClearTrademarkProof(env.franchise_db, auth, data);
     if (data.action === "review_premium_payment") return handleReviewPremiumPayment(env.franchise_db, auth, data);
     if (data.action === "update_payment_method") return handleUpdatePaymentMethod(env.franchise_db, auth, data);
     if (data.action === "manage_notification_email") return handleManageNotificationEmail(env.franchise_db, auth, data);

@@ -47,11 +47,13 @@ const siblings = NETWORK_RESOLVERS
   .filter((path) => existsSync(path));
 
 if (siblings.length === 0) {
-  console.log(
-    "SKIP clerk resolver parity check: no sibling network checkout found beside this repository " +
-      "(a skip is not a pass). Run it where both repositories are present."
+  console.error(
+    "UNVERIFIED clerk resolver parity check: no sibling network checkout found beside this repository " +
+      "(unverified is not a pass). Run the release gate where both repositories are present."
   );
-  process.exit(0);
+  // A Cloudflare Pages build sandbox never has a sibling checkout; keep the deployment path
+  // building while still reporting the check as unverified rather than passed.
+  process.exit(process.env.CF_PAGES === "1" ? 0 : 2);
 }
 
 const ownSource = readFileSync(OWN, "utf8");
