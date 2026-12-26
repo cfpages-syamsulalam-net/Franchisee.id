@@ -5,6 +5,7 @@
 - Public pages: one visibility rule shared by the generator, API and Astro pages.
 - Migrations `0048` and `0049` applied to remote D1. `0049` carries no token trigger on the review tables shared with Franchisor.id; `scripts/check-shared-review-tables.ts` keeps it that way.
 - `scripts/check-deploy-build-path.ts` handles a machine with the sibling checkout; `fixtures/live-schema.sql` (structure only) added for the release checks.
+- Current membership and account status now break same-millisecond ties by write order (`scripts/check-event-order-ties.ts`). The first host build failed on this because `check-auth-status` had been skipping itself there until this change.
 - Known: `pnpm exec tsc --noEmit` errors in `scripts/` (some predate this change) and `auth:outage:check` (planned in the sign-in part) still fail.
 
 ## 2026-12-26 — PRD: publishing blockers and brand proof rules

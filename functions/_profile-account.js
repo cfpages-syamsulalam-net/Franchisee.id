@@ -73,7 +73,7 @@ export async function deleteAccount(env, db, actor, data) {
   const membershipEvent = await db
     .prepare(
       `SELECT effective_at FROM user_membership_events
-       WHERE user_id = ? ORDER BY effective_at DESC, recorded_at DESC LIMIT 1`
+       WHERE user_id = ? ORDER BY effective_at DESC, recorded_at DESC, rowid DESC LIMIT 1`
     )
     .bind(actor.id)
     .first()
