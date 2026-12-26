@@ -9,7 +9,7 @@ Checked 26 December 2026 against the code and the public pages. ✅ resolved · 
 | ✅ | 3–6, 14–21, 24 | Out-of-date or contradicting documents (claims, email sending, account deletion, owner edits, Google Contacts, webhooks, feed, rebuild queue, OCR scheduler, brochure PDF, bank details, table name) | Documents corrected to match the code |
 | ⏳ | 7 | Premium payment publishes at once; one plan says to wait until the listing is complete | Owner decision |
 | ❌ | 8 | Listing addresses written both with and without a trailing slash | Use no trailing slash everywhere (the existing project rule); labelling stage |
-| ⏳ | 9 | Homepage shows "500+" brands and other counts with no source; the directory holds 197 | Owner decision |
+| ✅ | 9 | Five pages showed "500+" brands and other counts with no source | Replaced with real counts, filled at each build |
 | ✅ | 10 | Sitemap listed the sign-up redirect and an old password page | Removed from the sitemap; the old page now redirects to sign-in |
 | ❌ | 11 | Sign-up page shows internal wording and technical field names | Labelling stage |
 | ❌ | 12 | Some public pages still use the old name "Franchise.id" | Labelling stage |

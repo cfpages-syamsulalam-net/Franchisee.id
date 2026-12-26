@@ -1,3 +1,7 @@
+## 2026-12-27 — Real counts in place of unsupported figures
+
+- Five pages showed "500+" brands, "20+" categories, "50.000+" monthly visitors and "15 Tahun" experience with no source. They now show only the number of listed brands and categories, filled from the directory data at each build.
+
 ## 2026-12-26 — Documents corrected to match the code
 
 - Conflict rows 3–6, 14–21 and 24: claim, email, deletion, owner-edit, sign-in, feed, scheduler and Premium documents.

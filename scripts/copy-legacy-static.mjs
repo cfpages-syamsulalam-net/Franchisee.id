@@ -84,6 +84,8 @@ const CANONICAL_ROUTE_MAP = new Map([
   ["/teknologi-digital", "/peluang-usaha/kategori/komputer-teknologi"],
 ]);
 
+const DIRECTORY_COUNTS = readDirectoryCounts();
+
 const ROOT_FILE_NAMES = new Set(["robots.txt", "main-sitemap.xsl"]);
 const ROOT_FILE_EXTENSIONS = new Set([".html", ".xml", ".xsl"]);
 
@@ -132,6 +134,20 @@ console.log(`- files_skipped=${stats.filesSkipped}`);
 console.log(`- clerk_assets=${existsSync(CLERK_JS_TARGET_DIR) ? "copied" : "missing"}`);
 console.log("- skipped_routes=peluang-usaha,category,kategori,rekomendasi,populer,abjad,direktori-franchise,category-aliases");
 
+// Counts shown on the static pages come from the same snapshot the directory is built from.
+function readDirectoryCounts() {
+  const path = join(ROOT_DIR, "json", "d1-franchise-static-data.json");
+  if (!existsSync(path)) return null;
+  const rows = JSON.parse(readFileSync(path, "utf8"));
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  return { brand: rows.length, category: new Set(rows.map((row) => row.category).filter(Boolean)).size };
+}
+
+function applyDirectoryCounts(html) {
+  if (!DIRECTORY_COUNTS) return html;
+  return html.replace(/(<span data-fr-count="(brand|category)">)\d+(<\/span>)/g, (_match, open, key, close) => `${open}${DIRECTORY_COUNTS[key]}${close}`);
+}
+
 function shouldCopyRootFile(fileName) {
   if (ROOT_FILE_NAMES.has(fileName)) return true;
   return ROOT_FILE_EXTENSIONS.has(fileName.slice(fileName.lastIndexOf(".")).toLowerCase());
@@ -174,7 +190,7 @@ function copyFileNoOverwrite(sourcePath, targetPath) {
 
   mkdirSync(dirname(targetPath), { recursive: true });
   if (sourcePath.toLowerCase().endsWith(".html")) {
-    writeFileSync(targetPath, addLegacyLegalFooterLinks(sanitizeLegacyWordPressRuntime(rewriteLegacyHtmlLinks(readFileSync(sourcePath, "utf8")))));
+    writeFileSync(targetPath, applyDirectoryCounts(addLegacyLegalFooterLinks(sanitizeLegacyWordPressRuntime(rewriteLegacyHtmlLinks(readFileSync(sourcePath, "utf8"))))));
   } else {
     copyFileSync(sourcePath, targetPath);
   }
