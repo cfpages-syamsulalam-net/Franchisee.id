@@ -1,3 +1,13 @@
+## 2026-12-26 — PRD: publishing blockers and brand proof rules
+
+- `PRD.md`: added the owner rules that every publishing-blocker notice links to its fix, stays until resolved, and that verified brand proof approves a listing automatically.
+- `PRD.md`: added the public display rule, the owner e-signature requirement and the open-source tools chosen for proof checking, with status symbols.
+- `docs/legal/FRANCHISE_DIRECTORY_RULES.md` (new): research notes and conclusions on the rules for running a franchise directory; listed in `docs/README.md`. `PRD.md` gained rules on the admin queue and on linking to justifications.
+
+## 2026-12-26 — Backend review started
+
+- `PRD.md`: added the backend review and repair plan with a progress tracker.
+
 ## 2026-11-03 — Scour Proactive Fixes: Progressive Form Validation, Franchisee Draft Autosave, City Regex Escaping, International WhatsApp Guard, and Auth Friendly Error Messages
 
 - **HTML5 Constraint Validation Disablement (`daftar/index.html`, `js/form-06-submit-validation.js`):** Added `novalidate` attribute to `<form id="franchiseeForm">` and `<form id="franchiseListingForm">` and enforced `fForm.noValidate = true` / `lForm.noValidate = true`. This prevents native browser constraint validation from silently aborting submission on hidden step elements without firing submit listeners or showing user feedback. Form field integrity and exact line count strictly maintained.

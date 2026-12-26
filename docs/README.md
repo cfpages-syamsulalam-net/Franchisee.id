@@ -101,3 +101,7 @@ This repository previously accumulated many root-level Markdown files. Going for
 - When a user-facing migration task progresses, update `AUDIT.md`.
 - Every file move or edit still needs a `CHANGELOG.md` entry.
 - For Cloudflare Pages deploy changes, keep `wrangler.toml`, `CODEBASE.md`, `AUDIT.md`, and the relevant architecture doc aligned. The current Pages output is `dist`, and the project build command should be `pnpm run build`.
+
+## Legal
+
+- `docs/legal/FRANCHISE_DIRECTORY_RULES.md`: researched rules for running the directory, with sources and reliability levels (not legal advice).
