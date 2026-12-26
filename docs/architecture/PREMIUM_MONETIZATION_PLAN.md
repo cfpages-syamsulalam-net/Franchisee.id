@@ -246,7 +246,7 @@ The first version should be simple enough to ship.
 
 Premium Network includes:
 - One year active premium status.
-- Publication across Franchisee.id, Franchise.id, Franchisor.id, and Waralaba.id when content is complete.
+- Publication across Franchisee.id, Franchise.id, Franchisor.id, and Waralaba.id as soon as the payment is approved.
 - Premium badge.
 - Higher placement in relevant pages.
 - Rich listing page with media/proposal.
@@ -723,7 +723,7 @@ Manual setup checklist:
 
 1. Premium covers one brand/listing.
 2. Full price stays Rp 3.000.000/year by default; multi-brand discounts are an admin setting and are disabled until intentionally enabled.
-3. Premium can be paid before listing is complete, but public premium publication waits until minimum content is complete.
+3. Premium can be paid before the listing is complete. Approving the payment publishes it at once; readiness warnings show the owner and admin what is still missing (owner decision, 2026-12-27).
 4. Public `/premium` should explain the price, but exact payable amount should be generated after login/order so unique code works.
 5. Start manual BCA unique-code flow first, then implement gateway webhooks.
 6. Use payment gateway before BCA direct API unless direct BCA integration becomes strategically necessary.

@@ -7,7 +7,7 @@ Checked 26 December 2026 against the code and the public pages. ✅ resolved · 
 | 🔄 | 1 | Documents call scheduled publishing done; it could not run | Code repaired and released; the scheduled automation file still has to be updated |
 | ❌ | 2 | A suspended account can become active again at sign-in, against the written rule | Sign-in and roles stage |
 | ✅ | 3–6, 14–21, 24 | Out-of-date or contradicting documents (claims, email sending, account deletion, owner edits, Google Contacts, webhooks, feed, rebuild queue, OCR scheduler, brochure PDF, bank details, table name) | Documents corrected to match the code |
-| ⏳ | 7 | Premium payment publishes at once; one plan says to wait until the listing is complete | Owner decision |
+| ✅ | 7 | Premium payment publishes at once; one plan said to wait until the listing is complete | Kept publishing at once; plan corrected (owner decision, 2026-12-27) |
 | ❌ | 8 | Listing addresses written both with and without a trailing slash | Use no trailing slash everywhere (the existing project rule); labelling stage |
 | ✅ | 9 | Five pages showed "500+" brands and other counts with no source | Replaced with real counts, filled at each build |
 | ✅ | 10 | Sitemap listed the sign-up redirect and an old password page | Removed from the sitemap; the old page now redirects to sign-in |

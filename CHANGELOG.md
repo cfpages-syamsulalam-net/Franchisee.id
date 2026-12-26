@@ -1,3 +1,7 @@
+## 2026-12-27 — Premium publishing rule settled
+
+- The Premium plan now matches the site: an approved payment publishes at once, and readiness warnings show what is missing.
+
 ## 2026-12-27 — Real counts in place of unsupported figures
 
 - Five pages showed "500+" brands, "20+" categories, "50.000+" monthly visitors and "15 Tahun" experience with no source. They now show only the number of listed brands and categories, filled from the directory data at each build.
