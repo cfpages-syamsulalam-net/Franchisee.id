@@ -1,3 +1,7 @@
+## 2026-12-27 — Settlement guard within D1 pattern limit
+
+- D1 refused the guard: it allows 50 bytes in a `GLOB` pattern. Migration `0060` checks each date in two short pieces, and a test now fails on any longer pattern in the schema.
+
 ## 2026-12-27 — Old queue settlement accepts earlier, re-queued failures
 
 - The 35 old rows each failed once and were queued again; the settlement refused them. The script and migration `0059` now refuse only a failure later than the last queueing.

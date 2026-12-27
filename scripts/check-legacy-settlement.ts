@@ -156,6 +156,18 @@ async function main() {
     db.prepare("UPDATE site_rebuild_requests SET failed_at = '2026-08-14 00:00:01' WHERE id = 'legacy-07'").run();
   }, /failure evidence/);
 
+  // D1 limits LIKE and GLOB patterns to 50 bytes, which local SQLite does not enforce.
+  {
+    const limitDb = createRealSchemaDb();
+    try {
+      const objects = limitDb.prepare("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL").all() as { name: string; sql: string }[];
+      const tooLong = objects.filter((o) => [...o.sql.matchAll(/\b(?:GLOB|LIKE)\s+'((?:[^']|'')*)'/gi)].some((m) => Buffer.byteLength(m[1]) > 50)).map((o) => o.name);
+      assert.deepEqual(tooLong, [], "no trigger, view or constraint may use a pattern D1 refuses");
+    } finally {
+      limitDb.close();
+    }
+  }
+
   // --- happy path plan / apply / readback ---
   const db = createRealSchemaDb();
   try {
