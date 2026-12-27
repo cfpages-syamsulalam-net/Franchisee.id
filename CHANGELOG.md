@@ -1,3 +1,7 @@
+## 2026-12-27 — Production build: no project name needed
+
+- The host build step required `CF_PAGES_PROJECT_NAME`, which Cloudflare Pages does not provide, so every production build failed. It is now optional and still checked when present.
+
 ## 2026-12-27 — Publishing with honest labels, declarations and reports (part 2a)
 
 - Franchisors confirm two declarations, and complete listings publish without manual approval; labels say what was checked and what was only stated.

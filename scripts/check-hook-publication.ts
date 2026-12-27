@@ -177,7 +177,10 @@ async function main() {
   assert.equal(classifyHostBuild({}), "normal");
   assert.equal(classifyHostBuild({ CF_PAGES: "1", CF_PAGES_PROJECT_NAME: "franchisee-id", CF_PAGES_BRANCH: "preview-1", CF_PAGES_COMMIT_SHA: revision }), "preview");
   assert.equal(classifyHostBuild(hostEnv), "production");
-  assert.throws(() => classifyHostBuild({ CF_PAGES: "1", CF_PAGES_BRANCH: "main", CF_PAGES_COMMIT_SHA: revision }), /incomplete/);
+  // Exactly what Cloudflare Pages provides: there is no project name variable.
+  assert.equal(classifyHostBuild({ CF_PAGES: "1", CF_PAGES_BRANCH: "main", CF_PAGES_COMMIT_SHA: revision, CF_PAGES_URL: "https://x.franchisee-id.pages.dev" }), "production");
+  assert.equal(classifyHostBuild({ CF_PAGES: "1", CF_PAGES_BRANCH: "part-2", CF_PAGES_COMMIT_SHA: revision }), "preview");
+  assert.equal(classifyHostBuild({ CF_PAGES: "1", CF_PAGES_PROJECT_NAME: "another-project", CF_PAGES_BRANCH: "main", CF_PAGES_COMMIT_SHA: revision }), "preview");
   assert.throws(() => classifyHostBuild({ CF_PAGES: "1", CF_PAGES_PROJECT_NAME: "franchisee-id", CF_PAGES_COMMIT_SHA: revision }), /incomplete/);
   assert.throws(() => classifyHostBuild({ CF_PAGES: "1", CF_PAGES_PROJECT_NAME: "franchisee-id", CF_PAGES_BRANCH: "main" }), /commit sha/);
 

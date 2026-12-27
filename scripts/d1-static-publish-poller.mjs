@@ -1785,9 +1785,14 @@ const HOST_PRODUCTION = {
   targetRef: 'main',
 };
 
+// Cloudflare Pages sets CF_PAGES, CF_PAGES_BRANCH, CF_PAGES_COMMIT_SHA and CF_PAGES_URL, but no project name.
+function otherPagesProject(env) {
+  return Boolean(env.CF_PAGES_PROJECT_NAME) && env.CF_PAGES_PROJECT_NAME !== HOST_PRODUCTION.project;
+}
+
 function hostIdentity(env) {
   if (!isRecord(env) || env.CF_PAGES !== '1') throw new PollerError('not a Cloudflare Pages production host build');
-  if (env.CF_PAGES_PROJECT_NAME !== HOST_PRODUCTION.project) throw new PollerError('host project does not match the production project');
+  if (otherPagesProject(env)) throw new PollerError('host project does not match the production project');
   if (env.CF_PAGES_BRANCH !== HOST_PRODUCTION.targetRef) throw new PollerError('host branch does not match the production branch');
   const commit = env.CF_PAGES_COMMIT_SHA;
   if (typeof commit !== 'string' || !/^[0-9a-f]{40}$/.test(commit)) throw new PollerError('host commit sha is missing or malformed');
@@ -1826,13 +1831,10 @@ function hostAttemptConfig(env) {
 
 export function classifyHostBuild(env) {
   if (!isRecord(env) || env.CF_PAGES !== '1') return 'normal';
-  if (
-    typeof env.CF_PAGES_PROJECT_NAME !== 'string' || env.CF_PAGES_PROJECT_NAME.length === 0
-    || typeof env.CF_PAGES_BRANCH !== 'string' || env.CF_PAGES_BRANCH.length === 0
-  ) {
-    throw new PollerError('host build identity is incomplete: CF_PAGES_PROJECT_NAME and CF_PAGES_BRANCH are required');
+  if (typeof env.CF_PAGES_BRANCH !== 'string' || env.CF_PAGES_BRANCH.length === 0) {
+    throw new PollerError('host build identity is incomplete: CF_PAGES_BRANCH is required');
   }
-  if (env.CF_PAGES_PROJECT_NAME !== HOST_PRODUCTION.project || env.CF_PAGES_BRANCH !== HOST_PRODUCTION.targetRef) {
+  if (otherPagesProject(env) || env.CF_PAGES_BRANCH !== HOST_PRODUCTION.targetRef) {
     return 'preview';
   }
   hostIdentity(env);
