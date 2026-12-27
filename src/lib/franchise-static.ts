@@ -62,7 +62,7 @@ export function renderListingPage(rows: FranchiseStaticRow[], options?: Director
   const pageOptions = options || {
     title: "Cari Franchise dan Peluang Usaha",
     description: `Temukan dan bandingkan ${rows.length} peluang franchise berdasarkan kategori, modal, status, dan kebutuhan operasional Anda.`,
-    canonicalPath: "/peluang-usaha",
+    canonicalPath: "/peluang-usaha/",
   };
   const template = prepareDirectoryTemplate(readFileSync(LISTING_TEMPLATE_PATH, "utf8"));
   const sortedRows = pageOptions.rows || [...rows].sort(compareFranchises);
@@ -616,7 +616,7 @@ function generateBreadcrumbJsonLd(row: FranchiseStaticRow) {
     "@type": "BreadcrumbList",
     itemListElement: [
       { "@type": "ListItem", position: 1, name: "Home", item: "https://franchisee.id/" },
-      { "@type": "ListItem", position: 2, name: "Peluang Usaha", item: "https://franchisee.id/peluang-usaha" },
+      { "@type": "ListItem", position: 2, name: "Peluang Usaha", item: "https://franchisee.id/peluang-usaha/" },
       { "@type": "ListItem", position: 3, name: category, item: `https://franchisee.id${canonicalCategoryHref(category)}` },
       { "@type": "ListItem", position: 4, name: brandName, item: `https://franchisee.id/peluang-usaha/${row.slug}` },
     ],

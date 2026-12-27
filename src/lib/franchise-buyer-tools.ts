@@ -21,7 +21,7 @@ export function renderComparisonPage(rows: FranchiseStaticRow[]) {
   return basePage({
     title: "Bandingkan Franchise",
     description: "Bandingkan modal, kategori, BEP, royalty, dan informasi penting beberapa peluang franchise sebelum menghubungi franchisor.",
-    canonicalPath: "/bandingkan",
+    canonicalPath: "/bandingkan/",
     bodyClass: "fr-buyer-page",
     body: `
       <main class="fr-tool-shell">
@@ -56,7 +56,7 @@ export function renderBuyerToolsPage(rows: FranchiseStaticRow[]) {
   return basePage({
     title: "Alat Bantu Pilih Franchise",
     description: "Gunakan budget matcher dan kalkulator BEP untuk menyaring peluang franchise berdasarkan modal, omzet, biaya, dan estimasi balik modal.",
-    canonicalPath: "/alat-franchise",
+    canonicalPath: "/alat-franchise/",
     bodyClass: "fr-buyer-page",
     body: `
       <main class="fr-tool-shell">

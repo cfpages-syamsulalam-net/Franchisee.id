@@ -1,3 +1,8 @@
+## 2026-12-27 — Signed-in menu on home and articles; folder page addresses agree
+
+- The home page, the article pages and the article index now show the signed-in menu. A signed-out visitor loads one small script (`js/auth-gate.js`) and nothing else, so no extra server request is made for them.
+- `/peluang-usaha/`, `/alat-franchise/` and `/bandingkan/` now name their address with the trailing slash, as the server actually answers it. The sitemap follows.
+
 ## 2026-12-27 — Deletion terms match what the site can do
 
 - The account deletion page no longer says an admin can lift the block and restore brands; no such action exists. Agreement version `2026-12-27.1`.

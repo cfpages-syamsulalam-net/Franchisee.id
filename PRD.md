@@ -94,7 +94,7 @@ A part counts as done when its acceptance tests pass, including one on real data
 - ✅ Premium detail pages add a lead/contact panel and Galeri/Proposal/FAQ tabs when data exists.
 - ✅ Save and compare controls on cards and detail pages; anonymous users are sent to login first.
 - ✅ Each listing page declares its own extensionless address for search engines
-- 🟡 Listing addresses are written both with and without a trailing slash
+- ✅ Listing addresses use no trailing slash; folder pages use one, matching their canonical and the sitemap
 
 ### Buyer tools, content and legal pages
 
