@@ -1,3 +1,7 @@
+## 2026-12-27 — Old queue settlement accepts earlier, re-queued failures
+
+- The 35 old rows each failed once and were queued again; the settlement refused them. The script and migration `0059` now refuse only a failure later than the last queueing.
+
 ## 2026-12-27 — Production build: no project name needed
 
 - The host build step required `CF_PAGES_PROJECT_NAME`, which Cloudflare Pages does not provide, so every production build failed. It is now optional and still checked when present.

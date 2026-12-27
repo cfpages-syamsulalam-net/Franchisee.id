@@ -156,7 +156,10 @@ async function buildPlan(env, fetchImpl) {
     if (!EXPECTED_REASONS.has(row.reason)) throw new PollerError('refused: unexpected queued request reason');
     counts.set(row.reason, (counts.get(row.reason) || 0) + 1);
     if (row.deployed_at !== null && row.deployed_at !== undefined) throw new PollerError('refused: queued request has deployed evidence');
-    if (row.failed_at !== null && row.failed_at !== undefined) throw new PollerError('refused: queued request has failure evidence');
+    // A failure that was queued again afterwards is history; the old publisher never cleared failed_at.
+    if (row.failed_at !== null && row.failed_at !== undefined && !(normalizeDate(row.failed_at, 'failed_at') < normalizeDate(row.queued_at, 'queued_at'))) {
+      throw new PollerError('refused: queued request has failure evidence');
+    }
     const createdAt = normalizeDate(row.created_at, 'created_at');
     const updatedAt = normalizeDate(row.updated_at, 'updated_at');
     const queuedAt = normalizeDate(row.queued_at, 'queued_at');

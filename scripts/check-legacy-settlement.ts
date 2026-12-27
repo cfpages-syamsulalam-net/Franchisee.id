@@ -151,10 +151,17 @@ async function main() {
     db.close();
   }
 
+  // A failure after the last queueing is still unresolved and refused.
+  await expectRefusal("failure after queueing", (db) => {
+    db.prepare("UPDATE site_rebuild_requests SET failed_at = '2026-08-14 00:00:01' WHERE id = 'legacy-07'").run();
+  }, /failure evidence/);
+
   // --- happy path plan / apply / readback ---
   const db = createRealSchemaDb();
   try {
     const untouched = seedFixture(db);
+    // As in production: every old row failed once, then was queued again moments later.
+    db.prepare("UPDATE site_rebuild_requests SET failed_at = '2026-08-13 23:59:57' WHERE site_id = ? AND status = 'queued'").run(home);
     const { fetchImpl } = makeFetch(db);
     const beforePlanStates = JSON.stringify(db.prepare("SELECT id, status, metadata, created_at, updated_at, queued_at FROM site_rebuild_requests WHERE site_id = ? ORDER BY id").all(home));
     const plan = await planLegacySettlement(baseEnv, fetchImpl as never);
