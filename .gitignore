@@ -10,3 +10,6 @@ dist/
 .context/d1-franchise-page-query.sql
 .context/franchise-location-sync.sql
 .context/proposal-r2-migration/
+# local-only working files
+.context/contact-quality-cleanup-*.sql
+SYAMSULALAM.md
