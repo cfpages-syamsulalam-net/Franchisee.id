@@ -205,7 +205,7 @@ A part counts as done when its acceptance tests pass, including one on real data
 ### Publishing and operations
 
 - ✅ Public page writes queue rebuild requests from dashboard approvals, profile edits, Premium lifecycle and test-data actions.
-- 🟡 Scheduled publishing: repaired in code; the automation file is not yet updated, so it does not run
+- ✅ Scheduled publishing: runs, confirms each build against the live site (first full run 27 December 2026); GitHub often starts the timer hours late
 - ✅ Publishing limits (daily count, interval) follow the stored settings
 - 🟡 Account deletion queues page rebuilds; retirement of the built pages is not yet proven
 - ✅ Premium email worker GitHub workflow calls the protected endpoint every 30 minutes and on manual dispatch.
