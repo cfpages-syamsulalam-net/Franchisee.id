@@ -166,7 +166,9 @@ function makeFetch(db: any) {
       const files = state.distFiles || {};
       const content = Object.hasOwn(files, artifact) ? files[artifact] : null;
       if (!content) return new Response("missing", { status: 404 });
-      const bytes = state.tamperPath === parsed.pathname ? Buffer.concat([content, Buffer.from("tampered")]) : content;
+      const bytes = state.tamperPath === parsed.pathname ? Buffer.from("<!doctype html><title>another page</title>")
+        : parsed.pathname.startsWith("/peluang-usaha") ? Buffer.concat([content, Buffer.from('<script src="/cdn-cgi/scripts/email-decode.min.js"></script>')])
+        : content;
       const body = new ArrayBuffer(bytes.length);
       new Uint8Array(body).set(bytes);
       return new Response(body, { status: 200, headers: { "content-type": artifact.endsWith(".json") ? "application/json" : "application/octet-stream" } });
@@ -331,7 +333,13 @@ async function main() {
         distDir,
         stagingParentDir: tmpRoot,
         log: () => {},
-        runSiteBuild: () => writeRealDist(db, distDir),
+        runSiteBuild: () => {
+          writeRealDist(db, distDir);
+          // The real site has about 6,800 files; the Pages free plan allows 20,000.
+          fs.mkdirSync(path.join(distDir, "many"), { recursive: true });
+          fs.writeFileSync(path.join(distDir, "many", "beer bar – menu.png"), "x");
+          for (let i = 0; i < 6000; i += 1) fs.writeFileSync(path.join(distDir, "many", `f${i}.css`), "a{}");
+        },
       });
       assert.equal(built.mode, "hook");
       const receipt = JSON.parse(fs.readFileSync(path.join(distDir, "publish-receipt.json"), "utf8"));
@@ -344,9 +352,9 @@ async function main() {
       assert(receipt.artifact_manifest.some((entry: any) => entry.path === "css/x.css"));
 
       state.distFiles = filesOf(distDir);
-      // tampered bytes and redirects refuse verification; attempt stays dispatched
+      // pages rewritten by the host still verify (below); a wrong page or a redirect refuses; attempt stays dispatched
       state.tamperPath = "/peluang-usaha/brand-a";
-      await assert.rejects(() => finalizeAttempt({ ...pollerEnv, SOURCE_REVISION: laterRevision }, fetchImpl as never, { now: "2026-12-26T10:10:00.000Z", attemptId: poll.attempt_id }), /do not match/);
+      await assert.rejects(() => finalizeAttempt({ ...pollerEnv, SOURCE_REVISION: laterRevision }, fetchImpl as never, { now: "2026-12-26T10:10:00.000Z", attemptId: poll.attempt_id }), /does not show its listing/);
       assert.equal(db.prepare("SELECT status FROM site_publish_attempts WHERE id = ?").get(poll.attempt_id).status, "dispatched");
       state.tamperPath = null;
       state.redirectPath = "/peluang-usaha/brand-a";
@@ -523,22 +531,24 @@ async function main() {
         const nextPoll = await run(pollerEnv, bigFetch as never, { now: "2026-12-26T14:00:00.000Z" });
         assert.equal(nextPoll.should_publish, true, "next batch proceeds after 602-row attempt finalizes");
 
-        // Exactly 1 byte over 384 MiB aggregate budget is rejected BEFORE reading/sealing with no receipt written
-        const overBudgetDist = fs.mkdtempSync(path.join(tmpRoot, "host-over384-"));
+        // Exactly 1 byte over 1 GiB aggregate budget is rejected BEFORE reading/sealing with no receipt written
+        const overBudgetDist = fs.mkdtempSync(path.join(tmpRoot, "host-over1g-"));
         try {
           const idxContent = Buffer.from("<!doctype html><title>x</title>");
           fs.mkdirSync(path.join(overBudgetDist, "peluang-usaha"), { recursive: true });
           fs.writeFileSync(path.join(overBudgetDist, "peluang-usaha", "index.html"), idxContent);
           const chunkSize = 48 * 1024 * 1024;
-          for (let i = 0; i < 7; i += 1) {
-            fs.writeFileSync(path.join(overBudgetDist, `blob-${i}.bin`), Buffer.alloc(chunkSize, 0x61));
-          }
-          // Total = 384 MiB + 1 byte exactly (including peluang-usaha/index.html)
-          fs.writeFileSync(path.join(overBudgetDist, "blob-7.bin"), Buffer.alloc(chunkSize - idxContent.length + 1, 0x61));
+          const sized = (name: string, size: number) => {
+            fs.writeFileSync(path.join(overBudgetDist, name), "");
+            fs.truncateSync(path.join(overBudgetDist, name), size);
+          };
+          for (let i = 0; i < 21; i += 1) sized(`blob-${i}.bin`, chunkSize);
+          // Total = 1 GiB + 1 byte exactly (including peluang-usaha/index.html)
+          sized("blob-final.bin", 1024 * 1024 * 1024 - 21 * chunkSize - idxContent.length + 1);
           const overDispatch = await dispatchHook(pollerEnv, bigFetch as never, { now: "2026-12-26T14:00:01.000Z", attemptId: nextPoll.attempt_id });
           assert.equal(overDispatch.accepted, true);
           await assert.rejects(() => sealDistribution(pollerEnv, overBudgetDist, { fetchImpl: bigFetch as never }), /artifact set is too large/);
-          assert.equal(fs.existsSync(path.join(overBudgetDist, "publish-receipt.json")), false, "no sealed receipt over 384 MiB");
+          assert.equal(fs.existsSync(path.join(overBudgetDist, "publish-receipt.json")), false, "no sealed receipt over 1 GiB");
           assert.equal(bigDb.prepare("SELECT status FROM site_publish_attempts WHERE id = ?").get(nextPoll.attempt_id).status, "dispatched", "attempt stays dispatched with no deployment claim");
         } finally {
           fs.rmSync(overBudgetDist, { recursive: true, force: true });

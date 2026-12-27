@@ -59,6 +59,18 @@ jobs:
           node scripts/d1-static-publish-poller.mjs dispatch-hook
           --attempt-id "${{ steps.poller.outputs.attempt_id }}"
           --result-file .publish-dispatch.json
+      - name: Wait for the host build and confirm it
+        if: steps.hook.outcome == 'success'
+        timeout-minutes: 25
+        env:
+          ATTEMPT_ID: ${{ steps.poller.outputs.attempt_id }}
+        run: |
+          for try in $(seq 1 20); do
+            sleep 60
+            if node scripts/d1-static-publish-poller.mjs finalize --attempt-id "$ATTEMPT_ID" --result-file .publish-finalize.json; then exit 0; fi
+          done
+          echo "The build was not confirmed in time; a later run checks again."
+          exit 1
       - name: Reserve direct publish attempt before external work
         id: reserve
         if: steps.poller.outputs.should_direct_deploy == 'true'

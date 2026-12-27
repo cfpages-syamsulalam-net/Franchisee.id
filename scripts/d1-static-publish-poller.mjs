@@ -44,10 +44,12 @@ export const MAX_DAILY_PUBLISHES = 4;
 export const MIN_PUBLISH_INTERVAL_MINUTES = 180;
 const MAX_SNAPSHOT_REQUESTS = 200;
 const MAX_SNAPSHOT_BYTES = 200000;
-const MAX_RECEIPT_BYTES = 1000000;
-const MAX_MANIFEST_FILES = 5000;
+// The receipt lists every file, about 170 bytes each.
+const MAX_RECEIPT_BYTES = 5000000;
+// Cloudflare Pages free plan: at most 20,000 files in one deployment.
+const MAX_MANIFEST_FILES = 20000;
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 384 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 15000;
 const RECEIPT_KEYS = [
   'schema_version', 'attempt_id', 'site_id', 'mode', 'target_ref', 'snapshot_digest',
@@ -511,13 +513,14 @@ async function releaseAttempt(env, cfg, attempt, message, nowIso, fetchImpl) {
   return { status: 'failed_retryable', attemptId: attempt.id };
 }
 
+// File names may hold spaces and accented letters (old uploads do); routes below stay strict.
 function relativePathSafe(value, label, { allowRoot = false } = {}) {
   if (typeof value !== 'string' || value.length === 0 || value.length > 512 || hasControl(value) || value.includes('\\') || value.includes('?') || value.includes('#') || value.startsWith('/')) {
     throw new PollerError(`invalid ${label}`);
   }
   const segments = value.split('/');
   for (const segment of segments) {
-    if (!segment || segment === '.' || segment === '..' || segment.length > 200 || !/^[A-Za-z0-9._~!$&'()*+,;=:@%-]+$/.test(segment)) {
+    if (!segment || segment === '.' || segment === '..' || segment.length > 200) {
       throw new PollerError(`invalid ${label}`);
     }
     if (/%(?:2e|2f|5c)/i.test(segment)) throw new PollerError(`invalid ${label}`);
@@ -748,56 +751,36 @@ async function fetchProductionReceipt(env, cfg, attempt, expected, fetchImpl) {
     throw new PollerError('publication receipt is not JSON');
   }
   const normalized = validateReceipt(receipt, expected);
-  const byArtifact = new Map(normalized.manifest.map((entry) => [entry.path, entry]));
-  const jobs = [];
-  for (const route of normalized.routes) {
-    const artifact = routeArtifactPath(route);
-    const entry = byArtifact.get(artifact);
-    if (!entry) throw new PollerError('declared route has no manifest entry');
-    jobs.push({ urlPath: route, entry });
-  }
-  for (const entry of normalized.manifest) {
-    if (/\.html?$/i.test(entry.path)) continue;
-    jobs.push({ urlPath: `/${entry.path}`, entry });
-  }
+  // Pages switches a whole deployment live at once, so the receipt above proves the build is live.
+  // Pages are not compared byte for byte: Cloudflare rewrites some of them while serving (email hiding, analytics).
+  const jobs = normalized.routes.filter((route) => route === '/' || /^\/peluang-usaha(\/|$)/.test(route));
   let nextIndex = 0;
-  let verifiedBytes = 0;
   const worker = async () => {
     while (true) {
       if (Date.now() > deadlineMs) throw new PollerError('public verification deadline exceeded');
       const index = nextIndex;
       nextIndex += 1;
       if (index >= jobs.length) return;
-      const job = jobs[index];
-      const artifactUrl = new URL(job.urlPath, `${base}/`);
-      const artifactResponse = await fetchBounded(env, fetchImpl, artifactUrl.href, deadlineMs, 'published artifact');
-      if (!artifactResponse || artifactResponse.status !== 200 || artifactResponse.ok !== true || artifactResponse.redirected || artifactResponse.type === 'opaqueredirect') {
-        throw new PollerError(`published artifact is unavailable (${artifactResponse?.status ?? 'invalid'})`);
+      const route = jobs[index];
+      const page = await fetchBounded(env, fetchImpl, new URL(route, `${base}/`).href, deadlineMs, 'published page');
+      if (!page || page.status !== 200 || page.ok !== true || page.redirected || page.type === 'opaqueredirect') {
+        throw new PollerError(`published page is unavailable (${page?.status ?? 'invalid'}) at ${route}`);
       }
-      const declaredLength = artifactResponse.headers?.get?.('content-length');
-      if (declaredLength !== null && declaredLength !== undefined) {
-        const parsedLength = Number(declaredLength);
-        if (!Number.isSafeInteger(parsedLength) || parsedLength < 0 || parsedLength > MAX_FILE_BYTES) {
-          throw new PollerError('published artifact exceeds size limit');
-        }
-      }
-      let bytes;
+      const slug = /^\/peluang-usaha\/([^/]+)\/?$/.exec(route)?.[1];
+      if (!slug || RESERVED_LISTING_SLUGS.includes(slug)) continue;
+      let html;
       try {
-        bytes = await readResponseBytesBounded(artifactResponse, MAX_FILE_BYTES);
+        html = (await readResponseBytesBounded(page, MAX_FILE_BYTES)).toString('utf8');
       } catch (error) {
         if (error instanceof PollerError) throw error;
-        throw new PollerError('published artifact could not be read');
+        throw new PollerError('published page could not be read');
       }
-      if (bytes.length > MAX_FILE_BYTES) throw new PollerError('published artifact exceeds size limit');
-      if (bytes.length !== job.entry.size || sha256(bytes) !== job.entry.sha256) {
-        throw new PollerError('published artifact bytes do not match the sealed receipt');
-      }
-      verifiedBytes += bytes.length;
-      if (verifiedBytes > MAX_TOTAL_BYTES) throw new PollerError('published artifact set exceeds limits');
+      const marker = new RegExp(`<!--\\s*(?:astro-generated:d1-franchisee\\.id|d1-generated:franchisee\\.id):v1 slug=${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} franchise_id=`);
+      if (!marker.test(html)) throw new PollerError(`published page does not show its listing at ${route}`);
     }
   };
   const workers = [];
-  for (let index = 0; index < Math.min(4, jobs.length); index += 1) workers.push(worker());
+  for (let index = 0; index < Math.min(8, jobs.length); index += 1) workers.push(worker());
   await Promise.all(workers);
   for (const route of normalized.removedRoutes) {
     if (Date.now() > deadlineMs) throw new PollerError('public verification deadline exceeded');

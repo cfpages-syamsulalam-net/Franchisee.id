@@ -1,3 +1,9 @@
+## 2026-12-27 — Publishing fits the real site
+
+- The first host builds failed: the publisher accepted 5,000 files and the site has about 6,800. It now accepts 20,000 (the Pages Free limit), a receipt up to 5 MB, and file names with spaces or accented letters.
+- Confirmation now checks that the new receipt is live, then that the home, directory and listing pages load and each listing page shows its own listing. It no longer compares files byte for byte: Cloudflare rewrites some pages while serving them.
+- The publishing job now waits for its own build and confirms it, instead of leaving that to a later timer run.
+
 ## 2026-12-27 — A failed build no longer blocks publishing
 
 - A claim made against older code is released and claimed again. A dispatch with no receipt after two hours is retried once, then held so it cannot use up builds.
