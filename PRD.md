@@ -10,6 +10,10 @@ The working product direction is tracked across the canonical docs instead of du
 
 Current product goal: transform the static franchise directory into an authenticated, D1-backed franchise network where franchisees can discover opportunities, franchisors can manage listings, staff/admins can moderate data, and public listing/detail pages remain static HTML for SEO.
 
+## Free plan limit (owner rule, 2026-12-27)
+
+✅ Every feature must fit inside what is left of the free plans, so the site is never switched off for overuse. The limits are in `AGENTS.md`, "Free Plan Hard Limits".
+
 ## Publishing, labels and brand proof (owner rules, 2026-12-26)
 
 Standing product rules. Every future change keeps them. Reasoning and sources:

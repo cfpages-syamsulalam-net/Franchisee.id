@@ -2,8 +2,26 @@
 
 Last updated: 2026-07-18 02:35 (Asia/Jakarta)
 
+## Free Plan Hard Limits (mandatory)
+
+Franchisee.id runs on free plans. Going over a limit can stop publishing or take features offline. Every change must fit inside what is **left** of each limit, because the limits are shared with other sites and features on the same account. Never turn on a paid plan or add a paid service without the owner's yes.
+
+| Resource | Free limit (checked 2026-12-27) | Rule for this repository |
+|---|---|---|
+| Pages builds | 500 a month, whole account; 1 at a time | Automatic publishing: at most 4 a day, at least 3 hours apart (enforced in `scripts/d1-static-publish-poller.mjs`; do not raise). Put related changes in one push. Start the commit message with `[CF-Pages-Skip]` when nothing in the built site changes. Do not push side branches (each one builds a preview). Above 350 builds in a month, push only urgent fixes. |
+| Pages files | 20,000 per site, 25 MiB each | Large or growing files go to R2. |
+| Functions requests | 100,000 a day, whole account | Public pages stay static. Bake data in at build time; never add a per-visitor request just to show it. |
+| Function CPU | 10 ms per request, 50 subrequests | Measure heavy work (PDF reading, signature checks, image work) before shipping; if it does not fit, do it in the build or a GitHub Action. |
+| D1 rows | 5,000,000 read and 100,000 written a day, whole account | Check every new or changed query with `EXPLAIN QUERY PLAN`; no per-row scan of a table. The build query reads about 3,000 rows with `idx_franchise_packages_listing`. |
+| D1 storage | 500 MB per database, 5 GB account | Keep files and long text out of D1. |
+| R2 | 10 GB, 1,000,000 writes and 10,000,000 reads a month | Delete what is no longer used. |
+| Email (Resend) | 100 a day, 3,000 a month, sent and received together | Batch or skip messages that are not needed. |
+| Other services (sign-in, AI, OCR) | Their free plan | Check the current limit before adding use. |
+
+A plan for a new feature says what it costs against this table. If it cannot fit, it does not ship until the owner decides.
+
 ## Persistent Rules
-- **Immediate Live Deployment Upon Fix**: Always commit and push code immediately upon completing and validating a fix/repair without delay so that users directly experience and test the fix on the live site. Never hold back validated bug fixes or wait for subsequent batch prompts to deploy.
+- **Immediate Live Deployment Upon Fix**: Always commit and push code immediately upon completing and validating a fix/repair without delay so that users directly experience and test the fix on the live site. Never hold back validated bug fixes or wait for subsequent batch prompts to deploy. This stays inside the Free Plan Hard Limits above: one push per finished fix, and no extra builds for documents.
 - Every file create/update/delete in this repository must be recorded in `CHANGELOG.md` in the same work session.
 - Keep `CODEBASE.md` current whenever relevant files, functions, data contracts, routes, generated assets, or backend responsibilities change. Treat stale codebase maps as a project risk.
 - Keep high-level migration decisions in `docs/architecture/TECH_STACK_DECISIONS.md`; do not duplicate long strategy notes across model-specific docs.

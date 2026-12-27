@@ -415,6 +415,11 @@ await test('disabled site and daily budget are enforced even with force; force o
   result = await run({ ...base, FORCE_PUBLISH: 'true' }, makeFetch(db).fetch);
   assert.equal(result.skip_reason, 'daily_limit');
 
+  // The free-plan ceiling holds even when the database allows far more.
+  seedState(db, { daily_publish_limit: 100, daily_publish_count: 4, daily_publish_date: '2026-01-02', min_publish_interval_minutes: 0 });
+  result = await run({ ...base, FORCE_PUBLISH: 'true' }, makeFetch(db).fetch, { now: '2026-01-02T12:00:00.000Z' });
+  assert.equal(result.skip_reason, 'daily_limit');
+
   seedState(db, {
     daily_publish_limit: 12, daily_publish_count: 1, daily_publish_date: '2026-01-02',
     min_publish_interval_minutes: 30, last_publish_triggered_at: '2026-01-02T11:55:00.000Z',
@@ -569,7 +574,10 @@ await test('failed hook acknowledgement is unknown; confirmed 4xx rejection rele
     assert.equal(state.queued_count, 0);
     const intervalBlocked = await run(base, madeReject.fetch, { now: '2026-01-02T10:05:00.000Z' });
     assert.equal(intervalBlocked.skip_reason, 'interval_limit');
-    const retried = await run(base, madeReject.fetch, { now: '2026-01-02T10:35:00.000Z' });
+    // A database interval of 30 minutes cannot loosen the three-hour floor.
+    const stillBlocked = await run(base, madeReject.fetch, { now: '2026-01-02T12:59:00.000Z' });
+    assert.equal(stillBlocked.skip_reason, 'interval_limit');
+    const retried = await run(base, madeReject.fetch, { now: '2026-01-02T13:05:00.000Z' });
     assert.equal(retried.should_publish, true);
     assert.notEqual(retried.attempt_id, attempt.id);
   } finally {

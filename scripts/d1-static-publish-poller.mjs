@@ -24,6 +24,9 @@ const ALLOWED_BRANCHES = new Set(['main']);
 const ACTIVE_STATUSES = ['claimed', 'reserved', 'dispatched', 'unconfirmed'];
 const RECEIPT_VERSION = 1;
 const MAX_ATTEMPT_REQUESTS = 50;
+// Cloudflare Pages free plan: 500 builds a month for the whole account. A database setting may be stricter, never looser.
+export const MAX_DAILY_PUBLISHES = 4;
+export const MIN_PUBLISH_INTERVAL_MINUTES = 180;
 const MAX_SNAPSHOT_REQUESTS = 200;
 const MAX_SNAPSHOT_BYTES = 200000;
 const MAX_RECEIPT_BYTES = 1000000;
@@ -900,12 +903,13 @@ export async function run(env, fetchImpl = fetch, options = {}) {
   if (state.isEnabled !== 1) return outputForSkip(state.publishMode, 'disabled');
   const today = now.iso.slice(0, 10);
   const usedToday = state.dailyDate === today ? state.dailyCount : 0;
-  if (state.dailyLimit < 1 || usedToday >= state.dailyLimit) return outputForSkip(state.publishMode, 'daily_limit');
+  if (state.dailyLimit < 1 || usedToday >= Math.min(state.dailyLimit, MAX_DAILY_PUBLISHES)) return outputForSkip(state.publishMode, 'daily_limit');
   if (!cfg.forcePublish) {
     const candidates = [state.lastTriggeredMs, state.lastPublishedMs].filter((value) => value !== null);
-    if (candidates.length > 0 && state.minInterval > 0) {
+    const interval = Math.max(state.minInterval, MIN_PUBLISH_INTERVAL_MINUTES);
+    if (candidates.length > 0) {
       const latest = Math.max(...candidates);
-      if (now.ms - latest < state.minInterval * 60000) return outputForSkip(state.publishMode, 'interval_limit');
+      if (now.ms - latest < interval * 60000) return outputForSkip(state.publishMode, 'interval_limit');
     }
   }
   const selected = eligible.slice(0, MAX_ATTEMPT_REQUESTS);

@@ -1,3 +1,9 @@
+## 2026-12-27 — Free plan limits made a hard rule
+
+- `AGENTS.md`: new "Free Plan Hard Limits" rule covering builds, requests, database, storage and email.
+- Automatic publishing is capped in code at 4 a day, 3 hours apart (the stored setting was 12 a day, 30 minutes; now 4 and 180). Tests updated.
+- Migration `0058` indexes `franchise_packages`. The site build query dropped from about 153,000 rows read to about 3,000. Applied to the remote database.
+
 ## 2026-12-27 — Premium publishing rule settled
 
 - The Premium plan now matches the site: an approved payment publishes at once, and readiness warnings show what is missing.
