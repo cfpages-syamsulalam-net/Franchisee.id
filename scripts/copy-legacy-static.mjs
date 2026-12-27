@@ -148,6 +148,12 @@ function applyDirectoryCounts(html) {
   return html.replace(/(<span data-fr-count="(brand|category)">)\d+(<\/span>)/g, (_match, open, key, close) => `${open}${DIRECTORY_COUNTS[key]}${close}`);
 }
 
+// The old site used another name. Capital F only, so file addresses in lower case stay as they are.
+function applyBrandName(html) {
+  // %20 covers the name inside encoded share links.
+  return html.replace(/(\b|%20)Franchise\.id\b/g, "$1Franchisee.id");
+}
+
 function shouldCopyRootFile(fileName) {
   if (ROOT_FILE_NAMES.has(fileName)) return true;
   return ROOT_FILE_EXTENSIONS.has(fileName.slice(fileName.lastIndexOf(".")).toLowerCase());
@@ -190,7 +196,7 @@ function copyFileNoOverwrite(sourcePath, targetPath) {
 
   mkdirSync(dirname(targetPath), { recursive: true });
   if (sourcePath.toLowerCase().endsWith(".html")) {
-    writeFileSync(targetPath, applyDirectoryCounts(addLegacyLegalFooterLinks(sanitizeLegacyWordPressRuntime(rewriteLegacyHtmlLinks(readFileSync(sourcePath, "utf8"))))));
+    writeFileSync(targetPath, applyBrandName(applyDirectoryCounts(addLegacyLegalFooterLinks(sanitizeLegacyWordPressRuntime(rewriteLegacyHtmlLinks(readFileSync(sourcePath, "utf8")))))));
   } else {
     copyFileSync(sourcePath, targetPath);
   }

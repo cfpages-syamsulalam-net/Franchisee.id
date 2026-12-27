@@ -11,8 +11,8 @@ Checked 26 December 2026 against the code and the public pages. ✅ resolved · 
 | ❌ | 8 | Listing addresses written both with and without a trailing slash | Use no trailing slash everywhere (the existing project rule); labelling stage |
 | ✅ | 9 | Five pages showed "500+" brands and other counts with no source | Replaced with real counts, filled at each build |
 | ✅ | 10 | Sitemap listed the sign-up redirect and an old password page | Removed from the sitemap; the old page now redirects to sign-in |
-| ❌ | 11 | Sign-up page shows internal wording and technical field names | Labelling stage |
-| ❌ | 12 | Some public pages still use the old name "Franchise.id" | Labelling stage |
+| ✅ | 11 | Sign-up page shows internal wording and technical field names | Field names and hints rewritten in plain Indonesian (27 December 2026) |
+| ✅ | 12 | Some public pages still use the old name "Franchise.id" | Old pages show the current name (27 December 2026) |
 | ❌ | 13 | Homepage and article pages do not show the signed-in menu | Sign-in and roles stage |
 | 🔄 | 22 | The publishing and labelling rules are written but not built | Being built in stages; see PRD.md |
 | ❌ | 23 | Deletion page promises an admin restore that does not exist | Private-data stage |

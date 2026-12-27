@@ -142,7 +142,7 @@ async function build() {
                 '{HERO_IMAGE}': item.cover_url || item.logo_url || '',
                 '{OG_IMAGE}': item.logo_url || '',
                 '{SEO_TITLE}': `Franchise ${item.brand_name} - Info Modal & Peluang Usaha 2026`,
-                '{SEO_DESCRIPTION}': `Cek modal dan biaya franchise ${item.brand_name}. Dapatkan profil lengkap, syarat jadi mitra, dan kontak resmi franchisor ${item.brand_name} di Franchise.id.`,
+                '{SEO_DESCRIPTION}': `Cek modal dan biaya franchise ${item.brand_name}. Dapatkan profil lengkap, syarat jadi mitra, dan kontak resmi franchisor ${item.brand_name} di Franchisee.id.`,
                 '{VERIFIED_ICON}': '',
                 '{JSON_LD}': generateJSONLD(item, slug),
                 '{BREADCRUMBS}': generateBreadcrumbs(item),

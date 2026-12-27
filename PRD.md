@@ -134,7 +134,7 @@ A part counts as done when its acceptance tests pass, including one on real data
 - ✅ Form submissions require a signed-in account and the right site role; all writes go to the site database.
 - ✅ Franchisee profile write with duplicate email/WhatsApp guard.
 - ✅ Staff/admin test-data create and clear actions.
-- 🟡 Registration page copy still exposes internal wording and technical labels (`sistem`, `direview`, `Logo URL`, `Cover URL`, `Gallery URLs`, `Brosur / Proposal URL`).
+- ✅ Registration page uses plain Indonesian for its link fields and hints.
 
 ### Profile center
 

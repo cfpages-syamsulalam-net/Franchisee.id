@@ -1,3 +1,8 @@
+## 2026-12-27 — Plain wording on sign-up; current name on old pages
+
+- The sign-up form names its link fields in plain Indonesian instead of internal labels.
+- Old pages that still said "Franchise.id" now say "Franchisee.id" (replaced while the pages are copied at build time).
+
 ## 2026-12-27 — Publishing fits the real site
 
 - The first host builds failed: the publisher accepted 5,000 files and the site has about 6,800. It now accepts 20,000 (the Pages Free limit), a receipt up to 5 MB, and file names with spaces or accented letters.
