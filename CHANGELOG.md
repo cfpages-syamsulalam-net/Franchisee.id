@@ -1,3 +1,8 @@
+## 2026-12-27 — Deletion terms match what the site can do
+
+- The account deletion page no longer says an admin can lift the block and restore brands; no such action exists. Agreement version `2026-12-27.1`.
+- The suspension test now runs on a real database built from the migrations. It had reported a fault that was not there.
+
 ## 2026-12-27 — Plain wording on sign-up; current name on old pages
 
 - The sign-up form names its link fields in plain Indonesian instead of internal labels.

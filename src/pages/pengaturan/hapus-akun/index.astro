@@ -7,11 +7,11 @@ const CONFIRM_PHRASE = "HAPUS AKUN SAYA";
 
 // Bumped whenever the consequence text below changes, and sent with the request. user_blocks stores it, so we can
 // always show what a person was actually told when they agreed.
-const ACKNOWLEDGEMENT_VERSION = "2026-09-28.1";
+const ACKNOWLEDGEMENT_VERSION = "2026-12-27.1";
 
 // The contract has its own version, recorded on the consent row: the consequence list can be reworded without
 // changing the clauses a person signed, and the two must be distinguishable in the evidence.
-const CONTRACT_VERSION = "2026-09-28.1";
+const CONTRACT_VERSION = "2026-12-27.1";
 ---
 
 <!doctype html>
@@ -58,7 +58,7 @@ const CONTRACT_VERSION = "2026-09-28.1";
           <li>Riwayat transaksi, langganan, dan audit tetap disimpan untuk kewajiban pembukuan, dalam bentuk <strong>tanpa identitas</strong> &mdash; baris akun Anda tinggal kerangka tanpa nama atau email.</li>
           <li>Bukti persetujuan ini &mdash; nama lengkap dan tanda tangan Anda beserta waktu penandatanganan &mdash; <strong>tetap disimpan</strong> di luar data yang dihapus, sebagai bukti bahwa keputusan ini Anda ambil sendiri. Ini satu-satunya data yang mengidentifikasi Anda yang sengaja kami simpan.</li>
           <li>Email ini <strong>tidak bisa dipakai mendaftar lagi</strong>. Anda bisa mendaftar kembali dengan email yang berbeda.</li>
-          <li><strong>Tindakan ini tidak bisa dibatalkan sendiri.</strong> Admin bisa membuka blokir dan memulihkan brand, tetapi identitas dan profil yang sudah dihapus tidak bisa dikembalikan.</li>
+          <li><strong>Tindakan ini tidak bisa dibatalkan.</strong> Identitas, profil, dan brand yang sudah dihapus tidak bisa dikembalikan.</li>
         </ul>
       </section>
 
@@ -78,7 +78,7 @@ const CONTRACT_VERSION = "2026-09-28.1";
 
           <p><strong>4. Langganan berbayar hangus.</strong> Jika saat ini Anda memiliki langganan Premium yang masih aktif, Anda memahami dan menyetujui bahwa <strong>sisa masa langganan tersebut hangus</strong> dan <strong>tidak ada pengembalian dana</strong> atas keputusan ini, baik sebagian maupun seluruhnya.</p>
 
-          <p><strong>5. Tidak dapat dibatalkan.</strong> Keputusan ini tidak dapat dibatalkan sendiri. Admin dapat membuka blokir, tetapi identitas dan profil yang sudah dihapus tidak dapat dikembalikan.</p>
+          <p><strong>5. Tidak dapat dibatalkan.</strong> Keputusan ini tidak dapat dibatalkan. Identitas, profil, dan brand yang sudah dihapus tidak dapat dikembalikan.</p>
 
           <p><strong>6. Bukti persetujuan tetap disimpan.</strong> Anda memahami bahwa sistem tetap menyimpan bukti persetujuan ini &mdash; nama lengkap dan tanda tangan Anda, versi kontrak ini, dan waktu penandatanganan &mdash; di luar data yang dihapus. Ini adalah satu-satunya data yang mengidentifikasi Anda yang sengaja disimpan, dan tujuannya semata-mata agar keputusan ini dapat dibuktikan.</p>
 

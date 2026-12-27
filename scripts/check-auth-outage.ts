@@ -3,65 +3,45 @@ import vm from "node:vm";
 import { readFileSync } from "node:fs";
 // @ts-ignore Pages Functions are JavaScript modules without generated declarations.
 import { assertActiveD1User, authErrorResponse, markD1UserDeleted, upsertD1User } from "../functions/_clerk-auth.js";
-
-class AuthStatusDb {
-  users = new Map<string, any>();
-
-  prepare(sql: string) {
-    let values: any[] = [];
-    return {
-      bind: (...args: any[]) => { values = args; return this.prepareBound(sql, () => values); },
-      ...this.prepareBound(sql, () => values),
-    } as any;
-  }
-
-  private prepareBound(sql: string, getValues: () => any[]) {
-    return {
-      first: async () => {
-        const values = getValues();
-        if (sql.includes("WHERE clerk_user_id = ?")) return [...this.users.values()].find((user) => user.clerk_user_id === values[0]) || null;
-        if (sql.includes("WHERE lower(primary_email) = ?")) return [...this.users.values()].find((user) => user.primary_email?.toLowerCase() === values[0]) || null;
-        return null;
-      },
-      all: async () => ({ results: [] }),
-      run: async () => {
-        const values = getValues();
-        if (sql.includes("SET status = 'deleted'")) {
-          const user = [...this.users.values()].find((candidate) => candidate.clerk_user_id === values[0]);
-          if (user) user.status = "deleted";
-        } else if (sql.includes("SET primary_email = ?")) {
-          const user = this.users.get(values.at(-1));
-          user.primary_email = values[0]; user.display_name = values[1];
-        } else if (sql.includes("SET clerk_user_id = ?")) {
-          const user = this.users.get(values.at(-1));
-          user.clerk_user_id = values[0]; user.primary_email = values[1]; user.display_name = values[2];
-        } else if (sql.includes("INSERT INTO users")) {
-          this.users.set(values[0], { id: values[0], clerk_user_id: values[1], primary_email: values[2], display_name: values[3], status: "active" });
-        }
-        return {};
-      },
-    };
-  }
-}
+import { createTestDb, makeD1, seedUser } from "./db-fixtures";
 
 async function checkAuthStatus() {
-  const db = new AuthStatusDb();
-  const clerkUser = (id: string) => ({ id, emailAddresses: [{ id: "email1", emailAddress: `${id}@example.invalid`, verification: { status: "verified" } }], primaryEmailAddressId: "email1" });
+  // A real database from the migrations, so the identity lookups behave as they do live.
+  const raw = createTestDb();
+  const db = makeD1(raw) as any;
+  const clerkUser = (id: string, email = `${id}@example.invalid`) => ({ id, emailAddresses: [{ id: "email1", emailAddress: email, verification: { status: "verified" } }], primaryEmailAddressId: "email1" });
+  const refused = async (user: any) => assert.rejects(async () => assertActiveD1User(user), (error: any) => error.code === "ACCOUNT_INACTIVE");
+  const setStatus = (id: string, status: string) => raw.prepare("UPDATE users SET status = ? WHERE id = ?").run(status, id);
 
-  const created = await upsertD1User(db as any, clerkUser("new-user"));
+  const created = await upsertD1User(db, clerkUser("new-user"));
   assert.equal(created.status, "active", "new Clerk users start active");
   assertActiveD1User(created);
 
-  db.users.set("suspended-id", { id: "suspended-id", clerk_user_id: "suspended-user", primary_email: "old@example.invalid", display_name: "Old", status: "suspended" });
-  const suspended = await upsertD1User(db as any, clerkUser("suspended-user"));
+  // Signed in before, then suspended.
+  setStatus(created.id, "suspended");
+  const suspended = await upsertD1User(db, clerkUser("new-user"));
   assert.equal(suspended.status, "suspended", "Clerk sync must preserve suspended status");
-  await assert.rejects(async () => assertActiveD1User(suspended), (error: any) => error.code === "ACCOUNT_INACTIVE");
+  await refused(suspended);
 
-  db.users.set("deleted-id", { id: "deleted-id", clerk_user_id: "deleted-user", primary_email: "old@example.invalid", display_name: "Old", status: "active" });
-  await markD1UserDeleted(db as any, "deleted-user");
-  const deleted = await upsertD1User(db as any, clerkUser("deleted-user"));
+  // Suspended, and the sign-in link was revoked.
+  raw.prepare("UPDATE user_identities SET revoked_at = CURRENT_TIMESTAMP WHERE clerk_user_id = 'new-user'").run();
+  const relinked = await upsertD1User(db, clerkUser("new-user"));
+  assert.equal(relinked.id, created.id);
+  assert.equal(relinked.status, "suspended", "a revoked link must not revive a suspended account");
+
+  // A suspended row from before sign-in links existed, found by its email.
+  seedUser(raw, "old-row", [], "suspended");
+  const old = await upsertD1User(db, clerkUser("another-clerk-id", "old-row@example.invalid"));
+  assert.equal(old.id, "old-row");
+  assert.equal(old.status, "suspended", "an email match must preserve suspended status");
+  await refused(old);
+
+  const removed = await upsertD1User(db, clerkUser("deleted-user"));
+  await markD1UserDeleted(db, "deleted-user");
+  const deleted = await upsertD1User(db, clerkUser("deleted-user"));
+  assert.equal(deleted.id, removed.id);
   assert.equal(deleted.status, "deleted", "later Clerk updates must not revive deleted users");
-  await assert.rejects(async () => assertActiveD1User(deleted), (error: any) => error.code === "ACCOUNT_INACTIVE");
+  await refused(deleted);
   console.log("Auth status checks passed: new users are active, suspensions and deletions remain inactive.");
 }
 
