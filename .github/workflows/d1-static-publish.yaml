@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       force_publish:
-        description: Bypass publish guardrails for this repository
+        description: Bypass publish interval guardrail for this repository (enabled flag and daily cap still apply)
         required: false
         default: false
         type: boolean
@@ -19,6 +19,7 @@ jobs:
   poll-and-publish:
     if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     concurrency:
       group: d1-static-publish-site_franchisee_id
       cancel-in-progress: false
@@ -27,24 +28,45 @@ jobs:
       SITE_ID: site_franchisee_id
       PAGES_PROJECT_NAME: franchisee-id
       TARGET_REF: ${{ github.ref_name }}
+      GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      GITHUB_REF_TYPE: ${{ github.ref_type }}
+      GITHUB_REF_NAME: ${{ github.ref_name }}
+      SOURCE_REVISION: ${{ github.sha }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_D1_DATABASE_ID: ${{ vars.CLOUDFLARE_D1_DATABASE_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       DEPLOY_HOOK_URL: ${{ secrets.PAGES_DEPLOY_HOOK_FRANCHISEE_ID }}
+      PUBLISH_BASE_URL: https://franchisee.id
       FORCE_PUBLISH: ${{ inputs.force_publish }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '20'
       - name: Poll D1 publish queue
         id: poller
-        run: node scripts/d1-static-publish-poller.mjs
-      - name: Invoke Pages deploy hook
+        timeout-minutes: 5
+        run: node scripts/d1-static-publish-poller.mjs run --github-output "$GITHUB_OUTPUT" --result-file .publish-poll.json
+      - name: Dispatch Pages deploy hook once
+        id: hook
         if: steps.poller.outputs.should_call_deploy_hook == 'true'
-        run: curl --fail-with-body --silent --show-error --request POST "$DEPLOY_HOOK_URL" --output /dev/null
+        timeout-minutes: 5
+        run: >-
+          node scripts/d1-static-publish-poller.mjs dispatch-hook
+          --attempt-id "${{ steps.poller.outputs.attempt_id }}"
+          --result-file .publish-dispatch.json
+      - name: Reserve direct publish attempt before external work
+        id: reserve
+        if: steps.poller.outputs.should_direct_deploy == 'true'
+        timeout-minutes: 5
+        run: >-
+          node scripts/d1-static-publish-poller.mjs reserve
+          --attempt-id "${{ steps.poller.outputs.attempt_id }}"
+          --result-file .publish-reserve.json
       - name: Setup pnpm
         if: steps.poller.outputs.should_direct_deploy == 'true'
         uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3
@@ -59,21 +81,66 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         if: steps.poller.outputs.should_direct_deploy == 'true'
+        timeout-minutes: 15
         run: pnpm install --frozen-lockfile
       - name: Build static site
         if: steps.poller.outputs.should_direct_deploy == 'true'
-        run: pnpm run build:astro
+        timeout-minutes: 20
+        env:
+          PUBLISH_EXPORT_STAGING_FILE: .publish-export-stage/public-export.json
+        run: pnpm run build:astro:site
+      - name: Prepare publish receipt template from D1 and claimed snapshot
+        id: prepare_receipt
+        if: steps.poller.outputs.should_direct_deploy == 'true'
+        timeout-minutes: 5
+        run: >-
+          node scripts/d1-static-publish-poller.mjs prepare-receipt
+          --dist-dir dist
+          --export-file .publish-export-stage/public-export.json
+          --attempt-id "${{ steps.poller.outputs.attempt_id }}"
+          --result-file .publish-prepare-receipt.json
+      - name: Remove private export staging directory
+        if: always() && steps.poller.outputs.should_direct_deploy == 'true'
+        run: rm -rf .publish-export-stage
+      - name: Seal built distribution receipt
+        id: seal
+        if: steps.poller.outputs.should_direct_deploy == 'true'
+        timeout-minutes: 5
+        run: >-
+          node scripts/d1-static-publish-poller.mjs seal-dist
+          --dist-dir dist
+          --attempt-id "${{ steps.poller.outputs.attempt_id }}"
+          --result-file .publish-seal.json
+      - name: Register dispatch reservation
+        id: dispatch_direct
+        if: steps.poller.outputs.should_direct_deploy == 'true'
+        timeout-minutes: 5
+        run: >-
+          node scripts/d1-static-publish-poller.mjs dispatch-direct
+          --dist-dir dist
+          --attempt-id "${{ steps.poller.outputs.attempt_id }}"
+          --result-file .publish-direct.json
       - name: Deploy Pages directly
         if: steps.poller.outputs.should_direct_deploy == 'true'
+        timeout-minutes: 10
         run: pnpm exec wrangler pages deploy dist --project-name "$PAGES_PROJECT_NAME" --branch "$TARGET_REF"
-      - name: Mark deployed
-        if: steps.poller.outputs.should_publish == 'true' && success()
+      - name: Verify live receipt and finalize direct publish
+        if: steps.poller.outputs.should_direct_deploy == 'true' && success()
+        timeout-minutes: 5
+        run: >-
+          node scripts/d1-static-publish-poller.mjs finalize
+          --attempt-id "${{ steps.poller.outputs.attempt_id }}"
+          --result-file .publish-finalize.json
+      - name: Release unstarted attempt after pre-dispatch failure
+        if: >-
+          failure() && steps.poller.outputs.should_publish == 'true'
+          && steps.hook.outcome != 'success' && steps.hook.outcome != 'failure'
+          && steps.dispatch_direct.outcome != 'success' && steps.dispatch_direct.outcome != 'failure'
+        timeout-minutes: 5
         env:
-          QUEUED_REQUEST_IDS: ${{ steps.poller.outputs.queued_request_ids }}
-        run: node scripts/d1-static-publish-poller.mjs --mark-deployed
-      - name: Mark failed retryable
-        if: steps.poller.outputs.should_publish == 'true' && failure()
-        env:
-          QUEUED_REQUEST_IDS: ${{ steps.poller.outputs.queued_request_ids }}
-          FAILURE_MESSAGE: provider operation failed
-        run: node scripts/d1-static-publish-poller.mjs --mark-failed
+          FAILURE_MESSAGE: pre-dispatch step failed
+        run: >-
+          node scripts/d1-static-publish-poller.mjs mark-failed
+          --attempt-id "${{ steps.poller.outputs.attempt_id }}"
+          --message "$FAILURE_MESSAGE"
+          --result-file .publish-failed.json

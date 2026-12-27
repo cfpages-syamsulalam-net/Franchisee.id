@@ -1,3 +1,7 @@
+## 2026-12-27 — Publishing workflow matches the publisher
+
+- `d1-static-publish.yaml` now runs the reserve, deploy and confirm steps. The old workflow failed every run with an unknown command after the publisher was updated.
+
 ## 2026-12-27 — Settlement guard within D1 pattern limit
 
 - D1 refused the guard: it allows 50 bytes in a `GLOB` pattern. Migration `0060` checks each date in two short pieces, and a test now fails on any longer pattern in the schema.
