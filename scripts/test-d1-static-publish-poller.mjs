@@ -244,7 +244,11 @@ function makeFetch(db, holder = {}) {
         const select = /^\s*(select|with)\b/i.test(body.sql);
         const stmt = db.prepare(body.sql);
         if (select) rows = stmt.all(...(body.params || []));
-        else changes = Number(stmt.run(...(body.params || [])).changes);
+        else {
+          const before = Number(db.prepare('SELECT total_changes() AS n').get().n);
+          stmt.run(...(body.params || []));
+          changes = Number(db.prepare('SELECT total_changes() AS n').get().n) - before;
+        }
       } catch (error) {
         if (state.d1Mode === 'throw') throw new Error('network');
         return new Response(JSON.stringify({ success: false, errors: [{ message: error.message }], result: [] }), { status: 400 });

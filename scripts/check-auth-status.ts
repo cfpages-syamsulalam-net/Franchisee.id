@@ -92,8 +92,9 @@ class SqliteD1 {
       first: async () => statement.get(...values) ?? null,
       all: async () => ({ results: statement.all(...values) }),
       run: async () => {
-        const result = statement.run(...values);
-        return { meta: { changes: Number(result.changes ?? 0) } };
+        const before = Number(this.db.prepare('SELECT total_changes() AS n').get().n);
+        statement.run(...values);
+        return { meta: { changes: Number(this.db.prepare('SELECT total_changes() AS n').get().n) - before } };
       },
     };
     return api;

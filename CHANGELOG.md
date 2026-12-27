@@ -1,3 +1,7 @@
+## 2026-12-27 — Publisher counts rows as D1 does
+
+- D1 includes trigger writes in its changed-row count, so the publisher treated a saved claim as lost and stopped. A checked write now needs at least one row. The local database stand-ins count the same way.
+
 ## 2026-12-27 — Publishing workflow matches the publisher
 
 - `d1-static-publish.yaml` now runs the reserve, deploy and confirm steps. The old workflow failed every run with an unknown command after the publisher was updated.

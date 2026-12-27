@@ -66,8 +66,10 @@ export function makeD1(db: any) {
           return { results: db.prepare(sql).all(...normalizeValues(values)) };
         },
         async run() {
-          const result = db.prepare(sql).run(...normalizeValues(values));
-          return { meta: { changes: Number(result.changes || 0) } };
+          // D1 reports rows changed by triggers too; node:sqlite's own `changes` does not.
+          const before = Number(db.prepare("SELECT total_changes() AS n").get().n);
+          db.prepare(sql).run(...normalizeValues(values));
+          return { meta: { changes: Number(db.prepare("SELECT total_changes() AS n").get().n) - before } };
         },
       };
       return api;

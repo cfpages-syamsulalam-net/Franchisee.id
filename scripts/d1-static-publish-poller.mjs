@@ -230,9 +230,11 @@ export async function queryD1(env, sql, params = [], fetchImpl = fetch) {
   return (await d1Request(env, sql, params, fetchImpl)).rows;
 }
 
-export async function mutateD1(env, sql, params = [], fetchImpl = fetch, expectedChanges = 1) {
+// Every caller writes one row chosen by its key. D1's count also includes rows written by triggers
+// (claim, reserve, finalize), so zero means the write was lost and anything above zero means it happened.
+export async function mutateD1(env, sql, params = [], fetchImpl = fetch) {
   const result = await d1Request(env, sql, params, fetchImpl);
-  if (result.changes !== expectedChanges) throw new ConflictError('D1 mutation changed an unexpected row count');
+  if (!(result.changes >= 1)) throw new ConflictError('D1 mutation changed an unexpected row count');
   return result;
 }
 

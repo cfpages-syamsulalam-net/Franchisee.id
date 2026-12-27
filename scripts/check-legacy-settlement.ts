@@ -33,7 +33,9 @@ function makeFetch(db: any, afterMutate?: () => void) {
     let changes = 0;
     if (select) rows = stmt.all(...params);
     else {
-      changes = Number(stmt.run(...params).changes || 0);
+      const before = Number(db.prepare("SELECT total_changes() AS n").get().n);
+      stmt.run(...params);
+      changes = Number(db.prepare("SELECT total_changes() AS n").get().n) - before;
       state.mutationSeen += 1;
       if (afterMutate) afterMutate();
       if (state.throwAfterMutate) throw new Error("connection lost after dispatch");

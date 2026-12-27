@@ -277,7 +277,6 @@ export async function applyLegacySettlement(env, fetchImpl = fetch, options = {}
        VALUES (?, ?, ?, ?)`,
       [COHORT_KEY, plan.digest, plan.snapshotJson, EXPECTED_COUNT],
       fetchImpl,
-      1,
     );
   } catch (error) {
     if (!(error instanceof PollerError)) throw error;

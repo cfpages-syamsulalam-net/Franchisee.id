@@ -144,7 +144,11 @@ function makeFetch(db: any) {
       let rows: any[] = [];
       let changes = 0;
       if (select) rows = stmt.all(...params);
-      else changes = Number(stmt.run(...params).changes || 0);
+      else {
+        const before = Number(db.prepare('SELECT total_changes() AS n').get().n);
+        stmt.run(...params);
+        changes = Number(db.prepare('SELECT total_changes() AS n').get().n) - before;
+      }
       const meta: Record<string, unknown> = { changes, rows_read: rows.length };
       if (state.d1Truncated) meta.truncated = true;
       return new Response(JSON.stringify({ success: true, result: [{ success: true, results: rows, meta }] }), { status: 200 });
@@ -739,7 +743,11 @@ async function main() {
               const stmt = db.prepare(sql);
               let rows = []; let changes = 0;
               if (isSel) rows = stmt.all(...params);
-              else changes = Number(stmt.run(...params).changes || 0);
+              else {
+                const before = Number(db.prepare('SELECT total_changes() AS n').get().n);
+                stmt.run(...params);
+                changes = Number(db.prepare('SELECT total_changes() AS n').get().n) - before;
+              }
               return new Response(JSON.stringify({ success: true, result: [{ success: true, results: rows, meta: { changes, rows_read: rows.length } }] }), { status: 200 });
             }
             throw new Error('UNPLANNED_NETWORK_TRANSPORT: ' + u.slice(0, 120));
