@@ -1,3 +1,7 @@
+## 2026-12-27 — A failed build no longer blocks publishing
+
+- A claim made against older code is released and claimed again. A dispatch with no receipt after two hours is retried once, then held so it cannot use up builds.
+
 ## 2026-12-27 — Publisher counts rows as D1 does
 
 - D1 includes trigger writes in its changed-row count, so the publisher treated a saved claim as lost and stopped. A checked write now needs at least one row. The local database stand-ins count the same way.

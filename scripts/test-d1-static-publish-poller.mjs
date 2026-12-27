@@ -669,6 +669,39 @@ await test('reservation checks current queued set in SQL, matches attempt id and
   assert.equal(started.attempt_id, getAttempt(db).id);
 });
 
+await test('a claim made against older code is released and claimed again', async () => {
+  const db = createDb();
+  seedRequest(db);
+  const made = makeFetch(db);
+  await run(base, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  const newer = { ...base, SOURCE_REVISION: 'b'.repeat(40) };
+  const released = await run(newer, made.fetch, { now: '2026-01-02T10:01:00.000Z' });
+  assert.equal(released.skip_reason, 'attempt_released');
+  const again = await run(newer, made.fetch, { now: '2026-01-02T10:02:00.000Z' });
+  assert.equal(again.should_publish, true);
+  assert.equal(getAttempt(db).source_revision, newer.SOURCE_REVISION);
+});
+
+await test('an unproven dispatch is retried once after two hours, then held', async () => {
+  const db = createDb();
+  seedState(db, { daily_publish_limit: 5 });
+  seedRequest(db);
+  const made = makeFetch(db);
+  const force = { ...base, FORCE_PUBLISH: 'true' };
+  await run(base, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await dispatchHook(base, made.fetch, { now: '2026-01-02T10:00:01.000Z' });
+  const early = await run(base, made.fetch, { now: '2026-01-02T11:00:00.000Z' });
+  assert.equal(early.skip_reason, 'receipt_unconfirmed');
+  const released = await run(base, made.fetch, { now: '2026-01-02T12:00:02.000Z' });
+  assert.equal(released.skip_reason, 'stale_dispatch_released');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM site_rebuild_requests WHERE status = 'failed_retryable'").get().n, 1);
+  const retried = await run(force, made.fetch, { now: '2026-01-02T12:00:03.000Z' });
+  assert.equal(retried.should_publish, true);
+  await dispatchHook(force, made.fetch, { now: '2026-01-02T12:00:04.000Z' });
+  await assert.rejects(() => run(base, made.fetch, { now: '2026-01-02T15:00:00.000Z' }), /two publications in a row/);
+  assert.equal(getAttempt(db).status, 'dispatched');
+});
+
 await test('crashed claimed/reserved work is reconciled twice, stale queued work is not blindly re-dispatched', async () => {
   const db = createDb();
   seedState(db, { daily_publish_limit: 5 });

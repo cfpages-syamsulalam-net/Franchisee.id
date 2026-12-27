@@ -507,7 +507,6 @@ async function releaseAttempt(env, cfg, attempt, message, nowIso, fetchImpl) {
       WHERE id = ? AND site_id = ? AND status IN ('claimed', 'reserved')`,
     [nowIso, nowIso, safeErrorText(message), attempt.id, cfg.siteId],
     fetchImpl,
-    1,
   );
   return { status: 'failed_retryable', attemptId: attempt.id };
 }
@@ -823,7 +822,6 @@ async function verifyAndFinalize(env, cfg, attempt, nowIso, fetchImpl) {
       WHERE id = ? AND site_id = ? AND status = 'dispatched'`,
     [nowIso, nowIso, verified.digest, attempt.id, cfg.siteId],
     fetchImpl,
-    1,
   );
   return { verified: true, attemptId: attempt.id, routes: verified.routes.length, artifactDigest: verified.digest };
 }
@@ -858,6 +856,32 @@ function outputForAttempt(attempt, state, extra = {}) {
   };
 }
 
+// A Pages build ends within 20 minutes, so a dispatch still unproven after two hours failed or was replaced.
+const STALE_DISPATCH_MS = 2 * 60 * 60 * 1000;
+const NO_RECEIPT_ERROR = 'no publication receipt within two hours';
+
+// Retries such a dispatch once. A second in a row stays held, so a broken build cannot use up the free builds.
+async function releaseStaleDispatch(env, cfg, attempt, nowIso, fetchImpl) {
+  const previous = await queryD1(
+    env,
+    `SELECT last_error FROM site_publish_attempts
+      WHERE site_id = ? AND id <> ? ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [cfg.siteId, attempt.id],
+    fetchImpl,
+  );
+  if (previous[0]?.last_error === NO_RECEIPT_ERROR) {
+    throw new PollerError('two publications in a row produced no receipt; check the last Cloudflare build before retrying');
+  }
+  await mutateD1(
+    env,
+    `UPDATE site_publish_attempts
+        SET status = 'failed_retryable', failed_at = ?, updated_at = ?, last_error = ?
+      WHERE id = ? AND site_id = ? AND status = 'dispatched'`,
+    [nowIso, nowIso, NO_RECEIPT_ERROR, attempt.id, cfg.siteId],
+    fetchImpl,
+  );
+}
+
 async function reconcileActive(env, cfg, state, attempt, nowIso, fetchImpl) {
   if (attempt.mode !== state.publishMode) {
     if (attempt.status === 'claimed' || attempt.status === 'reserved') {
@@ -877,6 +901,11 @@ async function reconcileActive(env, cfg, state, attempt, nowIso, fetchImpl) {
       await releaseAttempt(env, cfg, attempt, 'publish attempt queue no longer matches snapshot', nowIso, fetchImpl);
       return outputForSkip(state.publishMode, 'attempt_released', { attempt_id: attempt.id });
     }
+    // The host builds the newest commit and refuses one claimed against older code.
+    if (attempt.sourceRevision && attempt.sourceRevision !== cfg.sourceRevision) {
+      await releaseAttempt(env, cfg, attempt, 'code changed since the claim', nowIso, fetchImpl);
+      return outputForSkip(state.publishMode, 'attempt_released', { attempt_id: attempt.id });
+    }
     if (attempt.status === 'reserved') {
       await releaseAttempt(env, cfg, attempt, 'reservation released before dispatch', nowIso, fetchImpl);
       return outputForSkip(state.publishMode, 'attempt_released', { attempt_id: attempt.id });
@@ -888,6 +917,11 @@ async function reconcileActive(env, cfg, state, attempt, nowIso, fetchImpl) {
     return outputForSkip(state.publishMode, 'receipt_verified', { attempt_id: attempt.id, verified: true, routes: finalized.routes });
   } catch (error) {
     const reason = error instanceof PollerError ? safeErrorText(error.message) : 'receipt verification failed';
+    if (attempt.mode === 'cloudflare_deploy_hook' && attempt.status === 'dispatched'
+      && Date.parse(nowIso) - Date.parse(attempt.dispatchedAt) > STALE_DISPATCH_MS) {
+      await releaseStaleDispatch(env, cfg, attempt, nowIso, fetchImpl);
+      return outputForSkip(state.publishMode, 'stale_dispatch_released', { attempt_id: attempt.id });
+    }
     return outputForSkip(state.publishMode, 'receipt_unconfirmed', {
       attempt_id: attempt.id,
       verification_status: 'unconfirmed',
@@ -962,7 +996,6 @@ export async function run(env, fetchImpl = fetch, options = {}) {
        VALUES (?, ?, ?, 'unconfirmed', ?, ?, ?, 0, ?, 'recovery', ?, ?, ?, ?)`,
       [id, cfg.siteId, state.publishMode, sha256(snapshotJson), snapshotJson, snapshot.length, cfg.targetRef, null, 'queued rows require operator reconciliation', now.iso, now.iso],
       fetchImpl,
-      1,
     );
     return outputForSkip(state.publishMode, 'orphan_queued', { attempt_id: id });
   }
@@ -997,7 +1030,6 @@ export async function run(env, fetchImpl = fetch, options = {}) {
      VALUES (?, ?, ?, 'claimed', ?, ?, ?, ?, ?, 'poller', ?, ?, ?)`,
     [id, cfg.siteId, state.publishMode, digest, snapshotJson, selected.length, bypass, cfg.targetRef, cfg.sourceRevision, now.iso, now.iso],
     fetchImpl,
-    1,
   );
   const claimed = await readActiveAttempt(env, cfg, fetchImpl);
   if (!claimed || claimed.id !== id || claimed.status !== 'claimed') throw new ConflictError('publish claim was not established');
@@ -1027,7 +1059,6 @@ export async function reserveAttempt(env, fetchImpl = fetch, options = {}) {
       WHERE id = ? AND site_id = ? AND status = 'claimed'`,
     [now.iso, date, now.iso, active.id, cfg.siteId],
     fetchImpl,
-    1,
   );
   const reserved = await readActiveAttempt(env, cfg, fetchImpl);
   if (!reserved || reserved.id !== active.id || reserved.status !== 'reserved') throw new ConflictError('publish reservation was not established');
@@ -1068,7 +1099,6 @@ export async function dispatchHook(env, fetchImpl = fetch, options = {}) {
       WHERE id = ? AND site_id = ? AND status = 'reserved'`,
     [now.iso, now.iso, active.id, cfg.siteId],
     fetchImpl,
-    1,
   );
   let response;
   try {
@@ -1096,7 +1126,6 @@ export async function dispatchHook(env, fetchImpl = fetch, options = {}) {
         WHERE id = ? AND site_id = ? AND status = 'dispatched'`,
       [now.iso, now.iso, safeErrorText(`deploy hook rejected (${status})`), active.id, cfg.siteId],
       fetchImpl,
-      1,
     );
     throw new PollerError(`deploy hook rejected (${status})`);
   }
@@ -1130,7 +1159,6 @@ async function noteAttemptError(env, cfg, attemptId, message, nowIso, fetchImpl)
         WHERE id = ? AND site_id = ? AND status = 'dispatched'`,
       [safeErrorText(message), nowIso, attemptId, cfg.siteId],
       fetchImpl,
-      1,
     );
   } catch {
     return;
@@ -1750,7 +1778,6 @@ export async function dispatchDirect(env, fetchImpl = fetch, options = {}) {
       WHERE id = ? AND site_id = ? AND status = 'reserved'`,
     [now.iso, now.iso, active.id, cfg.siteId],
     fetchImpl,
-    1,
   );
   return { dispatched: true, attempt_id: active.id, status: 'dispatched', routes: verified.routes };
 }
