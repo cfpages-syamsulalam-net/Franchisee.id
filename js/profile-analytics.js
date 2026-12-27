@@ -68,9 +68,9 @@
     }
 
     function statusLabel(item) {
-      if (item.verification_tier === "premium") return "Premium";
-      if (item.verification_tier === "verified") return "Terverifikasi";
-      return item.status || "Listing";
+      if (item.verification_tier === "premium") return "Premium (penempatan berbayar)";
+      if (item.status === "unclaimed") return "Belum diklaim";
+      return "Belum diverifikasi";
     }
 
     return { analyticsPanel };

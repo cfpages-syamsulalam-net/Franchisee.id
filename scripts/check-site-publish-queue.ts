@@ -1,20 +1,18 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 // @ts-ignore Pages Functions are JavaScript modules without generated declarations.
 import { siteRebuildStatements } from '../functions/_site-publish-queue.js';
 
-const requireHelper = createRequire(import.meta.url);
+const requireHelper = createRequire(__filename);
 const { DatabaseSync } = requireHelper('node:sqlite');
-const here = dirname(fileURLToPath(import.meta.url));
-const root = resolve(here, '..');
+const root = resolve(__dirname, '..');
 const liveSchema = [
   process.env.FRANCHISEE_LIVE_SCHEMA,
   resolve(root, '..', 'jobs', 'part1-publish', 'real', 'live-schema.sql'),
   resolve(root, 'fixtures', 'live-schema.sql'),
-].filter(Boolean).find((candidate) => existsSync(candidate));
+].filter((candidate): candidate is string => typeof candidate === 'string' && candidate.length > 0).find((candidate) => existsSync(candidate));
 if (!liveSchema) {
   console.error('release gate requires the supplied live schema fixture (live-schema.sql)');
   process.exit(1);

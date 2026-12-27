@@ -15,6 +15,9 @@ import { loadProfileData, profileLoaders } from "./_profile-read-model.js";
 import { MutationSchema } from "./_profile-schemas.js";
 import { getDb, jsonResponse, validationError } from "./_profile-utils.js";
 import { logOperationEvent } from "./_telemetry.js";
+import { declarePendingBrand } from "./_profile-declare-pending.js";
+import { assertDeclarationFields, isTypedFormError } from "./_listing-declarations.js";
+import { JsonBoundaryError, parseStrictJsonObject } from "./_strict-json.js";
 
 export async function onRequestPut() {
   return methodNotAllowedResponse();
@@ -62,7 +65,13 @@ export async function onRequestPost({ request, env }) {
   try {
     const db = getDb(env);
     const actor = await requireD1User(request, env, db);
-    const raw = await request.json();
+    let rawText;
+    try {
+      rawText = await request.text();
+    } catch {
+      throw new JsonBoundaryError("JSON_INVALID", "Isi permintaan tidak dapat dibaca.", 400);
+    }
+    const raw = parseStrictJsonObject(rawText, { maxBytes: 128 * 1024 });
     const parsed = MutationSchema.safeParse(raw);
     if (!parsed.success) return validationError(parsed.error);
 
@@ -105,9 +114,22 @@ export async function onRequestPost({ request, env }) {
     if (parsed.data.action === "confirm_premium_payment") {
       return await confirmPremiumPayment(db, actor, parsed.data);
     }
+    if (parsed.data.action === "declare_pending_brand") {
+      assertDeclarationFields(parsed.data);
+      return await declarePendingBrand(db, actor, parsed.data);
+    }
 
     return jsonResponse({ success: false, message: "Aksi profil tidak dikenali." }, { status: 400 });
   } catch (error) {
+    if (error instanceof JsonBoundaryError) {
+      return jsonResponse({ success: false, error: error.code, message: error.message }, { status: error.status || 400 });
+    }
+    if (isTypedFormError(error)) {
+      return jsonResponse(
+        { success: false, error: error.code, field: error.field || null, fields: error.fieldErrors || {}, message: error.message },
+        { status: error.status || 400 },
+      );
+    }
     const authResponse = authErrorResponse(error);
     if (authResponse) return authResponse;
     await logOperationEvent(env.franchise_db, {

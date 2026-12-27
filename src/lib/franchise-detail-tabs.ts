@@ -2,6 +2,7 @@ import { generateDetailInfoPanel } from "./franchise-detail-summary";
 import { generatePremiumTabs, type DetailTabEntry } from "./franchise-premium-detail";
 import type { D1FranchiseRow } from "./shared-schemas";
 import { escapeAttr, escapeHtml, formatRupiah, normalizeText, paragraphs } from "./franchise-text";
+import { listingOptionalFieldForDisplay } from "./listing-disclosure";
 
 export interface DetailTabsOptions {
   description: string;
@@ -12,7 +13,7 @@ export interface DetailTabsOptions {
 }
 
 export function generateDetailTabEntries(row: D1FranchiseRow, options: DetailTabsOptions): DetailTabEntry[] {
-  const support = normalizeText(row.support_system);
+  const support = listingOptionalFieldForDisplay(row, row.support_system);
   return [
     {
       label: "Profil",
@@ -83,7 +84,7 @@ function generateInvestmentTab(row: D1FranchiseRow, minimumModal: string) {
     row.net_profit_percent ? ["fa-chart-line", "Estimasi Laba Bersih", `${formatPercent(row.net_profit_percent)}`] : null,
     rangeText(row.net_profit_monthly_min_idr, row.net_profit_monthly_max_idr, formatRupiah) ? ["fa-chart-line", "Range Laba Bersih", `${rangeText(row.net_profit_monthly_min_idr, row.net_profit_monthly_max_idr, formatRupiah)} / bulan`] : null,
   ].filter(Boolean) as [string, string, string][];
-  const notes = normalizeText(row.additional_cost_notes);
+  const notes = listingOptionalFieldForDisplay(row, row.additional_cost_notes);
 
   return `<section class="fr-detail-tab-block">
     <h3><i class="fas fa-coins" aria-hidden="true"></i> Ringkasan investasi</h3>

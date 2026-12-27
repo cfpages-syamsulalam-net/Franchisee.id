@@ -267,6 +267,18 @@ window.validateSpecificField = function(field) {
         }
     }
 
+    if (field.type === 'checkbox') {
+        const isDeclaration = field.name === 'declare_authority' || field.name === 'declare_truth';
+        if (field.hasAttribute('required') && !field.checked) {
+            field.classList.add('is-invalid');
+            window.showErrorMsg(field, 'Centang kedua pernyataan sebelum mengirim.');
+            return false;
+        }
+        field.classList.remove('is-invalid');
+        if (isDeclaration || field.hasAttribute('required')) window.removeErrorMsg(field);
+        return true;
+    }
+
     const val = field.value.trim();
 
     if (!field.hasAttribute('required') && val === '') {

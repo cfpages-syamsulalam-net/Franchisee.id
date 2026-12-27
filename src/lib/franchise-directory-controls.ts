@@ -39,8 +39,7 @@ export function generateDirectoryControls(rows: D1FranchiseRow[], options: Direc
           <span class="franchise-directory-label"><i class="fas fa-check-circle" aria-hidden="true"></i>Status</span>
           <select name="status">
             <option value="">Semua status</option>
-            <option value="verified">Terverifikasi</option>
-            <option value="premium">Premium</option>
+            <option value="premium">Premium (penempatan berbayar)</option>
             <option value="unclaimed">Belum diklaim</option>
           </select>
         </label>

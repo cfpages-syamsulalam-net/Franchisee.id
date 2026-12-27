@@ -6,9 +6,31 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { buildListingSql, listingProjectionDigest } from '../src/lib/listing-build-projection.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
+const renderScript = path.join(here, 'render-expected-distribution.ts');
+const tsxCli = path.join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+
+function renderFixturePages(targetDir, rows) {
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-render-fx-'));
+  try {
+    const exportFile = path.join(stage, 'export.json');
+    const outDir = path.join(stage, 'out');
+    fs.writeFileSync(exportFile, JSON.stringify(rows), 'utf8');
+    const res = spawnSync(process.execPath, [tsxCli, renderScript, '--export-file', exportFile, '--out-dir', outDir], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 60000,
+      windowsHide: true,
+    });
+    if (res.status !== 0) throw new Error(`renderFixturePages failed: ${res.stderr || res.stdout}`);
+    fs.cpSync(path.join(outDir, 'peluang-usaha'), path.join(targetDir, 'peluang-usaha'), { recursive: true });
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
+}
 const {
   PollerError,
   ConflictError,
@@ -255,7 +277,9 @@ function makeFetch(db, holder = {}) {
         const body = JSON.stringify(state.receipt);
         return new Response(body, { status: 200, headers: { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) } });
       }
-      const artifactPath = requested.pathname === '/' ? 'index.html' : requested.pathname.slice(1);
+      let artifactPath = requested.pathname === '/' ? 'index.html' : requested.pathname.slice(1);
+      if (artifactPath.endsWith('/')) artifactPath += 'index.html';
+      if (!Object.hasOwn(state.files, artifactPath) && Object.hasOwn(state.files, `${artifactPath}.html`)) artifactPath = `${artifactPath}.html`;
       if (!Object.hasOwn(state.files, artifactPath)) return new Response('missing', { status: 404 });
       const body = state.files[artifactPath];
       return new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'content-length': String(Buffer.byteLength(body)) } });
@@ -796,8 +820,7 @@ await test('direct deploy works without hook config, reserves before build, vali
     await reserveAttempt(directConfig, madeNoTemplate.fetch, { now: '2026-01-02T10:00:01.000Z' });
     const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-direct-auto-'));
     try {
-      fs.mkdirSync(path.join(dir2, 'peluang-usaha'), { recursive: true });
-      fs.writeFileSync(path.join(dir2, 'peluang-usaha', 'index.html'), builtHtml);
+      renderFixturePages(dir2, []);
       await assert.rejects(() => sealDistribution(directConfig, dir2, { fetchImpl: madeNoTemplate.fetch, now: '2026-01-02T10:00:02.000Z' }), /receipt template is missing/);
       assert.equal(fs.existsSync(path.join(dir2, 'publish-receipt.json')), false);
       const prepared = await prepareReceiptTemplate(directConfig, dir2, { fetchImpl: madeNoTemplate.fetch, now: '2026-01-02T10:00:02.000Z' });
@@ -833,28 +856,36 @@ await test('prepare-receipt derives expected and removed routes from D1 and the 
   const made = makeFetch(db);
   const started = await run(directConfig, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
   await reserveAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: started.attempt_id });
+  const projectedRows = db.prepare(buildListingSql(base.SITE_ID)).all();
+  const digestBySlug = new Map(projectedRows.map((row) => [row.slug, { id: row.id, digest: listingProjectionDigest(row) }]));
+  const detailFixture = (slug) => {
+    const info = digestBySlug.get(slug) || { id: 'f-stale', digest: '0'.repeat(64) };
+    return `<!-- d1-generated:franchisee.id:v1 slug=${slug} franchise_id=${info.id} content_digest=${info.digest} --><html>${slug}</html>`;
+  };
+  const directoryFixture = `<html>${['public-brand', 'new-slug', 'live-brand'].map((slug) => {
+    const info = digestBySlug.get(slug);
+    return `<div data-franchise-card data-franchise-id="${info.id}" data-content-digest="${info.digest}"><a class="uc_post_grid_style_one_image" href="/peluang-usaha/${slug}">x</a></div>`;
+  }).join('')}</html>`;
   const makeDist = () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-receipt-'));
     fs.mkdirSync(path.join(dir, 'peluang-usaha'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'index.html'), builtHtml);
+    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'index.html'), directoryFixture);
     return dir;
   };
   const dir = makeDist();
   try {
-    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'public-brand.html'), builtHtml);
-    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'new-slug.html'), builtHtml);
-    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'live-brand.html'), builtHtml);
+    renderFixturePages(dir, projectedRows);
     const prepared = await prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
     assert.equal(prepared.prepared, true);
     assert.equal(prepared.removedRoutes, 4);
     const template = JSON.parse(fs.readFileSync(path.join(dir, 'publish-receipt.json'), 'utf8'));
     assert(template.routes.includes('/peluang-usaha/'));
-    assert(template.routes.includes('/peluang-usaha/public-brand.html'));
-    assert(template.routes.includes('/peluang-usaha/new-slug.html'));
-    assert(template.routes.includes('/peluang-usaha/live-brand.html'));
-    assert(template.removed_routes.includes('/peluang-usaha/gone-brand.html'));
+    assert(template.routes.includes('/peluang-usaha/public-brand'));
+    assert(template.routes.includes('/peluang-usaha/new-slug'));
+    assert(template.routes.includes('/peluang-usaha/live-brand'));
+    assert(template.removed_routes.includes('/peluang-usaha/gone-brand'));
     assert(template.removed_routes.includes('/peluang-usaha/gone-brand/'));
-    assert(template.removed_routes.includes('/peluang-usaha/old-slug.html'));
+    assert(template.removed_routes.includes('/peluang-usaha/old-slug'));
     assert(!template.removed_routes.some((route) => route.includes('live-brand')));
     assert.equal(template.generated_at, '2026-01-02T10:00:02.000Z');
     // Re-running prepare over an existing template replaces it atomically.
@@ -874,10 +905,8 @@ await test('prepare-receipt derives expected and removed routes from D1 and the 
   }
   const staleDir = makeDist();
   try {
-    fs.writeFileSync(path.join(staleDir, 'peluang-usaha', 'public-brand.html'), builtHtml);
-    fs.writeFileSync(path.join(staleDir, 'peluang-usaha', 'new-slug.html'), builtHtml);
-    fs.writeFileSync(path.join(staleDir, 'peluang-usaha', 'live-brand.html'), builtHtml);
-    fs.writeFileSync(path.join(staleDir, 'peluang-usaha', 'gone-brand.html'), builtHtml);
+    renderFixturePages(staleDir, projectedRows);
+    fs.writeFileSync(path.join(staleDir, 'peluang-usaha', 'gone-brand.html'), detailFixture('gone-brand'));
     await assert.rejects(() => prepareReceiptTemplate(directConfig, staleDir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z' }), /removed listing route is still present/);
   } finally {
     fs.rmSync(staleDir, { recursive: true, force: true });
@@ -896,15 +925,14 @@ await test('prepare-receipt handles the full 200-item snapshot without exceeding
   const snapshot = ids.map((id) => ({ id, status: 'queued', created_at: createdAt, metadata: '{"publish_attempt_id":"pub_bigtest01"}' }));
   const snapshotJson = JSON.stringify(snapshot);
   db.prepare(`INSERT INTO site_publish_attempts
-    (id, site_id, mode, status, snapshot_digest, snapshot_json, request_count, bypass_interval, target_ref, source, reserved_at, reservation_date, created_at, updated_at)
-    VALUES ('pub_bigtest01', ?, 'github_direct_deploy', 'reserved', ?, ?, 200, 0, 'main', 'recovery', ?, '2026-01-02', ?, ?)`)
-    .run(base.SITE_ID, createHash('sha256').update(snapshotJson).digest('hex'), snapshotJson, '2026-01-02T10:00:01.000Z', '2026-01-02T10:00:00.000Z', '2026-01-02T10:00:01.000Z');
+    (id, site_id, mode, status, snapshot_digest, snapshot_json, request_count, bypass_interval, target_ref, source, source_revision, reserved_at, reservation_date, created_at, updated_at)
+    VALUES ('pub_bigtest01', ?, 'github_direct_deploy', 'reserved', ?, ?, 200, 0, 'main', 'poller', ?, ?, '2026-01-02', ?, ?)`)
+    .run(base.SITE_ID, createHash('sha256').update(snapshotJson).digest('hex'), snapshotJson, revision, '2026-01-02T10:00:01.000Z', '2026-01-02T10:00:00.000Z', '2026-01-02T10:00:01.000Z');
   const directConfig = { ...base, DEPLOY_HOOK_URL: '' };
   const made = makeFetch(db);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-receipt-200-'));
   try {
-    fs.mkdirSync(path.join(dir, 'peluang-usaha'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'index.html'), builtHtml);
+    renderFixturePages(dir, []);
     const prepared = await prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z' });
     assert.equal(prepared.prepared, true);
     assert.equal(prepared.routes, 1);

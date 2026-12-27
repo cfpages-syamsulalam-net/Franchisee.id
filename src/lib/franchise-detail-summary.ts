@@ -2,6 +2,7 @@ import type { D1FranchiseRow } from "./shared-schemas";
 import { countryDisplay, normalizeCountryName } from "./country-metadata";
 import { generateCssPlaceholder } from "./franchise-static-assets";
 import { canonicalCategoryHref } from "./franchise-category";
+import { listingOptionalFieldForDisplay } from "./listing-disclosure";
 import {
   escapeAttr,
   escapeHtml,
@@ -20,7 +21,7 @@ export function generateDetailQuickFacts(row: D1FranchiseRow, tier: string) {
     row.estimated_bep_months ? ["BEP", `${row.estimated_bep_months} bulan`] : null,
     origin ? ["Asal", origin] : null,
     target ? ["Target", target] : null,
-    tier === "premium" ? ["Status", "Premium"] : tier === "verified" ? ["Status", "Terverifikasi"] : null,
+    tier === "premium" ? ["Penempatan", "Premium · penempatan berbayar"] : null,
   ].filter(Boolean) as [string, string][];
 
   if (!facts.length) return "";
@@ -34,7 +35,9 @@ export function generateDetailInfoPanel(row: D1FranchiseRow, logoUrl: string, ca
   const brandName = normalizeBrandName(row.brand_name);
   const origin = nonIndonesiaCountryDisplay(row.brand_country);
   const target = origin ? marketDisplay(row.target_market || "Indonesia") : "";
-  const support = normalizeText(row.support_system);
+  const support = listingOptionalFieldForDisplay(row, row.support_system);
+  const outletType = listingOptionalFieldForDisplay(row, row.outlet_type);
+  const locationRequirement = listingOptionalFieldForDisplay(row, row.location_requirement);
   const fields = [
     detailInfoItem("fa-store", "Nama Franchise", brandName),
     detailInfoItem("fa-coins", "Modal Minimal", minimumModal),
@@ -48,12 +51,12 @@ export function generateDetailInfoPanel(row: D1FranchiseRow, logoUrl: string, ca
     detailInfoItem("fa-percent", "Biaya Royalti", formatRoyalty(row)),
     detailInfoItem("fa-calendar-alt", "Berdiri Sejak", row.year_established ? String(row.year_established) : "-"),
     detailInfoItem("fa-bullhorn", "Biaya Advertising", "Tanya Admin"),
-    detailInfoItem("fa-map-marker-alt", "Gerai / Area", normalizeText(row.outlets_location) || normalizeText(row.city_origin) || "-"),
+    detailInfoItem("fa-map-marker-alt", "Gerai / Area", listingOptionalFieldForDisplay(row, row.outlets_location) || normalizeText(row.city_origin) || "-"),
     detailInfoItem("fa-chart-line", "Estimasi BEP", row.estimated_bep_months ? `${row.estimated_bep_months} bulan` : "Tanya Admin"),
     origin ? detailInfoItem("fa-flag", "Asal Brand", origin) : "",
     target ? detailInfoItem("fa-bullseye", "Target Pasar", target) : "",
-    normalizeText(row.outlet_type) ? detailInfoItem("fa-shop", "Tipe Outlet", normalizeText(row.outlet_type)) : "",
-    normalizeText(row.location_requirement) ? detailInfoItem("fa-ruler-combined", "Kriteria Lokasi", truncate(normalizeText(row.location_requirement), 120)) : "",
+    outletType ? detailInfoItem("fa-shop", "Tipe Outlet", outletType) : "",
+    locationRequirement ? detailInfoItem("fa-ruler-combined", "Kriteria Lokasi", truncate(locationRequirement, 120)) : "",
     row.min_area_sqm ? detailInfoItem("fa-ruler-combined", "Luas Minimum", `${row.min_area_sqm} m²`) : "",
     row.min_staff_count ? detailInfoItem("fa-users-gear", "Staff Minimum", `${row.min_staff_count} orang`) : "",
     row.setup_duration_days ? detailInfoItem("fa-screwdriver-wrench", "Estimasi Setup", `${row.setup_duration_days} hari`) : "",

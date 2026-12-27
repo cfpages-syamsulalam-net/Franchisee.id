@@ -1,0 +1,15 @@
+export declare const RULES_PAGE_PATH: string;
+export declare const RULES_SOURCE_URL: string;
+export declare const RULES_ANCHORS: string[];
+export declare const RULES_COPY: Record<string, string>;
+export declare const DECLARATION_WORDING: { version: string; authority: string; truth: string };
+export declare const DECLARATION_VERSION: string;
+export declare const DECLARATION_SENTENCES: { declare_authority: string; declare_truth: string };
+export declare const BUYER_TIP: string;
+export declare const REPORT_LINK_LABEL: string;
+export declare const REPORT_HANDLING_LABEL: string;
+export declare function ruleLink(anchor: string): string;
+export declare function rulesLinkHtml(anchor: string, label: string): string;
+export declare function escapeHtml(value: unknown): string;
+export declare function buyerTipHtml(): string;
+export declare function listingReportActionsHtml(slug: unknown): string;

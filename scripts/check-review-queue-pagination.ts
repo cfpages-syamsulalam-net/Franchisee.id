@@ -25,12 +25,17 @@ async function main() {
     sqlite.prepare("UPDATE franchise_submission_reviews SET status = 'rejected', review_notes = 'No proof', reviewed_by_user_id = 'admin-1', reviewed_at = '2026-12-02 00:00:00', decision_token = 'hist_token' WHERE id = 'r-hist'").run();
     sqlite.prepare("UPDATE franchises SET status = 'archived' WHERE id = 'f-hist'").run();
 
-    const seen = [];
-    let cursor = null;
+    const seen: string[] = [];
+    let cursor: string | null = null;
     let pages = 0;
-    let firstSummary = null;
+    let firstSummary: { pending_count: number; oldest_pending_at: string | null; oldest_age_minutes: number | null } | null = null;
     do {
-      const page = await getPendingBrandSubmissions(db as never, { cursor });
+      const page: {
+        summary: { pending_count: number; oldest_pending_at: string | null; oldest_age_minutes: number | null };
+        pending: Array<{ id: string }>;
+        history: Array<{ id: string }>;
+        next_cursor: string | null;
+      } = await getPendingBrandSubmissions(db as never, { cursor });
       pages += 1;
       if (!firstSummary) firstSummary = page.summary;
       for (const row of page.pending) seen.push(row.id);
@@ -56,12 +61,17 @@ async function main() {
       insertClaimTarget.run(`claim-target-${suffix}`, `Claim Target ${suffix}`, `claim-target-${suffix}`);
       insertClaimFranchise.run(`c-${suffix}`, `claim-target-${suffix}`);
     }
-    const claimSeen = [];
-    let claimCursor = null;
+    const claimSeen: string[] = [];
+    let claimCursor: string | null = null;
     let claimPages = 0;
-    let claimSummary = null;
+    let claimSummary: { pending_count: number; oldest_pending_at: string | null; oldest_age_minutes: number | null } | null = null;
     do {
-      const page = await getPendingClaims(db as never, { cursor: claimCursor });
+      const page: {
+        summary: { pending_count: number; oldest_pending_at: string | null; oldest_age_minutes: number | null };
+        pending: Array<{ id: string }>;
+        history: Array<{ id: string }>;
+        next_cursor: string | null;
+      } = await getPendingClaims(db as never, { cursor: claimCursor });
       claimPages += 1;
       if (!claimSummary) claimSummary = page.summary;
       for (const row of page.pending) claimSeen.push(row.id);

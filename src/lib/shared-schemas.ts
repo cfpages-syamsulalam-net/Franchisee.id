@@ -95,6 +95,8 @@ export const D1FranchiseRowSchema = z.object({
   is_primary: nullableNumber,
   first_published_at: nullableString,
   updated_at: nullableString,
+  listing_declared: nullableNumber,
+  stpw_number: nullableString,
 });
 
 export type D1FranchiseRow = z.infer<typeof D1FranchiseRowSchema>;

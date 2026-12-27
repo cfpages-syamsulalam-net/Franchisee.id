@@ -5,13 +5,14 @@ import { z } from "zod";
 import { D1FranchiseRowSchema, type D1FranchiseRow } from "../src/lib/shared-schemas";
 import { buildListingHtml, buildUnclaimedItems, compareFranchises, renderDetailPage, sha256, stableJson } from "./d1-page-renderer";
 import {
-  BUILD_SQL,
-  stageAndPromote,
-  validateBuildOutputs,
   validateD1HttpPayload,
   validateD1WranglerOutput,
   validateRowsForBuild,
+  BUILD_SQL,
+  stageAndPromote,
+  validateBuildOutputs,
 } from "./d1-build-core";
+import { fetchPublicExportBounded } from "./d1-public-export.mjs";
 
 const ROOT_DIR = resolve(__dirname, "..");
 const DETAIL_TEMPLATE_PATH = join(ROOT_DIR, "templates", "detail-franchise-tpl.html");
@@ -61,6 +62,7 @@ interface BuildOptions {
   writeBridgePages: boolean;
   limit: number | null;
   fromJson: string;
+  exportStagingOut: string;
 }
 
 interface BuildStats {
@@ -174,8 +176,40 @@ async function main() {
   if (!options.dryRun) {
     stageAndPromote(ROOT_DIR, outputs, removals);
   }
+  const exportStagingPath = options.exportStagingOut || process.env.PUBLISH_EXPORT_STAGING_FILE || "";
+  if (exportStagingPath) {
+    writeStagedExport(exportStagingPath, sorted);
+  }
 
   printStats(stats, options);
+}
+
+function writeStagedExport(targetPath: string, rows: D1FranchiseRow[]) {
+  if (typeof targetPath !== "string" || !targetPath.trim()) throw new Error("export staging path is invalid");
+  const rawParts = targetPath.split(/[\\/]/);
+  if (rawParts.includes("..")) throw new Error("export staging path must not contain traversal segments");
+  const resolved = resolve(targetPath);
+  const parts = resolved.split(/[\\/]/);
+  if (parts.includes("..")) throw new Error("export staging path must not contain traversal segments");
+  let current = resolved.match(/^[A-Za-z]:\\/) ? resolved.slice(0, 3) : "/";
+  const rel = resolved.slice(current.length).split(/[\\/]/).filter(Boolean);
+  for (const seg of rel) {
+    current = join(current, seg);
+    if (existsSync(current)) {
+      const { lstatSync } = require("node:fs");
+      if (lstatSync(current).isSymbolicLink()) throw new Error("export staging path crosses a symlink or junction");
+    }
+  }
+  const { mkdirSync, renameSync, rmSync, writeFileSync } = require("node:fs");
+  const parent = dirname(resolved);
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const tempPath = join(parent, `.public-export-${process.pid}-${Date.now()}.tmp`);
+  try {
+    writeFileSync(tempPath, `${JSON.stringify(rows)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tempPath, resolved);
+  } finally {
+    if (existsSync(tempPath)) rmSync(tempPath, { force: true });
+  }
 }
 
 function parseArgs(args: string[]): BuildOptions {
@@ -186,16 +220,36 @@ function parseArgs(args: string[]): BuildOptions {
     writeBridgePages: false,
     limit: null,
     fromJson: "",
+    exportStagingOut: "",
+  };
+
+  const seenFlags = new Set<string>();
+  const requireValue = (flag: string, idx: number): string => {
+    if (seenFlags.has(flag)) throw new Error(`Duplicate argument: ${flag}`);
+    seenFlags.add(flag);
+    const val = args[idx];
+    if (val === undefined || val === "" || val.startsWith("--")) {
+      throw new Error(`Missing value for ${flag}`);
+    }
+    return val;
   };
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === "--dry-run") options.dryRun = true;
-    else if (arg === "--no-prune") options.prune = false;
-    else if (arg === "--write-bridge-pages") options.writeBridgePages = true;
-    else if (arg === "--account") options.account = args[++i] || DEFAULT_ACCOUNT;
-    else if (arg === "--limit") options.limit = Number.parseInt(args[++i] || "", 10);
-    else if (arg === "--from-json") options.fromJson = args[++i] || "";
+    if (arg === "--dry-run" || arg === "--no-prune" || arg === "--write-bridge-pages") {
+      if (seenFlags.has(arg)) throw new Error(`Duplicate argument: ${arg}`);
+      seenFlags.add(arg);
+      if (arg === "--dry-run") options.dryRun = true;
+      else if (arg === "--no-prune") options.prune = false;
+      else options.writeBridgePages = true;
+    } else if (arg === "--account") options.account = requireValue(arg, ++i);
+    else if (arg === "--limit") {
+      const rawLimit = requireValue(arg, ++i);
+      if (!/^\d+$/.test(rawLimit)) throw new Error("--limit must be a positive integer");
+      options.limit = Number.parseInt(rawLimit, 10);
+    }
+    else if (arg === "--from-json") options.fromJson = requireValue(arg, ++i);
+    else if (arg === "--export-staging-out") options.exportStagingOut = requireValue(arg, ++i);
     else if (arg === "--help" || arg === "-h") {
       printHelp();
       process.exit(0);
@@ -240,40 +294,17 @@ async function fetchRowsFromD1(options: BuildOptions): Promise<D1FranchiseRow[]>
 async function fetchRowsFromD1Http(sql: string, token: string): Promise<D1FranchiseRow[]> {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || DEFAULT_CLOUDFLARE_ACCOUNT_ID;
   const databaseId = process.env.CLOUDFLARE_D1_DATABASE_ID || DEFAULT_D1_DATABASE_ID;
-  let response;
-  try {
-    response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}/query`, {
-      method: "POST",
-      redirect: "manual",
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ sql }),
-    });
-  } catch {
-    throw new Error("D1 HTTP query failed: network error or timeout");
-  }
-  if (!response || response.redirected || response.type === "opaqueredirect") {
-    throw new Error(`D1 HTTP query failed: unexpected redirect (${response?.status ?? "invalid"})`);
-  }
-  let text;
-  try {
-    text = await response.text();
-  } catch {
-    throw new Error("D1 HTTP query failed: response could not be read");
-  }
-  if (typeof text !== "string" || text.length === 0 || Buffer.byteLength(text) > 50 * 1024 * 1024) {
-    throw new Error("D1 HTTP query failed: response is empty or too large");
-  }
-  let payload;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    throw new Error("D1 HTTP query failed: response is not JSON");
-  }
-  return validateD1HttpPayload(payload, { status: response.status, ok: response.ok, redirected: response.redirected });
+  const result = await fetchPublicExportBounded({
+    env: {
+      CLOUDFLARE_ACCOUNT_ID: accountId,
+      CLOUDFLARE_D1_DATABASE_ID: databaseId,
+      CLOUDFLARE_API_TOKEN: token,
+    },
+    sql,
+    fetchImpl: fetch,
+    timeoutMs: FETCH_TIMEOUT_MS,
+  });
+  return validateD1HttpPayload(result.payload, { status: 200, ok: true, redirected: false });
 }
 
 function fetchRowsFromD1Wrangler(sql: string, options: BuildOptions): D1FranchiseRow[] {

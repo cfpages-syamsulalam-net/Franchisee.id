@@ -4,7 +4,21 @@ import {
 } from "./_shared-schemas.js";
 import { DEFAULT_COUNTRY_NAME, countryNameFromDialCode } from "./_country-metadata.js";
 import { SITE_FRANCHISEE_ID } from "./_site-publish-queue.js";
-import { isReservedListingSlug } from "../src/lib/public-listing.js";
+import { isValidListingSlug, PUBLIC_LISTING_PREDICATE } from "../src/lib/public-listing.js";
+import { TypedFormError } from "./_listing-declarations.js";
+import { canonicalDialDestination, sqlCanonicalDialExpr } from "./_phone-dial.js";
+
+const PUBLIC_LISTING_PAYLOAD_FIELDS = [
+  "brand_name", "category", "city_origin", "brand_country", "outlet_type", "target_market",
+  "location_requirement", "min_area_sqm", "min_staff_count", "setup_duration_days", "rent_cost",
+  "fee_license", "fee_capex", "fee_construction", "working_capital_idr", "additional_cost_notes",
+  "total_investment_value", "min_capital", "pkg_name_1", "pkg_price_1", "pkg_desc_1",
+  "estimated_bep_months", "estimated_bep_min_months", "estimated_bep_max_months",
+  "omzet_monthly_idr", "omzet_monthly_min_idr", "omzet_monthly_max_idr", "net_profit_percent",
+  "net_profit_monthly_min_idr", "net_profit_monthly_max_idr", "royalty_percent", "royalty_basis",
+  "short_desc", "full_desc", "support_system", "logo_url", "cover_url", "gallery_urls",
+  "video_url", "proposal_url",
+];
 
 export function franchiseBindValues(data, profileId, publicId, now, investment) {
   return [
@@ -56,13 +70,9 @@ export function franchiseBindValues(data, profileId, publicId, now, investment) 
 }
 
 export function publicListingPayload(data) {
-  const payload = cleanPayload(data);
-  for (const key of [
-    "email_contact", "email", "nib_number", "haki_number", "haki_status",
-    "pic_name", "company_name", "website_url", "instagram_url", "facebook_url",
-    "tiktok_url", "youtube_url", "linkedin_url", "form_type",
-  ]) {
-    delete payload[key];
+  const payload = {};
+  for (const key of PUBLIC_LISTING_PAYLOAD_FIELDS) {
+    if (data && data[key] !== undefined) payload[key] = data[key];
   }
   return payload;
 }
@@ -85,19 +95,41 @@ export async function hasDuplicateFranchisee(db, email, whatsapp) {
   return (result.results || []).some((row) => lowerOrNull(row.email) === lowerOrNull(email) || digitsOnly(row.whatsapp) === cleanWhatsapp);
 }
 
-export async function hasDuplicateFranchisor(db, email, whatsapp, actorUserId = null) {
-  const cleanWhatsapp = digitsOnly(whatsapp);
-  const result = await db
+export async function hasDuplicateFranchisor(db, email, whatsapp, actorUserId = null, countryCode = null) {
+  const cleanEmail = lowerOrNull(email);
+  const canonicalWa = canonicalDialDestination(whatsapp, countryCode || "");
+  const profileDialExpr = sqlCanonicalDialExpr("whatsapp", "country_code");
+  const contactDialExpr = sqlCanonicalDialExpr("whatsapp", "country_code");
+  const profileResult = await db
     .prepare(
-      `SELECT email_contact, whatsapp, user_id FROM franchisor_profiles
-       WHERE (LOWER(COALESCE(email_contact, '')) = LOWER(?) OR whatsapp = ?)
+      `SELECT email_contact, whatsapp, country_code, user_id FROM franchisor_profiles
+       WHERE (LOWER(COALESCE(email_contact, '')) = LOWER(?)
+              OR (? IS NOT NULL AND (${profileDialExpr}) = ?))
          AND COALESCE(user_id, '') <> COALESCE(?, '')
        LIMIT 20`,
     )
-    .bind(lowerOrNull(email), normalizeWhatsapp(whatsapp), actorUserId)
+    .bind(cleanEmail, canonicalWa, canonicalWa, actorUserId)
     .all();
-
-  return (result.results || []).some((row) => lowerOrNull(row.email_contact) === lowerOrNull(email) || digitsOnly(row.whatsapp) === cleanWhatsapp);
+  if ((profileResult.results || []).some((row) => (
+    (cleanEmail && lowerOrNull(row.email_contact) === cleanEmail)
+    || (canonicalWa && canonicalDialDestination(row.whatsapp, row.country_code || "") === canonicalWa)
+  ))) {
+    return true;
+  }
+  const listingContactResult = await db
+    .prepare(
+      `SELECT email_contact, whatsapp, country_code, owner_user_id FROM listing_contacts
+       WHERE (LOWER(COALESCE(email_contact, '')) = LOWER(?)
+              OR (? IS NOT NULL AND (${contactDialExpr}) = ?))
+         AND COALESCE(owner_user_id, '') <> COALESCE(?, '')
+       LIMIT 20`,
+    )
+    .bind(cleanEmail, canonicalWa, canonicalWa, actorUserId)
+    .all();
+  return (listingContactResult.results || []).some((row) => (
+    (cleanEmail && lowerOrNull(row.email_contact) === cleanEmail)
+    || (canonicalWa && canonicalDialDestination(row.whatsapp, row.country_code || "") === canonicalWa)
+  ));
 }
 
 export async function sha256Hex(value) {
@@ -112,14 +144,17 @@ export async function findExistingBrands(db, brandName) {
   const result = await db.prepare(`
     SELECT f.brand_name, f.category, f.city_origin, f.source_sheet, f.status,
            f.id, f.owner_user_id, f.legacy_row_id, f.verification_tier,
-           p.slug AS public_slug, fp.pic_name, COALESCE(NULLIF(TRIM(fp.whatsapp), ''), f.phone) AS public_phone,
+           p.slug AS public_slug,
+           CASE WHEN lc.franchise_id IS NOT NULL THEN lc.pic_name ELSE fp.pic_name END AS pic_name,
+           COALESCE(NULLIF(TRIM(CASE WHEN lc.franchise_id IS NOT NULL THEN lc.whatsapp ELSE fp.whatsapp END), ''), f.phone) AS public_phone,
            EXISTS (SELECT 1 FROM franchise_claims c WHERE c.franchise_id = f.id AND c.status = 'pending') AS claim_pending,
            EXISTS (SELECT 1 FROM franchise_claims c WHERE c.franchise_id = f.id
                    AND c.claimant_user_id = f.owner_user_id AND c.status = 'approved') AS claim_approved
     FROM franchises f
     LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id
-      AND p.site_id = ? AND p.publication_status = 'published'
+      AND p.site_id = ? AND ${PUBLIC_LISTING_PREDICATE}
     LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
+    LEFT JOIN listing_contacts lc ON lc.franchise_id = f.id AND lc.owner_user_id = f.owner_user_id
     WHERE LOWER(TRIM(f.brand_name)) = LOWER(?)
       AND NOT (f.status = 'archived' AND EXISTS (
         SELECT 1 FROM franchise_submission_reviews r WHERE r.franchise_id = f.id AND r.status = 'rejected'
@@ -158,17 +193,31 @@ export async function findClaimSource(db, data) {
   ).bind(data.unclaimed_id, data.unclaimed_id, normalizeText(data.brand_name)).first();
 }
 
+const MAX_SLUG_LENGTH = 200;
+const MAX_SLUG_ATTEMPTS = 100;
+
 export async function uniqueSlug(db, brandName, fallbackId) {
-  const base = slugify(brandName) || `brand-${fallbackId.toLowerCase()}`;
+  const fallback = `brand-${String(fallbackId || "").toLowerCase()}`;
+  let base = slugify(brandName) || fallback;
+  if (base.length > MAX_SLUG_LENGTH) base = base.slice(0, MAX_SLUG_LENGTH).replace(/-+$/g, "") || fallback;
   let candidate = base;
   let suffix = 2;
 
-  while (isReservedListingSlug(candidate) || (await slugExists(db, candidate))) {
-    candidate = `${base}-${suffix}`;
+  for (let attempt = 0; attempt < MAX_SLUG_ATTEMPTS; attempt += 1) {
+    if (candidate.length <= MAX_SLUG_LENGTH && isValidListingSlug(candidate) && !(await slugExists(db, candidate))) {
+      return candidate;
+    }
+    const tail = `-${suffix}`;
+    const trimmed = base.slice(0, MAX_SLUG_LENGTH - tail.length).replace(/-+$/g, "");
+    candidate = `${trimmed}${tail}`;
     suffix += 1;
   }
-
-  return candidate;
+  throw new TypedFormError(
+    "SLUG_UNAVAILABLE",
+    409,
+    "Alamat halaman usaha tidak dapat dibuat dari nama ini. Coba nama brand yang lain.",
+    "brand_name",
+  );
 }
 
 async function slugExists(db, slug) {
@@ -182,6 +231,25 @@ async function slugExists(db, slug) {
     .bind(slug, slug)
     .first();
   return Boolean(row);
+}
+
+export function insertListingContactStatement(db, franchiseId, ownerUserId, normalized, guardSql, guardParams) {
+  return db
+    .prepare(
+      `INSERT INTO listing_contacts (
+        franchise_id, owner_user_id, company_name, pic_name, email_contact, country_code, whatsapp,
+        website_url, instagram_url, facebook_url, tiktok_url, youtube_url, linkedin_url
+      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE ${guardSql}`,
+    )
+    .bind(
+      franchiseId, ownerUserId,
+      textOrNull(normalized.company_name), textOrNull(normalized.pic_name), lowerOrNull(normalized.email_contact),
+      textOrNull(normalized.country_code), normalizeWhatsapp(normalized.whatsapp),
+      textOrNull(normalized.website_url), textOrNull(normalized.instagram_url), textOrNull(normalized.facebook_url),
+      textOrNull(normalized.tiktok_url), textOrNull(normalized.youtube_url), textOrNull(normalized.linkedin_url),
+      ...guardParams,
+    );
 }
 
 export function legacySourceStatement(db, source, legacyId, normalizedKey, targetTable, targetId, payload) {

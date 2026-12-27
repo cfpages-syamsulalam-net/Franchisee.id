@@ -1,6 +1,7 @@
 // /functions/get-franchises.js
 import { GetFranchisesQuerySchema } from "./_shared-schemas.js";
 import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-listing.js";
+import { listingDescriptionForDisplay, renderDisclosureJson } from "../src/lib/listing-disclosure.js";
 
 export async function onRequestGet({ request, env }) {
   try {
@@ -65,7 +66,7 @@ export async function onRequestGet({ request, env }) {
       },
       {
         headers: {
-          "Cache-Control": "public, max-age=3600",
+          "Cache-Control": "no-store",
           "Access-Control-Allow-Origin": "*",
         },
       }
@@ -116,6 +117,8 @@ async function getFranchiseRowsFromD1(db, query) {
       p.slug AS site_slug,
       p.canonical_url,
       p.publication_status,
+      CASE WHEN ld.attempt_id IS NOT NULL AND lda.id IS NOT NULL AND ld.authority = 1 AND ld.truth = 1 THEN 1 ELSE 0 END AS listing_declared,
+      CASE WHEN ld.attempt_id IS NOT NULL AND lda.id IS NOT NULL AND ld.authority = 1 AND ld.truth = 1 THEN ld.stpw_number ELSE NULL END AS stpw_number,
       (
         SELECT MIN(COALESCE(fp.min_capital_idr, fp.price_idr))
         FROM franchise_packages fp
@@ -125,6 +128,8 @@ async function getFranchiseRowsFromD1(db, query) {
       ) AS package_min_idr
     FROM franchise_site_publications p
     JOIN franchises f ON f.id = p.franchise_id
+    LEFT JOIN listing_declarations ld ON ld.franchise_id = f.id AND ld.site_id = p.site_id AND ld.user_id = f.owner_user_id
+    LEFT JOIN franchisor_submission_attempts lda ON lda.id = ld.attempt_id AND lda.kind = 'brand' AND lda.status = 'approved' AND lda.franchise_id = f.id AND lda.user_id = ld.user_id
     WHERE ${where.join(" AND ")}
     ORDER BY
       CASE f.verification_tier
@@ -157,13 +162,22 @@ function mapD1FranchiseRow(row) {
     label: row.label,
     status: row.source_sheet === "UNCLAIMED" ? "UNCLAIMED" : (row.status || "").toString().toUpperCase(),
     verification_tier: row.verification_tier,
-    is_verified: row.verification_tier === "verified" || row.verification_tier === "premium" ? "TRUE" : "FALSE",
+    is_verified: "FALSE",
+    listing_declared: Number(row.listing_declared || 0) === 1,
+    stpw_number: row.stpw_number ?? null,
+    disclosure: renderDisclosureJson({
+      listing_declared: row.listing_declared,
+      stpw_number: row.stpw_number,
+      verification_tier: row.verification_tier,
+      source_sheet: row.source_sheet,
+      status: row.status,
+    }),
     min_capital: formatIdr(minCapital),
     min_investment_idr: row.min_investment_idr,
     max_investment_idr: row.max_investment_idr,
     total_investment_idr: row.total_investment_idr,
-    full_desc: row.full_desc,
-    short_desc: row.short_desc,
+    full_desc: listingDescriptionForDisplay(row, row.full_desc, row.brand_name) || null,
+    short_desc: listingDescriptionForDisplay(row, row.short_desc, row.brand_name) || null,
     company_name: row.brand_name,
     phone: row.phone,
     office_address: row.office_address,

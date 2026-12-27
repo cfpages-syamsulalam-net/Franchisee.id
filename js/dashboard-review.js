@@ -41,6 +41,7 @@
       renderRoleCopy();
       // Review panels render independently so one failed tab cannot hide them.
       try { renderBrandSubmissions(data.pending_brand_submissions || {}); } catch (error) { reportPanelError(options.brandSubmissionRows, error); }
+      try { renderListingReports(data.listing_reports || {}); } catch (error) { reportPanelError(options.listingReportRows, error); }
       try { renderClaims(data.pending_claims || {}); } catch (error) { reportPanelError(options.claimRows, error); }
       try { renderQuality(data.data_quality || []); } catch (error) { reportPanelError(options.qualityRows, error); }
       try { renderListingOptions(data.editable_listings || []); } catch (error) { reportPanelError(options.listingSelect, error); }
@@ -56,13 +57,20 @@
 
     function normalizeReviewPayload(payload, key) {
       if (Array.isArray(payload)) {
-        return { summary: { pending_count: payload.length, oldest_age_minutes: null }, pending: payload, history: [], next_cursor: null };
+        return { summary: { pending_count: payload.length, oldest_age_minutes: null }, pending: payload, history: [], next_cursor: null, exceptions: { count: 0, items: [], next_cursor: null } };
       }
       return {
         summary: (payload && payload.summary) || { pending_count: 0, oldest_age_minutes: null },
         pending: (payload && Array.isArray(payload[key])) ? payload[key] : [],
         history: (payload && Array.isArray(payload.history)) ? payload.history : [],
         next_cursor: payload && payload.next_cursor ? payload.next_cursor : null,
+        exceptions: (payload && payload.exceptions && typeof payload.exceptions === "object")
+          ? {
+            count: Number(payload.exceptions.count || 0),
+            items: Array.isArray(payload.exceptions.items) ? payload.exceptions.items : [],
+            next_cursor: payload.exceptions.next_cursor || null,
+          }
+          : { count: 0, items: [], next_cursor: null },
       };
     }
 
@@ -145,20 +153,38 @@
       var rows = review.pending || [];
       var history = review.history || [];
       var summary = review.summary || {};
+      var exceptionsMeta = review.exceptions || { count: 0, items: [], next_cursor: null };
+      var exceptions = Array.isArray(exceptionsMeta.items) ? exceptionsMeta.items : [];
+      var exceptionCount = Number(exceptionsMeta.count || exceptions.length || 0);
+      var exceptionNext = exceptionsMeta.next_cursor
+        ? '<button type="button" class="dash-pill-action" data-exception-next="' + utils.escapeAttr(exceptionsMeta.next_cursor) + '">Muat pengecualian berikutnya</button>'
+        : '';
+      var exceptionHtml = exceptions.length
+        ? '<li class="dash-review-history"><strong>Pengecualian (tidak bisa diputuskan di antrean)</strong>' + exceptions.map(function (item) {
+          var itemId = item.id || item.review_id || "";
+          var reasonText = item.reason_label || item.reason || "exception";
+          return '<span>' + utils.escapeHtml(item.brand_name || item.franchise_id) + ' · ' + utils.escapeHtml(reasonText) + ' · ' + utils.escapeHtml(itemId) + '</span>';
+        }).join('') + exceptionNext + '</li>'
+        : '';
       var summaryHtml = '<li class="dash-review-summary"><strong>' + Number(summary.pending_count || 0).toLocaleString("id-ID") + ' menunggu review</strong>' +
-        '<span>Terlama: ' + utils.escapeHtml(formatAge(summary.oldest_age_minutes)) + ' (' + utils.escapeHtml(summary.oldest_pending_at || "-") + ')</span></li>';
+        '<span>Terlama: ' + utils.escapeHtml(formatAge(summary.oldest_age_minutes)) + ' (' + utils.escapeHtml(summary.oldest_pending_at || "-") + ')</span>' +
+        (exceptionCount > 0 ? '<span>Pengecualian: ' + exceptionCount + '</span>' : '') + '</li>';
       if (!rows.length) {
-        options.brandSubmissionRows.innerHTML = summaryHtml + '<li><strong>Tidak ada pendaftaran menunggu review</strong></li>' + renderBrandHistory(history);
+        options.brandSubmissionRows.innerHTML = summaryHtml + '<li><strong>Tidak ada pendaftaran menunggu review</strong></li>' + exceptionHtml + renderBrandHistory(history);
         bindBrandActions();
         return;
       }
       var pendingHtml = rows.map(function (row) {
         var tools = [];
         if (isAdmin() && row.status === "pending") {
-          tools.push(utils.renderActionButton({ label: "Setujui brand", icon: "fas fa-check", tone: "success", attrs: {
-            "data-review-brand": "", "data-review-id": row.id, "data-decision": "approve",
-            "data-review-version": row.version || ""
-          } }));
+          if (Number(row.has_declaration || 0) === 1) {
+            tools.push(utils.renderActionButton({ label: "Setujui brand", icon: "fas fa-check", tone: "success", attrs: {
+              "data-review-brand": "", "data-review-id": row.id, "data-decision": "approve",
+              "data-review-version": row.version || ""
+            } }));
+          } else {
+            tools.push('<span class="dash-pill-action" data-declaration-pending>Menunggu pernyataan pemohon</span>');
+          }
           tools.push(utils.renderActionButton({ label: "Tolak brand", icon: "fas fa-times", tone: "danger", attrs: {
             "data-review-brand": "", "data-review-id": row.id, "data-decision": "reject",
             "data-review-version": row.version || ""
@@ -193,8 +219,167 @@
       var next = review.next_cursor
         ? '<li><button type="button" class="dash-pill-action" data-brand-next="' + utils.escapeAttr(review.next_cursor) + '">Muat pendaftaran berikutnya</button></li>'
         : '';
-      options.brandSubmissionRows.innerHTML = summaryHtml + pendingHtml + next + renderBrandHistory(history);
+      options.brandSubmissionRows.innerHTML = summaryHtml + pendingHtml + next + exceptionHtml + renderBrandHistory(history);
       bindBrandActions();
+    }
+
+    function renderListingReports(payload) {
+      if (!options.listingReportRows) return;
+      var summary = (payload && payload.summary) || {};
+      if (options.listingReportCount) {
+        options.listingReportCount.textContent = String(Number(summary.pending_count || 0));
+      }
+      if (options.listingHoldCount) {
+        options.listingHoldCount.textContent = String(Number(summary.hold_count || 0));
+      }
+      if (!isAdmin()) {
+        options.listingReportRows.innerHTML = '<li><span>Hanya admin yang dapat melihat laporan penawaran.</span></li>';
+        if (options.listingHoldRows) options.listingHoldRows.innerHTML = '<li><span>Hanya admin yang dapat melihat penahanan aktif.</span></li>';
+        return;
+      }
+      renderListingReportRows(payload);
+      renderListingHolds(payload);
+      bindListingReportActions();
+    }
+
+    function renderListingReportRows(payload) {
+      if (!options.listingReportRows) return;
+      var rows = (payload && Array.isArray(payload.pending)) ? payload.pending : [];
+      var history = (payload && Array.isArray(payload.history)) ? payload.history : [];
+      var reasonLabels = {
+        merek_tanpa_izin: "Merek digunakan tanpa izin",
+        informasi_menyesatkan: "Informasi menyesatkan",
+        lainnya: "Lainnya"
+      };
+      var rowsHtml = rows.length
+        ? rows.map(function (row) {
+          var held = Number(row.held || 0) === 1;
+          var tools = [];
+          var reportAttrs = {
+            "data-report-id": row.id,
+            "data-report-publication-id": row.publication_id || "",
+            "data-report-slug": row.slug || "",
+            "data-report-status": row.publication_status || ""
+          };
+          if (row.publication_status === "published" && !held) {
+            tools.push(utils.renderActionButton({ label: "Sembunyikan penawaran", icon: "fas fa-eye-slash", tone: "danger", attrs: Object.assign({ "data-report-action": "hide" }, reportAttrs) }));
+          }
+          tools.push(utils.renderActionButton({ label: "Tutup laporan", icon: "fas fa-check", tone: "warning", attrs: Object.assign({ "data-report-action": "dismiss" }, reportAttrs) }));
+          var heldCopy = held ? '<span><strong>Disembunyikan dari direktori.</strong></span>' : '';
+          return '<li data-report-row="' + utils.escapeAttr(row.id) + '">' +
+            '<strong>' + utils.escapeHtml(row.brand_name || row.franchise_id) + '</strong>' +
+            '<span>Alasan: ' + utils.escapeHtml(reasonLabels[row.reason] || row.reason) + '</span>' +
+            '<span>Penjelasan: ' + utils.escapeHtml(row.detail || "") + '</span>' +
+            '<span>Halaman: /peluang-usaha/' + utils.escapeHtml(row.slug || "") + ' · status ' + utils.escapeHtml(row.publication_status || "") + '</span>' +
+            heldCopy +
+            utils.renderActionToolbar(tools, "Laporan penawaran") +
+            '</li>';
+        }).join("")
+        : '<li><strong>Tidak ada laporan penawaran terbuka</strong></li>';
+      var next = payload && payload.next_cursor
+        ? '<li><button type="button" class="dash-pill-action" data-report-next="' + utils.escapeAttr(payload.next_cursor) + '">Muat laporan berikutnya</button></li>'
+        : '';
+      var historyHtml = history.length ? '<li class="dash-review-history"><strong>Laporan selesai</strong>' + history.map(function (row) {
+        return '<span>' + utils.escapeHtml(row.brand_name || row.franchise_id) + ' · ' + utils.escapeHtml(row.reason || "") + ' · ' + utils.escapeHtml(row.handled_at || "") + '</span>';
+      }).join('') + '</li>' : '';
+      options.listingReportRows.innerHTML = rowsHtml + next + historyHtml;
+    }
+
+    function renderListingHolds(payload) {
+      if (!options.listingHoldRows) return;
+      var holds = (payload && Array.isArray(payload.holds)) ? payload.holds : [];
+      if (!holds.length) {
+        options.listingHoldRows.innerHTML = '<li><strong>Tidak ada penahanan aktif</strong></li>';
+        return;
+      }
+      var holdsHtml = holds.map(function (row) {
+        var delivery = row.delivery_message || "Penghapusan halaman sedang diproses.";
+        var attrs = {
+          "data-restore-hold": row.publication_id,
+          "data-restore-slug": row.slug || "",
+          "data-restore-status": row.publication_status || "hidden",
+          "data-restore-report-id": row.report_id || ""
+        };
+        var tools = [utils.renderActionButton({ label: "Tampilkan kembali", icon: "fas fa-eye", tone: "success", attrs: attrs })];
+        return '<li data-hold-row="' + utils.escapeAttr(row.publication_id) + '">' +
+          '<strong>' + utils.escapeHtml(row.brand_name || row.franchise_id) + '</strong>' +
+          '<span>Publikasi: ' + utils.escapeHtml(row.publication_id) + '</span>' +
+          '<span>Laporan penyebab: ' + utils.escapeHtml(row.report_id || "-") + '</span>' +
+          '<span>Halaman: /peluang-usaha/' + utils.escapeHtml(row.slug || "") + ' · status ' + utils.escapeHtml(row.publication_status || "") + '</span>' +
+          '<span><strong>' + utils.escapeHtml(delivery) + '</strong></span>' +
+          utils.renderActionToolbar(tools, "Penahanan aktif") +
+          '</li>';
+      }).join("");
+      var next = payload && payload.next_hold_cursor
+        ? '<li><button type="button" class="dash-pill-action" data-hold-next="' + utils.escapeAttr(payload.next_hold_cursor) + '">Muat penahanan berikutnya</button></li>'
+        : '';
+      options.listingHoldRows.innerHTML = holdsHtml + next;
+    }
+
+    function bindListingReportActions() {
+      var containers = [options.listingReportRows, options.listingHoldRows].filter(Boolean);
+      containers.forEach(function (container) {
+        container.querySelectorAll("[data-report-action]").forEach(function (button) {
+          button.addEventListener("click", function () { resolveListingReport(button); });
+        });
+        container.querySelectorAll("[data-restore-hold]").forEach(function (button) {
+          button.addEventListener("click", function () { restoreModeratedListing(button); });
+        });
+        container.querySelectorAll("[data-report-next]").forEach(function (button) {
+          button.addEventListener("click", function () {
+            if (options.loadMoreReports) options.loadMoreReports(button.getAttribute("data-report-next"));
+          });
+        });
+        container.querySelectorAll("[data-hold-next]").forEach(function (button) {
+          button.addEventListener("click", function () {
+            if (options.loadMoreHolds) options.loadMoreHolds(button.getAttribute("data-hold-next"));
+          });
+        });
+      });
+    }
+
+    async function resolveListingReport(button) {
+      try {
+        button.disabled = true;
+        var decision = button.getAttribute("data-report-action");
+        if (decision === "hide") {
+          var confirmed = window.confirm("Sembunyikan penawaran ini dari direktori sekarang? Halaman publik akan dihapus setelah penerbitan berikutnya.");
+          if (!confirmed) { button.disabled = false; return; }
+        }
+        var payload = await options.postDashboardAction({
+          action: "resolve_listing_report",
+          report_id: button.getAttribute("data-report-id"),
+          publication_id: button.getAttribute("data-report-publication-id"),
+          slug: button.getAttribute("data-report-slug"),
+          expected_publication_status: button.getAttribute("data-report-status"),
+          decision: decision
+        });
+        if (payload && payload.message && options.setStatus) options.setStatus(payload.message, false);
+        await options.reloadDashboard();
+      } catch (error) {
+        button.disabled = false;
+        options.setStatus(error.message, true);
+      }
+    }
+
+    async function restoreModeratedListing(button) {
+      try {
+        button.disabled = true;
+        var confirmed = window.confirm("Tampilkan kembali penawaran ini di direktori?");
+        if (!confirmed) { button.disabled = false; return; }
+        var payload = await options.postDashboardAction({
+          action: "restore_moderated_listing",
+          publication_id: button.getAttribute("data-restore-hold"),
+          slug: button.getAttribute("data-restore-slug"),
+          expected_publication_status: button.getAttribute("data-restore-status") || "hidden",
+          expected_report_id: button.getAttribute("data-restore-report-id") || ""
+        });
+        if (payload && payload.message && options.setStatus) options.setStatus(payload.message, false);
+        await options.reloadDashboard();
+      } catch (error) {
+        button.disabled = false;
+        options.setStatus(error.message, true);
+      }
     }
 
     function renderBrandHistory(history) {
@@ -218,6 +403,11 @@
       options.brandSubmissionRows.querySelectorAll("[data-brand-next]").forEach(function (button) {
         button.addEventListener("click", function () {
           if (options.loadMoreBrands) options.loadMoreBrands(button.getAttribute("data-brand-next"));
+        });
+      });
+      options.brandSubmissionRows.querySelectorAll("[data-exception-next]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          if (options.loadMoreExceptions) options.loadMoreExceptions(button.getAttribute("data-exception-next"));
         });
       });
     }
@@ -608,10 +798,17 @@
       var fields = Object.keys(suggestedValue || {});
       if (!fields.length) return '<span class="dash-muted">Tidak ada field.</span>';
       var evidenceByField = extractOcrEvidence(oldValue);
+      var isProfileReview = row && row.field_name === "franchisor_profile";
       return '<div class="dash-field-diff">' + fields.map(function (fieldName) {
         var field = getFieldDef(fieldName);
+        var isUnchangedPairMember = isProfileReview
+          && (fieldName === "profile_country_code" || fieldName === "profile_whatsapp")
+          && Object.prototype.hasOwnProperty.call(oldValue || {}, fieldName)
+          && ((oldValue[fieldName] === undefined ? null : oldValue[fieldName]) === (suggestedValue[fieldName] === undefined ? null : suggestedValue[fieldName]));
         var fieldChoice = isAdmin()
-          ? '<label class="dash-review-field-choice"><input type="checkbox" data-review-field-select data-suggestion-id="' + utils.escapeAttr(row.id) + '" value="' + utils.escapeAttr(fieldName) + '" checked><span>Approve field ini</span></label>'
+          ? (isUnchangedPairMember
+            ? '<span class="dash-muted">Tidak berubah (mengikuti pasangan)</span>'
+            : '<label class="dash-review-field-choice"><input type="checkbox" data-review-field-select data-suggestion-id="' + utils.escapeAttr(row.id) + '" value="' + utils.escapeAttr(fieldName) + '" checked><span>Approve field ini</span></label>')
           : "";
         return '<div class="dash-field-diff-row">' +
           '<div class="dash-field-diff-head"><strong><i class="fas fa-tag" aria-hidden="true"></i>' + utils.escapeHtml(field.label || fieldName) + '</strong>' + fieldChoice + '</div>' +
@@ -860,11 +1057,8 @@
           expected_version: button.getAttribute("data-review-version") || ""
         };
         if (action === "request") {
-          var defaultText = "Untuk memverifikasi kepemilikan merek Anda, kami memerlukan bukti hubungan dengan pemilik merek: surat lisensi atau surat kuasa, atau sertifikat merek atas nama Anda atau perusahaan Anda. Tanpa dokumen ini, kepemilikan merek belum dapat kami nyatakan terverifikasi. Kirimkan dokumen tersebut melalui email ke email@franchisee.id atau melalui halaman Kontak di /kontak-kami.";
-          var notice = window.prompt("Teks pemberitahuan bukti merek untuk pemohon (boleh diedit, maksimal 2000 karakter):", defaultText);
-          if (notice === null) { button.disabled = false; return; }
-          if (!notice.trim()) { button.disabled = false; options.setStatus("Teks pemberitahuan bukti merek wajib diisi.", true); return; }
-          payload.notice = notice.trim();
+          var confirmed = window.confirm("Tandai pengajuan ini dengan pengingat bukti merek? Pemohon melihat teks panduan tetap: \"Penawaran Anda bisa tayang tanpa bukti merek. Unggah bukti untuk mendapatkan tanda bahwa kepemilikan merek sudah diperiksa.\"");
+          if (!confirmed) { button.disabled = false; return; }
         }
         await options.postDashboardAction(payload);
         await options.reloadDashboard();

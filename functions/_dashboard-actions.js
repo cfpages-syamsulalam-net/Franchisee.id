@@ -10,7 +10,12 @@ import { SITE_ID, EDIT_FIELD_NAME, sanitizeChanges, updateListingStatement } fro
 import { getListingSnapshot, hasAutoApproval } from "./_dashboard-queries.js";
 import { auditStatement, assertAdmin, isAdmin, jsonResponse, parseJson, randomId } from "./_dashboard-utils.js";
 import { manualLocationSummary, manualLocationWriteStatements } from "./_location-writes.js";
-import { OWNER_REVIEW_REASON, reviewedProfileStatements } from "./_profile-owner-review.js";
+import {
+  INVALID_WHATSAPP_PAIR_MESSAGE,
+  OWNER_REVIEW_REASON,
+  buildOwnerProfileApprovalPlan,
+  prepareReviewedProfile,
+} from "./_profile-owner-review.js";
 import { refreshDashboardQualityChecks } from "./_quality-checks.js";
 import { fanoutSiteRebuildStatements, getPublishedSiteIdsForFranchise, siteRebuildStatements } from "./_site-publish-queue.js";
 import { createPremiumNotification, queueNotificationEmail, recordPremiumEvent, updatePremiumSettings } from "./_premium-ops.js";
@@ -220,14 +225,32 @@ export async function handleReviewEditSuggestion(db, auth, data) {
   if (approved && requestedFields && !requestedFields.length) {
     return jsonResponse({ success: false, error: "NO_FIELDS_SELECTED", message: "Pilih minimal satu field untuk disetujui." }, { status: 400 });
   }
+  const isProfileSuggestion = suggestion.field_name === "franchisor_profile";
   const suggestedChanges = parseJson(suggestion.suggested_value, {});
-  const selectedSuggestedChanges = requestedFields
-    ? Object.fromEntries(requestedFields.filter((field) => Object.prototype.hasOwnProperty.call(suggestedChanges, field)).map((field) => [field, suggestedChanges[field]]))
-    : suggestedChanges;
+  const previousListing = parseJson(suggestion.old_value, {});
+  let profilePlan = null;
+  if (approved && isProfileSuggestion) {
+    profilePlan = buildOwnerProfileApprovalPlan(previousListing, suggestedChanges, requestedFields);
+    if (!profilePlan.ok) {
+      if (profilePlan.stale) {
+        return jsonResponse({ success: false, error: profilePlan.error || "PROFILE_REVIEW_STALE", message: profilePlan.message }, { status: 409 });
+      }
+      return jsonResponse({
+        success: false,
+        error: profilePlan.error || "VALIDATION_ERROR",
+        ...(profilePlan.field ? { field: profilePlan.field } : {}),
+        message: profilePlan.message || INVALID_WHATSAPP_PAIR_MESSAGE,
+      }, { status: profilePlan.status || 400 });
+    }
+  }
+  const selectedSuggestedChanges = profilePlan
+    ? Object.fromEntries(profilePlan.decisionFields.map((field) => [field, suggestedChanges[field]]))
+    : (requestedFields
+      ? Object.fromEntries(requestedFields.filter((field) => Object.prototype.hasOwnProperty.call(suggestedChanges, field)).map((field) => [field, suggestedChanges[field]]))
+      : suggestedChanges);
   if (approved && !Object.keys(selectedSuggestedChanges).length) {
     return jsonResponse({ success: false, error: "NO_VALID_FIELDS_SELECTED", message: "Field yang dipilih tidak ada di suggestion ini." }, { status: 400 });
   }
-  const previousListing = parseJson(suggestion.old_value, {});
   if (approved && suggestion.reason === OWNER_REVIEW_REASON && suggestion.field_name === EDIT_FIELD_NAME) {
     const current = await getListingSnapshot(db, suggestion.franchise_id);
     if (!current || current.owner_user_id !== suggestion.suggested_by_user_id ||
@@ -236,9 +259,11 @@ export async function handleReviewEditSuggestion(db, auth, data) {
         message: 'Data listing berubah sejak usulan diajukan. Tolak usulan lama dan minta pengajuan baru.' }, { status: 409 });
     }
   }
-  const skippedFields = requestedFields
-    ? Object.keys(suggestedChanges).filter((field) => !Object.prototype.hasOwnProperty.call(selectedSuggestedChanges, field))
-    : [];
+  const skippedFields = profilePlan
+    ? profilePlan.skippedFields
+    : (requestedFields
+      ? Object.keys(suggestedChanges).filter((field) => !Object.prototype.hasOwnProperty.call(selectedSuggestedChanges, field))
+      : []);
   if (approved && suggestion.reason === OWNER_REVIEW_REASON && !String(data.notes || '').trim()) {
     return jsonResponse({ success: false, error: 'REVIEW_EVIDENCE_REQUIRED',
       message: 'Catat dasar pemeriksaan pemilik dan perubahan sebelum menyetujui.' }, { status: 400 });
@@ -249,12 +274,11 @@ export async function handleReviewEditSuggestion(db, auth, data) {
     approved && skippedFields.length ? `Skipped fields: ${skippedFields.join(", ")}.` : "",
   ].filter(Boolean).join(" ");
   const token = decisionToken();
-  const isProfileSuggestion = suggestion.field_name === "franchisor_profile";
   const changes = approved && !isProfileSuggestion ? sanitizeChanges(selectedSuggestedChanges) : null;
   if (approved && !isProfileSuggestion && (!changes || Object.keys(changes).length === 0)) {
     return jsonResponse({ success: false, error: "NO_VALID_FIELDS_SELECTED", message: "Field yang dipilih tidak ada di suggestion ini." }, { status: 400 });
   }
-  const selectedFields = approved ? Object.keys(isProfileSuggestion ? selectedSuggestedChanges : changes || {}) : [];
+  const selectedFields = approved ? (profilePlan ? profilePlan.decisionFields : Object.keys(changes || {})) : [];
   const suggestionUpdate = db
     .prepare(
       `UPDATE listing_edit_suggestions
@@ -317,20 +341,43 @@ export async function handleReviewEditSuggestion(db, auth, data) {
   let invariantParams = [];
 
   if (approved && isProfileSuggestion) {
-    const profileStatements = await reviewedProfileStatements(db, suggestion, selectedSuggestedChanges, auth.id, { token });
-    if (!profileStatements) return jsonResponse({ success: false, error: 'PROFILE_REVIEW_STALE', message: 'Data pemilik sudah berubah. Tolak usulan lama dan minta pengajuan baru.' }, { status: 409 });
-    statements.push(...profileStatements);
-    const profileChecks = selectedFields.map((field) => `fp.${field.slice(8)} IS ?`).join(" AND ");
-    invariant = `EXISTS (SELECT 1 FROM listing_edit_suggestions s WHERE s.id IS ? AND s.status IS ? AND s.decision_token IS ? AND s.reviewed_by_user_id IS ?)
-      AND EXISTS (SELECT 1 FROM franchisor_profiles fp JOIN franchises f ON f.franchisor_profile_id = fp.id
-            WHERE f.id = ? AND f.owner_user_id IS ? AND ${profileChecks})
-      AND EXISTS (SELECT 1 FROM audit_events a WHERE a.entity_type = 'franchisor_profiles' AND a.action IS ? AND json_extract(a.metadata, '$.decision_token') IS ?)`;
-    invariantParams = [
-      suggestion.id, status, token, auth.id,
-      suggestion.franchise_id, suggestion.suggested_by_user_id,
-      ...selectedFields.map((field) => nullish(selectedSuggestedChanges[field])),
-      "dashboard.profile.review_applied", token,
+    const preparedProfile = await prepareReviewedProfile(db, suggestion, selectedSuggestedChanges, auth.id, { token }, profilePlan);
+    if (!preparedProfile) return jsonResponse({ success: false, error: 'PROFILE_REVIEW_STALE', message: 'Data pemilik sudah berubah. Tolak usulan lama dan minta pengajuan baru.' }, { status: 409 });
+    if (preparedProfile.invalid) return jsonResponse({ success: false, error: 'VALIDATION_ERROR', field: preparedProfile.field, message: preparedProfile.message }, { status: 400 });
+    if (preparedProfile.conflict) return jsonResponse({ success: false, error: 'DUPLICATE_ENTRY', message: 'Email atau Nomor WhatsApp ini sudah terdaftar sebelumnya.' }, { status: 409 });
+    statements.push(...preparedProfile.statements);
+    const { hasListingContact, phoneDecision } = preparedProfile;
+    const contactEntries = Object.entries(profilePlan.expectedContact);
+    const sharedEntries = Object.entries(profilePlan.expectedShared);
+    const allEntries = profilePlan.writeChanges;
+    const invariantClauses = [
+      "EXISTS (SELECT 1 FROM listing_edit_suggestions s WHERE s.id IS ? AND s.status IS ? AND s.decision_token IS ? AND s.reviewed_by_user_id IS ?)",
     ];
+    const invariantBinds = [suggestion.id, status, token, auth.id];
+    if (hasListingContact) {
+      if (contactEntries.length) {
+        const lcChecks = contactEntries.map(([col]) => `lc.${col} IS ?`).join(" AND ");
+        invariantClauses.push(`EXISTS (SELECT 1 FROM listing_contacts lc WHERE lc.franchise_id = ? AND lc.owner_user_id IS ? AND ${lcChecks})`);
+        invariantBinds.push(suggestion.franchise_id, suggestion.suggested_by_user_id, ...contactEntries.map(([, val]) => nullish(val)));
+      }
+      if (phoneDecision) {
+        invariantClauses.push(`EXISTS (SELECT 1 FROM franchises f WHERE f.id = ? AND f.owner_user_id IS ? AND f.phone IS ?)`);
+        invariantBinds.push(suggestion.franchise_id, suggestion.suggested_by_user_id, phoneDecision.after);
+      }
+      if (sharedEntries.length) {
+        const fpChecks = sharedEntries.map(([col]) => `fp.${col} IS ?`).join(" AND ");
+        invariantClauses.push(`EXISTS (SELECT 1 FROM franchisor_profiles fp JOIN franchises f ON f.franchisor_profile_id = fp.id WHERE f.id = ? AND f.owner_user_id IS ? AND ${fpChecks})`);
+        invariantBinds.push(suggestion.franchise_id, suggestion.suggested_by_user_id, ...sharedEntries.map(([, val]) => nullish(val)));
+      }
+    } else if (allEntries.length) {
+      const profileChecks = allEntries.map(([col]) => `fp.${col} IS ?`).join(" AND ");
+      invariantClauses.push(`EXISTS (SELECT 1 FROM franchisor_profiles fp JOIN franchises f ON f.franchisor_profile_id = fp.id WHERE f.id = ? AND f.owner_user_id IS ? AND ${profileChecks})`);
+      invariantBinds.push(suggestion.franchise_id, suggestion.suggested_by_user_id, ...allEntries.map(([, val]) => nullish(val)));
+    }
+    invariantClauses.push(`EXISTS (SELECT 1 FROM audit_events a WHERE a.entity_type = 'franchisor_profiles' AND a.action IS ? AND json_extract(a.metadata, '$.decision_token') IS ?)`);
+    invariantBinds.push("dashboard.profile.review_applied", token);
+    invariant = invariantClauses.join("\n      AND ");
+    invariantParams = invariantBinds;
   } else if (approved) {
     const fields = Object.keys(changes);
     const targetSiteIds = await getPublishedSiteIdsForFranchise(db, suggestion.franchise_id, SITE_ID);
@@ -465,6 +512,27 @@ export async function handleReviewBrandSubmission(db, auth, data) {
   }
   if (approved && review.publication_status !== "draft") {
     return jsonResponse({ success: false, error: "BRAND_REVIEW_CONFLICT" }, { status: 409 });
+  }
+  if (approved) {
+    const declaration = await db
+      .prepare(
+        `SELECT 1 FROM listing_declarations
+         WHERE franchise_id = ? AND site_id = ? AND authority = 1 AND truth = 1
+           AND EXISTS (SELECT 1 FROM franchisor_submission_attempts a WHERE a.id = listing_declarations.attempt_id AND a.kind = 'brand' AND a.status = 'approved')
+         LIMIT 1`,
+      )
+      .bind(review.franchise_id, SITE_ID)
+      .first();
+    if (!declaration) {
+      return jsonResponse(
+        {
+          success: false,
+          error: "DECLARATIONS_REQUIRED",
+          message: "Menunggu pernyataan pemohon. Listing hanya bisa diterbitkan setelah pemohon mengisi kedua pernyataan.",
+        },
+        { status: 409 },
+      );
+    }
   }
   if (!approved && !["draft", "hidden"].includes(review.publication_status)) {
     return jsonResponse({ success: false, error: "BRAND_REVIEW_CONFLICT" }, { status: 409 });
@@ -603,12 +671,8 @@ export async function handleReviewBrandSubmission(db, auth, data) {
 
 export async function handleRequestTrademarkProof(db, auth, data) {
   assertAdmin(auth);
-  let notice;
-  try {
-    notice = normalizeTrademarkNotice(data.notice === undefined || data.notice === "" ? DEFAULT_TRADEMARK_NOTICE : data.notice);
-  } catch {
-    return jsonResponse({ success: false, error: "TRADEMARK_NOTICE_INVALID", message: "Teks pemberitahuan bukti merek tidak valid atau terlalu panjang." }, { status: 400 });
-  }
+  // The applicant-facing notice is fixed guidance. Custom text is no longer accepted.
+  const notice = DEFAULT_TRADEMARK_NOTICE;
   const review = await readBrandReview(db, data.review_id);
   if (!review) return jsonResponse({ success: false, error: "BRAND_REVIEW_NOT_FOUND" }, { status: 404 });
   if (review.status !== "pending") {
@@ -954,6 +1018,274 @@ export async function handleUpdatePublication(db, auth, data) {
   return jsonResponse({ success: true, publication_status: data.publication_status });
 }
 
+export async function handleResolveListingReport(db, auth, data) {
+  assertAdmin(auth);
+  const report = await db
+    .prepare(
+      `SELECT r.id, r.site_id, r.franchise_id, r.publication_id, r.reason, r.handled_at, r.created_at,
+              p.slug, p.publication_status
+       FROM listing_reports r
+       JOIN franchise_site_publications p ON p.id = r.publication_id AND p.site_id = r.site_id
+       JOIN franchises f ON f.id = r.franchise_id
+       WHERE r.id = ? AND r.site_id = ?
+       LIMIT 1`,
+    )
+    .bind(data.report_id, SITE_ID)
+    .first();
+  if (!report) return jsonResponse({ success: false, error: "REPORT_NOT_FOUND" }, { status: 404 });
+  if (report.handled_at) return jsonResponse({ success: false, error: "REPORT_ALREADY_HANDLED", message: "Laporan ini sudah ditangani." }, { status: 409 });
+  if (
+    data.publication_id !== report.publication_id
+    || data.slug !== report.slug
+    || data.expected_publication_status !== report.publication_status
+  ) {
+    return jsonResponse({ success: false, error: "REPORT_CONFLICT", message: "Penawaran atau laporan berubah. Muat ulang antrean." }, { status: 409 });
+  }
+
+  const operationToken = decisionToken();
+  const commitToken = decisionToken();
+  if (data.decision === "dismiss") {
+    const reportDone = `EXISTS (SELECT 1 FROM listing_reports r WHERE r.id IS ? AND r.site_id IS ? AND r.handled_at IS NOT NULL AND r.handled_by IS ? AND r.operation_token IS ?)`;
+    const done = `${reportDone}
+      AND EXISTS (SELECT 1 FROM audit_events ae WHERE ae.entity_type = 'listing_reports' AND ae.entity_id IS ? AND ae.action = 'dashboard.listing_report.dismissed' AND ae.actor_user_id IS ? AND json_extract(ae.metadata, '$.operation_token') IS ?)`;
+    const doneParams = [report.id, SITE_ID, auth.id, operationToken, report.id, auth.id, operationToken];
+    const statements = [
+      db
+        .prepare(
+          `UPDATE listing_reports
+           SET handled_at = CURRENT_TIMESTAMP, handled_by = ?, operation_token = ?
+           WHERE id = ? AND site_id = ? AND publication_id IS ? AND handled_at IS NULL
+             AND ${adminActorPredicate("actor")}`,
+        )
+        .bind(auth.id, operationToken, report.id, SITE_ID, report.publication_id, auth.id),
+      guardedAuditStatement(
+        db,
+        reportDone,
+        [report.id, SITE_ID, auth.id, operationToken],
+        "dashboard.listing_report.dismissed",
+        "listing_reports",
+        report.id,
+        { report_id: report.id, publication_id: report.publication_id, franchise_id: report.franchise_id, site_id: SITE_ID, operation_token: operationToken },
+        auth.id,
+      ),
+      ...commitGuardStatements(db, commitToken, done, doneParams),
+    ];
+    try {
+      const result = await db.batch(statements);
+      if (result[0]?.meta?.changes !== 1) {
+        return jsonResponse({ success: false, error: "REPORT_ALREADY_HANDLED", message: "Laporan ini sudah ditangani." }, { status: 409 });
+      }
+    } catch (error) {
+      if (/review_commit_guards|CHECK constraint/.test(String(error))) {
+        return jsonResponse({ success: false, error: "REPORT_CONFLICT", message: "Laporan berubah. Muat ulang antrean." }, { status: 409 });
+      }
+      throw error;
+    }
+    return jsonResponse({ success: true, status: "dismissed", message: "Laporan ditutup tanpa perubahan penawaran." });
+  }
+
+  if (report.publication_status !== "published") {
+    return jsonResponse({ success: false, error: "REPORT_CONFLICT", message: "Penawaran atau laporan berubah. Muat ulang antrean." }, { status: 409 });
+  }
+  const reportDone = `EXISTS (SELECT 1 FROM listing_reports r WHERE r.id IS ? AND r.site_id IS ? AND r.handled_at IS NOT NULL AND r.handled_by IS ? AND r.operation_token IS ?)`;
+  const reportDoneParams = [report.id, SITE_ID, auth.id, operationToken];
+  const done = `${reportDone}
+    AND EXISTS (SELECT 1 FROM franchise_site_publications p WHERE p.id IS ? AND p.site_id IS ? AND p.franchise_id IS ? AND p.publication_status = 'hidden' AND p.slug IS ?)
+    AND EXISTS (SELECT 1 FROM listing_moderation_holds mh WHERE mh.publication_id IS ? AND mh.site_id IS ? AND mh.cleared_at IS NULL AND mh.created_by IS ? AND mh.operation_token IS ?)
+    AND EXISTS (SELECT 1 FROM audit_events ae WHERE ae.entity_type = 'listing_reports' AND ae.entity_id IS ? AND ae.action = 'dashboard.listing_report.hidden' AND ae.actor_user_id IS ? AND json_extract(ae.metadata, '$.operation_token') IS ?)
+    AND EXISTS (SELECT 1 FROM site_rebuild_requests sr WHERE sr.site_id = ? AND sr.franchise_id IS ? AND sr.reason = 'moderation_listing_hidden' AND sr.entity_id IS ? AND sr.status IN ('pending', 'failed_retryable') AND json_extract(sr.metadata, '$.operation_token') IS ?)`;
+  const doneParams = [
+    ...reportDoneParams,
+    report.publication_id, SITE_ID, report.franchise_id, report.slug,
+    report.publication_id, SITE_ID, auth.id, operationToken,
+    report.id, auth.id, operationToken,
+    SITE_ID, report.franchise_id, report.publication_id, operationToken,
+  ];
+  const statements = [
+    db
+      .prepare(
+        `UPDATE listing_reports
+         SET handled_at = CURRENT_TIMESTAMP, handled_by = ?, operation_token = ?
+         WHERE id = ? AND site_id = ? AND publication_id IS ? AND handled_at IS NULL
+           AND ${adminActorPredicate("actor")}`,
+      )
+      .bind(auth.id, operationToken, report.id, SITE_ID, report.publication_id, auth.id),
+    db
+      .prepare(
+        `UPDATE franchise_site_publications
+         SET publication_status = 'hidden', updated_at = CURRENT_TIMESTAMP
+         WHERE id = ? AND site_id = ? AND franchise_id = ? AND publication_status IS ? AND slug IS ?
+           AND ${adminActorPredicate("actor")}
+           AND EXISTS (SELECT 1 FROM listing_reports r WHERE r.id = ? AND r.site_id = ? AND r.operation_token IS ? AND r.handled_at IS NOT NULL)`,
+      )
+      .bind(report.publication_id, SITE_ID, report.franchise_id, report.publication_status, report.slug, auth.id, report.id, SITE_ID, operationToken),
+    db
+      .prepare(
+        `INSERT INTO listing_moderation_holds (
+           publication_id, site_id, franchise_id, report_id, reason, created_by, created_at, cleared_at, cleared_by, operation_token
+         ) SELECT ?, ?, ?, ?, 'reported_listing_hidden', ?, CURRENT_TIMESTAMP, NULL, NULL, ?
+           WHERE EXISTS (SELECT 1 FROM franchise_site_publications p WHERE p.id = ? AND p.site_id = ? AND p.publication_status = 'hidden')
+             AND EXISTS (SELECT 1 FROM listing_reports r WHERE r.id = ? AND r.site_id = ? AND r.operation_token IS ?)
+         ON CONFLICT(publication_id) DO UPDATE SET
+           site_id = excluded.site_id,
+           franchise_id = excluded.franchise_id,
+           report_id = excluded.report_id,
+           reason = excluded.reason,
+           created_by = excluded.created_by,
+           created_at = CURRENT_TIMESTAMP,
+           cleared_at = NULL,
+           cleared_by = NULL,
+           operation_token = excluded.operation_token`,
+      )
+      .bind(
+        report.publication_id, SITE_ID, report.franchise_id, report.id, auth.id, operationToken,
+        report.publication_id, SITE_ID, report.id, SITE_ID, operationToken,
+      ),
+    guardedAuditStatement(
+      db,
+      `${reportDone} AND EXISTS (SELECT 1 FROM listing_moderation_holds mh WHERE mh.publication_id = ? AND mh.cleared_at IS NULL AND mh.operation_token IS ?)`,
+      [...reportDoneParams, report.publication_id, operationToken],
+      "dashboard.listing_report.hidden",
+      "listing_reports",
+      report.id,
+      { report_id: report.id, publication_id: report.publication_id, franchise_id: report.franchise_id, site_id: SITE_ID, operation_token: operationToken },
+      auth.id,
+    ),
+    ...siteRebuildStatements(db, {
+      siteId: SITE_ID,
+      franchiseId: report.franchise_id,
+      reason: "moderation_listing_hidden",
+      entityType: "franchise_site_publications",
+      entityId: report.publication_id,
+      actorUserId: auth.id,
+      source: "dashboard",
+      metadata: { publication_id: report.publication_id, franchise_id: report.franchise_id, report_id: report.id, slug: report.slug, operation_token: operationToken },
+      guardSql: `${reportDone} AND EXISTS (SELECT 1 FROM listing_moderation_holds mh WHERE mh.publication_id = ? AND mh.cleared_at IS NULL AND mh.operation_token IS ?)`,
+      guardParams: [...reportDoneParams, report.publication_id, operationToken],
+    }),
+    ...commitGuardStatements(db, commitToken, done, doneParams),
+  ];
+  try {
+    const result = await db.batch(statements);
+    if (result[0]?.meta?.changes !== 1 || result[1]?.meta?.changes !== 1) {
+      return jsonResponse({ success: false, error: "REPORT_CONFLICT", message: "Penawaran atau laporan berubah. Muat ulang antrean." }, { status: 409 });
+    }
+  } catch (error) {
+    if (/review_commit_guards|CHECK constraint|moderation_hold/.test(String(error))) {
+      return jsonResponse({ success: false, error: "REPORT_CONFLICT", message: "Penawaran atau laporan berubah. Muat ulang antrean." }, { status: 409 });
+    }
+    throw error;
+  }
+  return jsonResponse({
+    success: true,
+    status: "hidden",
+    publication_status: "hidden",
+    message: "Disembunyikan dari direktori. Penghapusan halaman sedang diproses.",
+  });
+}
+
+export async function handleRestoreModeratedListing(db, auth, data) {
+  assertAdmin(auth);
+  const HOLD_CHANGED_MESSAGE = "Penahanan sudah berubah. Muat ulang daftar laporan.";
+  if (typeof data.expected_report_id !== "string" || !data.expected_report_id.trim()) {
+    return jsonResponse({ success: false, error: "HOLD_CONFLICT", message: HOLD_CHANGED_MESSAGE }, { status: 409 });
+  }
+  const hold = await db
+    .prepare(
+      `SELECT mh.publication_id, mh.site_id, mh.franchise_id, mh.report_id, mh.operation_token AS hide_operation_token,
+              p.slug, p.publication_status
+       FROM listing_moderation_holds mh
+       JOIN franchise_site_publications p ON p.id = mh.publication_id AND p.site_id = mh.site_id
+       WHERE mh.publication_id = ? AND mh.site_id = ? AND mh.report_id IS ? AND mh.cleared_at IS NULL
+       LIMIT 1`,
+    )
+    .bind(data.publication_id, SITE_ID, data.expected_report_id)
+    .first();
+  if (!hold) {
+    const existing = await db
+      .prepare("SELECT publication_id, report_id FROM listing_moderation_holds WHERE publication_id = ? AND site_id = ? AND cleared_at IS NULL LIMIT 1")
+      .bind(data.publication_id, SITE_ID)
+      .first();
+    if (existing) {
+      return jsonResponse({ success: false, error: "HOLD_CONFLICT", message: HOLD_CHANGED_MESSAGE }, { status: 409 });
+    }
+    return jsonResponse({ success: false, error: "HOLD_NOT_FOUND", message: HOLD_CHANGED_MESSAGE }, { status: 404 });
+  }
+  if (data.slug !== hold.slug || data.expected_publication_status !== hold.publication_status || data.expected_report_id !== hold.report_id) {
+    return jsonResponse({ success: false, error: "HOLD_CONFLICT", message: HOLD_CHANGED_MESSAGE }, { status: 409 });
+  }
+  const operationToken = decisionToken();
+  const commitToken = decisionToken();
+  const holdDone = `EXISTS (SELECT 1 FROM listing_moderation_holds mh WHERE mh.publication_id IS ? AND mh.site_id IS ? AND mh.report_id IS ? AND mh.cleared_at IS NOT NULL AND mh.cleared_by IS ? AND mh.operation_token IS ?)`;
+  const holdDoneParams = [hold.publication_id, SITE_ID, hold.report_id, auth.id, operationToken];
+  const done = `${holdDone}
+    AND EXISTS (SELECT 1 FROM franchise_site_publications p WHERE p.id IS ? AND p.site_id IS ? AND p.franchise_id IS ? AND p.publication_status = 'published' AND p.slug IS ?)
+    AND EXISTS (SELECT 1 FROM audit_events ae WHERE ae.entity_type = 'franchise_site_publications' AND ae.entity_id IS ? AND ae.action = 'dashboard.moderation_hold.clear' AND ae.actor_user_id IS ? AND json_extract(ae.metadata, '$.operation_token') IS ?)
+    AND EXISTS (SELECT 1 FROM site_rebuild_requests sr WHERE sr.site_id = ? AND sr.franchise_id IS ? AND sr.reason = 'moderation_listing_restored' AND sr.entity_id IS ? AND sr.status IN ('pending', 'failed_retryable') AND json_extract(sr.metadata, '$.operation_token') IS ?)`;
+  const doneParams = [
+    ...holdDoneParams,
+    hold.publication_id, SITE_ID, hold.franchise_id, hold.slug,
+    hold.publication_id, auth.id, operationToken,
+    SITE_ID, hold.franchise_id, hold.publication_id, operationToken,
+  ];
+  const statements = [
+    db
+      .prepare(
+        `UPDATE listing_moderation_holds
+         SET cleared_at = CURRENT_TIMESTAMP, cleared_by = ?, operation_token = ?
+         WHERE publication_id = ? AND site_id = ? AND report_id IS ? AND cleared_at IS NULL
+           AND EXISTS (SELECT 1 FROM franchise_site_publications p WHERE p.id = ? AND p.site_id = ? AND p.publication_status IS ? AND p.slug IS ?)
+           AND ${adminActorPredicate("actor")}`,
+      )
+      .bind(auth.id, operationToken, hold.publication_id, SITE_ID, hold.report_id, hold.publication_id, SITE_ID, hold.publication_status, hold.slug, auth.id),
+    db
+      .prepare(
+        `UPDATE franchise_site_publications
+         SET publication_status = 'published', updated_at = CURRENT_TIMESTAMP
+         WHERE id = ? AND site_id = ? AND franchise_id = ? AND publication_status IS ? AND slug IS ?
+           AND EXISTS (SELECT 1 FROM franchises f WHERE f.id = franchise_site_publications.franchise_id AND f.status IN ('unclaimed', 'free', 'verified', 'premium'))
+           AND NOT EXISTS (SELECT 1 FROM franchise_submission_reviews sr WHERE sr.franchise_id = franchise_site_publications.franchise_id AND sr.status <> 'approved')
+           AND EXISTS (SELECT 1 FROM listing_moderation_holds mh WHERE mh.publication_id = franchise_site_publications.id AND mh.report_id IS ? AND mh.cleared_at IS NOT NULL AND mh.cleared_by = ? AND mh.operation_token IS ?)`,
+      )
+      .bind(hold.publication_id, SITE_ID, hold.franchise_id, hold.publication_status, hold.slug, hold.report_id, auth.id, operationToken),
+    guardedAuditStatement(
+      db,
+      holdDone,
+      holdDoneParams,
+      "dashboard.moderation_hold.clear",
+      "franchise_site_publications",
+      hold.publication_id,
+      { publication_id: hold.publication_id, franchise_id: hold.franchise_id, report_id: hold.report_id, site_id: SITE_ID, operation_token: operationToken },
+      auth.id,
+    ),
+    ...siteRebuildStatements(db, {
+      siteId: SITE_ID,
+      franchiseId: hold.franchise_id,
+      reason: "moderation_listing_restored",
+      entityType: "franchise_site_publications",
+      entityId: hold.publication_id,
+      actorUserId: auth.id,
+      source: "dashboard",
+      metadata: { publication_id: hold.publication_id, franchise_id: hold.franchise_id, report_id: hold.report_id, slug: hold.slug, operation_token: operationToken },
+      guardSql: holdDone,
+      guardParams: holdDoneParams,
+    }),
+    ...commitGuardStatements(db, commitToken, done, doneParams),
+  ];
+  try {
+    const result = await db.batch(statements);
+    if (result[0]?.meta?.changes !== 1 || result[1]?.meta?.changes !== 1) {
+      return jsonResponse({ success: false, error: "HOLD_CONFLICT", message: HOLD_CHANGED_MESSAGE }, { status: 409 });
+    }
+  } catch (error) {
+    if (/review_commit_guards|CHECK constraint|moderation_hold/.test(String(error))) {
+      return jsonResponse({ success: false, error: "HOLD_CONFLICT", message: HOLD_CHANGED_MESSAGE }, { status: 409 });
+    }
+    throw error;
+  }
+  return jsonResponse({ success: true, message: "Penawaran ditampilkan kembali di direktori." });
+}
+
 export async function handleUpdateListingLocations(db, auth, data) {
   assertAdmin(auth);
   const listing = await db
@@ -1210,7 +1542,11 @@ export async function handleReviewPremiumPayment(db, auth, data) {
            SET publication_status = 'published',
                first_published_at = CASE WHEN first_published_at IS NULL THEN CURRENT_TIMESTAMP ELSE first_published_at END,
                updated_at = CURRENT_TIMESTAMP
-           WHERE franchise_id = ? AND site_id IN (${premiumSitePlaceholders})`,
+           WHERE franchise_id = ? AND site_id IN (${premiumSitePlaceholders})
+             AND NOT EXISTS (
+               SELECT 1 FROM listing_moderation_holds mh
+               WHERE mh.publication_id = franchise_site_publications.id AND mh.cleared_at IS NULL
+             )`,
         )
         .bind(confirmation.franchise_id, ...PREMIUM_NETWORK_SITE_IDS),
       auditStatement(db, "premium.subscription.activate", "franchise_subscriptions", subscriptionId, {

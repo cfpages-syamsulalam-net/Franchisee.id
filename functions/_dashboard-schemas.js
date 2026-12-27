@@ -120,6 +120,23 @@ const ListingLocationSchema = z.object({
   location_type: z.enum(["head_office", "outlet", "available_area", "origin"]).default("available_area"),
 });
 
+const ResolveListingReportSchema = z.object({
+  action: z.literal("resolve_listing_report"),
+  report_id: z.string().trim().min(1).max(120),
+  publication_id: z.string().trim().min(1).max(120),
+  slug: z.string().trim().min(1).max(200),
+  expected_publication_status: z.enum(["published", "hidden", "draft"]),
+  decision: z.enum(["hide", "dismiss"]),
+});
+
+const RestoreModeratedListingSchema = z.object({
+  action: z.literal("restore_moderated_listing"),
+  publication_id: z.string().trim().min(1).max(120),
+  slug: z.string().trim().min(1).max(200),
+  expected_publication_status: z.enum(["hidden", "published"]),
+  expected_report_id: z.string().trim().min(1).max(120),
+}).strict();
+
 const UpdateListingLocationsSchema = z.object({
   action: z.literal("update_listing_locations"),
   franchise_id: z.string().trim().min(1),
@@ -187,6 +204,8 @@ export const DashboardActionSchema = z.discriminatedUnion("action", [
   ClearTrademarkProofSchema,
   RefreshQualityChecksSchema,
   UpdatePublicationSchema,
+  ResolveListingReportSchema,
+  RestoreModeratedListingSchema,
   UpdateListingLocationsSchema,
   ReviewPremiumPaymentSchema,
   UpdatePaymentMethodSchema,

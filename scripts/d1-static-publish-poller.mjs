@@ -1,8 +1,23 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PUBLIC_LISTING_PREDICATE, RESERVED_LISTING_SLUGS } from '../src/lib/public-predicate.mjs';
+import { buildListingSql, listingProjectionDigest } from '../src/lib/listing-build-projection.mjs';
+import {
+  ORDINARY_D1_MAX_BYTES,
+  PUBLIC_EXPORT_MAX_BYTES,
+  PUBLIC_EXPORT_MAX_ROWS,
+  fetchD1QueryBounded,
+  fetchPublicExportBounded,
+  readStreamBytesBounded,
+} from './d1-public-export.mjs';
+
+const POLLER_SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT_DIR = path.resolve(POLLER_SCRIPT_DIR, '..');
+const RENDER_EXPECTED_SCRIPT = path.join(POLLER_SCRIPT_DIR, 'render-expected-distribution.ts');
+const RENDER_TIMEOUT_MS = 120000;
 
 const REPOS = {
   'cfpages-syamsulalam-net/Franchisee.id': {
@@ -32,7 +47,7 @@ const MAX_SNAPSHOT_BYTES = 200000;
 const MAX_RECEIPT_BYTES = 1000000;
 const MAX_MANIFEST_FILES = 5000;
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 384 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 15000;
 const RECEIPT_KEYS = [
   'schema_version', 'attempt_id', 'site_id', 'mode', 'target_ref', 'snapshot_digest',
@@ -198,62 +213,17 @@ function safeFailureDetail(error) {
 }
 
 export async function d1Request(env, sql, params = [], fetchImpl = fetch) {
-  if (!isRecord(env)) throw new PollerError('D1 configuration is required');
-  if (typeof env.CLOUDFLARE_ACCOUNT_ID !== 'string' || !/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID)) {
-    throw new PollerError('invalid Cloudflare account');
-  }
-  if (typeof env.CLOUDFLARE_D1_DATABASE_ID !== 'string' || !/^[a-f0-9-]{36}$/i.test(env.CLOUDFLARE_D1_DATABASE_ID)) {
-    throw new PollerError('invalid D1 database');
-  }
-  if (typeof env.CLOUDFLARE_API_TOKEN !== 'string' || env.CLOUDFLARE_API_TOKEN.length < 8 || hasControl(env.CLOUDFLARE_API_TOKEN) || /\s/.test(env.CLOUDFLARE_API_TOKEN)) {
-    throw new PollerError('invalid Cloudflare API token');
-  }
-  if (typeof fetchImpl !== 'function') throw new PollerError('fetch implementation is required');
-  if (typeof sql !== 'string' || !sql.trim() || !Array.isArray(params) || params.length > 200) throw new PollerError('invalid D1 request');
-  const timeoutMs = requestTimeoutMs(env);
-  let response;
-  try {
-    response = await fetchImpl(d1Endpoint(env), {
-      method: 'POST',
-      redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: {
-        authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ sql, params }),
-    });
-  } catch {
-    throw new PollerError('D1 request failed (network)');
-  }
-  if (!response || response.status !== 200 || response.ok !== true || response.redirected || response.type === 'opaqueredirect') {
-    throw new PollerError(`D1 request failed (${response?.status ?? 'invalid'})`);
-  }
-  let text;
-  try {
-    text = await response.text();
-  } catch {
-    throw new PollerError('D1 response could not be read');
-  }
-  if (typeof text !== 'string' || text.length === 0 || Buffer.byteLength(text) > 2 * 1024 * 1024) {
-    throw new PollerError('D1 response is invalid or too large');
-  }
-  let payload;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    throw new PollerError('D1 response is not JSON');
-  }
-  if (!isRecord(payload) || payload.success !== true || !Array.isArray(payload.result) || payload.result.length !== 1) {
-    throw new PollerError('D1 response envelope is invalid');
-  }
-  const first = payload.result[0];
-  if (!isRecord(first) || first.success !== true || !Array.isArray(first.results) || !isRecord(first.meta)) {
-    throw new PollerError('D1 statement response is invalid');
-  }
-  const changes = first.meta.changes;
-  if (!Number.isSafeInteger(changes) || changes < 0) throw new PollerError('D1 mutation metadata is invalid');
-  return { rows: first.results, changes, meta: first.meta };
+  const result = await fetchD1QueryBounded({
+    env,
+    sql,
+    params,
+    fetchImpl,
+    timeoutMs: requestTimeoutMs(env),
+    maxBytes: ORDINARY_D1_MAX_BYTES,
+    label: 'D1 response',
+    errorFactory: (message) => new PollerError(message),
+  });
+  return { rows: result.rows, changes: result.changes, meta: result.meta };
 }
 
 export async function queryD1(env, sql, params = [], fetchImpl = fetch) {
@@ -423,6 +393,11 @@ function normalizeAttemptRow(row, cfg) {
   parseTimestamp(row.verified_at, 'attempt verified');
   parseTimestamp(row.failed_at, 'attempt failed');
   validateDateOnly(row.reservation_date, 'attempt reservation date');
+  if (row.source_revision !== undefined && row.source_revision !== null && row.source_revision !== '') {
+    if (typeof row.source_revision !== 'string' || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(row.source_revision)) {
+      throw new PollerError('publish attempt source revision is invalid');
+    }
+  }
   return {
     id: row.id,
     siteId: row.site_id,
@@ -435,6 +410,7 @@ function normalizeAttemptRow(row, cfg) {
     bypassInterval: row.bypass_interval === 1,
     targetRef: row.target_ref,
     source: row.source,
+    sourceRevision: row.source_revision ?? null,
     reservedAt: row.reserved_at ?? null,
     reservationDate: row.reservation_date ?? null,
     dispatchedAt: row.dispatched_at ?? null,
@@ -448,7 +424,7 @@ function normalizeAttemptRow(row, cfg) {
 }
 
 const ATTEMPT_COLUMNS = `id, site_id, mode, status, snapshot_digest, snapshot_json, request_count,
-  bypass_interval, target_ref, source, reserved_at, reservation_date, dispatched_at,
+  bypass_interval, target_ref, source, source_revision, reserved_at, reservation_date, dispatched_at,
   verified_at, failed_at, last_error, receipt_digest, created_at, updated_at`;
 
 async function readActiveAttempt(env, cfg, fetchImpl) {
@@ -563,12 +539,14 @@ function normalizeRoute(value, label) {
     }
     if (/%(?:2e|2f|5c)/i.test(segment)) throw new PollerError(`invalid ${label}`);
   }
-  if (!trailing && !/\.html?$/i.test(inner)) throw new PollerError(`invalid ${label}`);
   return value;
 }
 
 function routeArtifactPath(route) {
-  return route.endsWith('/') ? `${route.slice(1)}index.html` : route.slice(1);
+  if (route.endsWith('/')) return `${route.slice(1)}index.html`;
+  const raw = route.slice(1);
+  if (raw === '404.html' || raw.endsWith('.html')) return raw;
+  return `${raw}.html`;
 }
 
 function normalizeRoutes(value, label, { allowEmpty = false } = {}) {
@@ -683,14 +661,25 @@ export function validateReceipt(receipt, expected, { template = false } = {}) {
 }
 
 function expectedFromAttempt(attempt, cfg) {
+  if (typeof attempt.sourceRevision !== 'string' || !attempt.sourceRevision) {
+    throw new PollerError('publish attempt has no pinned source revision');
+  }
   return {
     attemptId: attempt.id,
     siteId: cfg.siteId,
     mode: attempt.mode,
     targetRef: cfg.targetRef,
     snapshotDigest: attempt.snapshotDigest,
-    sourceRevision: cfg.sourceRevision,
+    sourceRevision: attempt.sourceRevision,
   };
+}
+
+async function readResponseBytesBounded(response, limit) {
+  try {
+    return await readStreamBytesBounded(response, limit, 'published artifact');
+  } catch (error) {
+    throw new PollerError(error instanceof Error ? error.message : 'published artifact could not be read');
+  }
 }
 
 async function readResponseText(response, limit) {
@@ -700,30 +689,55 @@ async function readResponseText(response, limit) {
   return text;
 }
 
-async function fetchProductionReceipt(env, cfg, attempt, expected, fetchImpl) {
-  const base = publicBaseUrl(env);
-  const url = new URL('/publish-receipt.json', `${base}/`);
-  url.searchParams.set('attempt', attempt.id);
-  url.searchParams.set('snapshot', attempt.snapshotDigest);
-  let response;
+function verificationTimeoutMs(env) {
+  const raw = env?.PUBLISH_VERIFY_TIMEOUT_MS;
+  if (raw === undefined || raw === '') return 10 * 60 * 1000;
+  if (typeof raw !== 'string' || !/^\d{2,7}$/.test(raw)) throw new PollerError('invalid publish verification timeout');
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 5000 || value > 60 * 60 * 1000) throw new PollerError('invalid publish verification timeout');
+  return value;
+}
+
+async function fetchBounded(env, fetchImpl, url, deadlineMs, label) {
+  const remaining = deadlineMs - Date.now();
+  if (remaining <= 0) throw new PollerError('public verification deadline exceeded');
+  const timeoutMs = Math.max(1, Math.min(requestTimeoutMs(env), remaining));
   try {
-    response = await fetchImpl(url.href, {
+    return await fetchImpl(url, {
       method: 'GET',
       redirect: 'manual',
       cache: 'no-store',
-      signal: AbortSignal.timeout(requestTimeoutMs(env)),
-      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { accept: '*/*' },
     });
   } catch {
-    throw new PollerError('publication receipt could not be fetched');
+    throw new PollerError(label + ' could not be fetched');
   }
+}
+
+async function fetchProductionReceipt(env, cfg, attempt, expected, fetchImpl) {
+  const base = publicBaseUrl(env);
+  const deadlineMs = Date.now() + verificationTimeoutMs(env);
+  const url = new URL('/publish-receipt.json', `${base}/`);
+  url.searchParams.set('attempt', attempt.id);
+  url.searchParams.set('snapshot', attempt.snapshotDigest);
+  const response = await fetchBounded(env, fetchImpl, url.href, deadlineMs, 'publication receipt');
   if (!response || response.status !== 200 || response.ok !== true || response.redirected || response.type === 'opaqueredirect') {
     throw new PollerError(`publication receipt is unavailable (${response?.status ?? 'invalid'})`);
   }
+  const declaredReceiptLength = response.headers?.get?.('content-length');
+  if (declaredReceiptLength !== null && declaredReceiptLength !== undefined) {
+    const parsedLength = Number(declaredReceiptLength);
+    if (!Number.isSafeInteger(parsedLength) || parsedLength < 0 || parsedLength > MAX_RECEIPT_BYTES) {
+      throw new PollerError('publication receipt exceeds size limit');
+    }
+  }
   let text;
   try {
-    text = await readResponseText(response, MAX_RECEIPT_BYTES);
-  } catch {
+    const bytes = await readResponseBytesBounded(response, MAX_RECEIPT_BYTES);
+    text = bytes.toString('utf8');
+  } catch (error) {
+    if (error instanceof PollerError) throw error;
     throw new PollerError('publication receipt could not be read');
   }
   let receipt;
@@ -733,54 +747,63 @@ async function fetchProductionReceipt(env, cfg, attempt, expected, fetchImpl) {
     throw new PollerError('publication receipt is not JSON');
   }
   const normalized = validateReceipt(receipt, expected);
-  let verifiedBytes = 0;
-  for (const entry of normalized.manifest) {
-    const artifactUrl = new URL(`/${entry.path}`, `${base}/`);
-    artifactUrl.searchParams.set('attempt', attempt.id);
-    artifactUrl.searchParams.set('sha256', entry.sha256.slice(0, 16));
-    let artifactResponse;
-    try {
-      artifactResponse = await fetchImpl(artifactUrl.href, {
-        method: 'GET',
-        redirect: 'manual',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(requestTimeoutMs(env)),
-        headers: { accept: '*/*' },
-      });
-    } catch {
-      throw new PollerError('published artifact could not be fetched');
-    }
-    if (!artifactResponse || artifactResponse.status !== 200 || artifactResponse.ok !== true || artifactResponse.redirected || artifactResponse.type === 'opaqueredirect') {
-      throw new PollerError(`published artifact is unavailable (${artifactResponse?.status ?? 'invalid'})`);
-    }
-    let bytes;
-    try {
-      const declaredLength = artifactResponse.headers?.get?.('content-length');
-      if (declaredLength !== null && declaredLength !== undefined && Number(declaredLength) !== entry.size) {
-        throw new PollerError('published artifact size does not match');
-      }
-      bytes = Buffer.from(await artifactResponse.arrayBuffer());
-    } catch (error) {
-      if (error instanceof PollerError) throw error;
-      throw new PollerError('published artifact could not be read');
-    }
-    if (bytes.length !== entry.size || sha256(bytes) !== entry.sha256) throw new PollerError('published artifact digest does not match');
-    verifiedBytes += bytes.length;
-    if (verifiedBytes > MAX_TOTAL_BYTES) throw new PollerError('published artifact set exceeds limits');
+  const byArtifact = new Map(normalized.manifest.map((entry) => [entry.path, entry]));
+  const jobs = [];
+  for (const route of normalized.routes) {
+    const artifact = routeArtifactPath(route);
+    const entry = byArtifact.get(artifact);
+    if (!entry) throw new PollerError('declared route has no manifest entry');
+    jobs.push({ urlPath: route, entry });
   }
+  for (const entry of normalized.manifest) {
+    if (/\.html?$/i.test(entry.path)) continue;
+    jobs.push({ urlPath: `/${entry.path}`, entry });
+  }
+  let nextIndex = 0;
+  let verifiedBytes = 0;
+  const worker = async () => {
+    while (true) {
+      if (Date.now() > deadlineMs) throw new PollerError('public verification deadline exceeded');
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= jobs.length) return;
+      const job = jobs[index];
+      const artifactUrl = new URL(job.urlPath, `${base}/`);
+      const artifactResponse = await fetchBounded(env, fetchImpl, artifactUrl.href, deadlineMs, 'published artifact');
+      if (!artifactResponse || artifactResponse.status !== 200 || artifactResponse.ok !== true || artifactResponse.redirected || artifactResponse.type === 'opaqueredirect') {
+        throw new PollerError(`published artifact is unavailable (${artifactResponse?.status ?? 'invalid'})`);
+      }
+      const declaredLength = artifactResponse.headers?.get?.('content-length');
+      if (declaredLength !== null && declaredLength !== undefined) {
+        const parsedLength = Number(declaredLength);
+        if (!Number.isSafeInteger(parsedLength) || parsedLength < 0 || parsedLength > MAX_FILE_BYTES) {
+          throw new PollerError('published artifact exceeds size limit');
+        }
+      }
+      let bytes;
+      try {
+        bytes = await readResponseBytesBounded(artifactResponse, MAX_FILE_BYTES);
+      } catch (error) {
+        if (error instanceof PollerError) throw error;
+        throw new PollerError('published artifact could not be read');
+      }
+      if (bytes.length > MAX_FILE_BYTES) throw new PollerError('published artifact exceeds size limit');
+      if (bytes.length !== job.entry.size || sha256(bytes) !== job.entry.sha256) {
+        throw new PollerError('published artifact bytes do not match the sealed receipt');
+      }
+      verifiedBytes += bytes.length;
+      if (verifiedBytes > MAX_TOTAL_BYTES) throw new PollerError('published artifact set exceeds limits');
+    }
+  };
+  const workers = [];
+  for (let index = 0; index < Math.min(4, jobs.length); index += 1) workers.push(worker());
+  await Promise.all(workers);
   for (const route of normalized.removedRoutes) {
+    if (Date.now() > deadlineMs) throw new PollerError('public verification deadline exceeded');
     const removedUrl = new URL(route, `${base}/`);
-    removedUrl.searchParams.set('attempt', attempt.id);
-    let responseRemoved;
-    try {
-      responseRemoved = await fetchImpl(removedUrl.href, {
-        method: 'GET',
-        redirect: 'manual',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(requestTimeoutMs(env)),
-      });
-    } catch {
-      throw new PollerError('removed route could not be checked');
+    const responseRemoved = await fetchBounded(env, fetchImpl, removedUrl.href, deadlineMs, 'removed route');
+    if (responseRemoved?.redirected || responseRemoved?.type === 'opaqueredirect') {
+      throw new PollerError('removed route redirects instead of disappearing');
     }
     if (![404, 410].includes(responseRemoved?.status)) throw new PollerError('removed route is still available');
   }
@@ -862,9 +885,39 @@ async function reconcileActive(env, cfg, state, attempt, nowIso, fetchImpl) {
     const finalized = await verifyAndFinalize(env, cfg, attempt, nowIso, fetchImpl);
     return outputForSkip(state.publishMode, 'receipt_verified', { attempt_id: attempt.id, verified: true, routes: finalized.routes });
   } catch (error) {
-    if (error instanceof ConflictError) return outputForSkip(state.publishMode, 'receipt_unconfirmed', { attempt_id: attempt.id });
-    return outputForSkip(state.publishMode, 'receipt_unconfirmed', { attempt_id: attempt.id });
+    const reason = error instanceof PollerError ? safeErrorText(error.message) : 'receipt verification failed';
+    return outputForSkip(state.publishMode, 'receipt_unconfirmed', {
+      attempt_id: attempt.id,
+      verification_status: 'unconfirmed',
+      verification_error: reason,
+    });
   }
+}
+
+async function legacySettlementLedgerExists(env, fetchImpl) {
+  const rows = await queryD1(
+    env,
+    `SELECT cohort_key FROM legacy_queue_settlements WHERE cohort_key = 'home_legacy_queued_2026' LIMIT 1`,
+    [],
+    fetchImpl,
+  );
+  return rows.length === 1;
+}
+
+async function legacyQueuedCohortCount(env, siteId, fetchImpl) {
+  const rows = await queryD1(
+    env,
+    `SELECT COUNT(*) AS count FROM site_rebuild_requests
+      WHERE site_id = ? AND status = 'queued'
+        AND (
+          (reason = 'proposal_media_migration' AND substr(replace(COALESCE(created_at, ''), 'T', ' '), 1, 10) = '2026-07-03')
+          OR (reason = 'dashboard_listing_edit' AND substr(replace(COALESCE(created_at, ''), 'T', ' '), 1, 10) = '2026-07-06')
+        )
+        AND substr(replace(COALESCE(queued_at, ''), 'T', ' '), 1, 10) = '2026-08-14'`,
+    [siteId],
+    fetchImpl,
+  );
+  return Number(rows[0]?.count || 0);
 }
 
 export async function run(env, fetchImpl = fetch, options = {}) {
@@ -873,11 +926,26 @@ export async function run(env, fetchImpl = fetch, options = {}) {
   const state = await resolveState(env, cfg, fetchImpl);
   if (state.publishMode === 'cloudflare_deploy_hook') validateConfiguration(env, { requireHook: true });
   const active = await readActiveAttempt(env, cfg, fetchImpl);
-  if (active) return reconcileActive(env, cfg, state, active, now.iso, fetchImpl);
+  if (active) {
+    if (cfg.siteId === 'site_franchisee_id' && active.source === 'recovery' && active.status === 'unconfirmed') {
+      const cohort = await legacyQueuedCohortCount(env, cfg.siteId, fetchImpl);
+      if (cohort > 0 && !(await legacySettlementLedgerExists(env, fetchImpl))) {
+        throw new PollerError('legacy_queue_settlement_recovery_exists: existing recovery attempt needs private reconciliation');
+      }
+    }
+    return reconcileActive(env, cfg, state, active, now.iso, fetchImpl);
+  }
 
   const queue = await readQueue(env, cfg.siteId, fetchImpl);
   const queued = queue.filter((row) => row.status === 'queued');
   if (queued.length > 0) {
+    if (cfg.siteId === 'site_franchisee_id') {
+      const cohort = await legacyQueuedCohortCount(env, cfg.siteId, fetchImpl);
+      if (cohort > 0) {
+        const ledger = await legacySettlementLedgerExists(env, fetchImpl);
+        throw new PollerError(ledger ? 'legacy_queue_settlement_inconsistent' : 'legacy_queue_settlement_required');
+      }
+    }
     const snapshot = queued.map((row) => ({ id: row.id, status: row.status, created_at: row.created_at, metadata: row.metadata }));
     const snapshotJson = JSON.stringify(snapshot);
     if (Buffer.byteLength(snapshotJson) > MAX_SNAPSHOT_BYTES || queued.length > MAX_SNAPSHOT_REQUESTS) {
@@ -888,9 +956,9 @@ export async function run(env, fetchImpl = fetch, options = {}) {
       env,
       `INSERT INTO site_publish_attempts
         (id, site_id, mode, status, snapshot_digest, snapshot_json, request_count,
-         bypass_interval, target_ref, source, last_error, created_at, updated_at)
-       VALUES (?, ?, ?, 'unconfirmed', ?, ?, ?, 0, ?, 'recovery', ?, ?, ?)`,
-      [id, cfg.siteId, state.publishMode, sha256(snapshotJson), snapshotJson, snapshot.length, cfg.targetRef, 'queued rows require operator reconciliation', now.iso, now.iso],
+         bypass_interval, target_ref, source, source_revision, last_error, created_at, updated_at)
+       VALUES (?, ?, ?, 'unconfirmed', ?, ?, ?, 0, ?, 'recovery', ?, ?, ?, ?)`,
+      [id, cfg.siteId, state.publishMode, sha256(snapshotJson), snapshotJson, snapshot.length, cfg.targetRef, null, 'queued rows require operator reconciliation', now.iso, now.iso],
       fetchImpl,
       1,
     );
@@ -923,9 +991,9 @@ export async function run(env, fetchImpl = fetch, options = {}) {
     env,
     `INSERT INTO site_publish_attempts
       (id, site_id, mode, status, snapshot_digest, snapshot_json, request_count,
-       bypass_interval, target_ref, source, created_at, updated_at)
-     VALUES (?, ?, ?, 'claimed', ?, ?, ?, ?, ?, 'poller', ?, ?)`,
-    [id, cfg.siteId, state.publishMode, digest, snapshotJson, selected.length, bypass, cfg.targetRef, now.iso, now.iso],
+       bypass_interval, target_ref, source, source_revision, created_at, updated_at)
+     VALUES (?, ?, ?, 'claimed', ?, ?, ?, ?, ?, 'poller', ?, ?, ?)`,
+    [id, cfg.siteId, state.publishMode, digest, snapshotJson, selected.length, bypass, cfg.targetRef, cfg.sourceRevision, now.iso, now.iso],
     fetchImpl,
     1,
   );
@@ -1081,7 +1149,7 @@ function listDistributionFiles(distDir) {
       if (entry.isDirectory()) {
         walk(absolute, relative);
       } else if (entry.isFile()) {
-        if (relative !== 'publish-receipt.json') files.push(relative);
+        if (relative !== 'publish-receipt.json' && relative !== '_headers' && relative !== '_redirects') files.push(relative);
       } else {
         throw new PollerError('distribution contains an unsupported entry');
       }
@@ -1125,10 +1193,13 @@ function writeReceiptFileAtomic(distDir, receipt) {
 }
 
 function buildManifest(distDir, files) {
+  let totalBytes = 0;
   return files.map((filePath) => {
     const absolute = path.join(distDir, ...filePath.split('/'));
     const stat = fs.lstatSync(absolute);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_FILE_BYTES) throw new PollerError('distribution file is invalid');
+    totalBytes += stat.size;
+    if (totalBytes > MAX_TOTAL_BYTES) throw new PollerError('artifact set is too large');
     const bytes = fs.readFileSync(absolute);
     if (bytes.length !== stat.size) throw new PollerError('distribution file changed while sealing');
     return { path: filePath, sha256: sha256(bytes), size: bytes.length };
@@ -1139,9 +1210,7 @@ function routesForManifest(manifest) {
   const routes = [];
   for (const entry of manifest) {
     if (!entry.path.endsWith('.html')) continue;
-    if (entry.path === 'index.html') routes.push('/');
-    else if (entry.path.endsWith('/index.html')) routes.push(`/${entry.path.slice(0, -'index.html'.length)}`);
-    else routes.push(`/${entry.path}`);
+    routes.push(artifactRouteForFile(entry.path));
   }
   return routes;
 }
@@ -1150,6 +1219,8 @@ function routesForManifest(manifest) {
 function artifactRouteForFile(filePath) {
   if (filePath === 'index.html') return '/';
   if (filePath.endsWith('/index.html')) return `/${filePath.slice(0, -'index.html'.length)}`;
+  if (filePath === '404.html') return '/404.html';
+  if (filePath.endsWith('.html')) return `/${filePath.slice(0, -'.html'.length)}`;
   return `/${filePath}`;
 }
 
@@ -1157,36 +1228,163 @@ function listingRouteCandidates(slug) {
   return [`peluang-usaha/${slug}.html`, `peluang-usaha/${slug}/index.html`];
 }
 
+function decodeHtmlAttr(value) {
+  return String(value || '')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function parseDirectoryCards(html) {
+  const opening = /<div\b[^>]*\bdata-franchise-card\b[^>]*>/g;
+  const tags = [];
+  let match;
+  while ((match = opening.exec(html)) !== null) {
+    tags.push({ tag: match[0], index: match.index });
+  }
+  const cards = [];
+  for (let index = 0; index < tags.length; index += 1) {
+    const start = tags[index].index;
+    const end = index + 1 < tags.length ? tags[index + 1].index : html.length;
+    const chunk = html.slice(start, end);
+    const tag = tags[index].tag;
+    const id = decodeHtmlAttr(/\bdata-franchise-id="([^"]*)"/.exec(tag)?.[1] || '');
+    const digest = decodeHtmlAttr(/\bdata-content-digest="([^"]*)"/.exec(tag)?.[1] || '');
+    const imageLink =
+      /<a\b[^>]*class="[^"]*uc_post_grid_style_one_image[^"]*"[^>]*href="([^"]+)"/.exec(chunk)
+      || /<a\b[^>]*href="([^"]+)"[^>]*class="[^"]*uc_post_grid_style_one_image[^"]*"/.exec(chunk)
+      || /<a\b[^>]*href="([^"]+)"/.exec(chunk);
+    const href = decodeHtmlAttr(imageLink ? imageLink[1] : '');
+    const slugMatch = /^\/peluang-usaha\/([a-z0-9][a-z0-9_-]{0,199})$/.exec(href);
+    cards.push({ id, digest, href, slug: slugMatch ? slugMatch[1] : '' });
+  }
+  return cards;
+}
+
+function assertDetailBinding(html, slug, franchiseId, contentDigest) {
+  const markers = [...html.matchAll(/<!--\s*(?:astro-generated:d1-franchisee\.id|d1-generated:franchisee\.id)[^\n]*?-->/g)].map((match) => match[0]);
+  if (markers.length !== 1) throw new PollerError(`detail marker mismatch for /peluang-usaha/${slug}`);
+  const expected = [
+    `<!-- astro-generated:d1-franchisee.id:v1 slug=${slug} franchise_id=${franchiseId} content_digest=${contentDigest} -->`,
+    `<!-- d1-generated:franchisee.id:v1 slug=${slug} franchise_id=${franchiseId} content_digest=${contentDigest} -->`,
+  ];
+  if (!expected.includes(markers[0])) throw new PollerError(`detail marker binding mismatch for /peluang-usaha/${slug}`);
+}
+
+function receiptStatusAllowed(active) {
+  if (!active) return false;
+  return (active.mode === 'github_direct_deploy' && active.status === 'reserved')
+    || (active.mode === 'cloudflare_deploy_hook' && active.status === 'dispatched');
+}
+
+export function normalizeAstroWrapper(bytes) {
+  // Exact, measured wrapper check only: Astro `<Fragment set:html={html} />` emits the
+  // rendered HTML verbatim without wrapping tags, attributes, prices, links, or text.
+  return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+}
+
+function defaultRenderExpected(exportFile, outDir, rootDir = REPO_ROOT_DIR) {
+  const tsxBin = path.join(rootDir, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const scriptPath = path.join(rootDir, 'scripts', 'render-expected-distribution.ts');
+  const runnerScript = fs.existsSync(scriptPath) ? scriptPath : RENDER_EXPECTED_SCRIPT;
+  const result = fs.existsSync(tsxBin)
+    ? spawnSync(process.execPath, [tsxBin, runnerScript, '--export-file', exportFile, '--out-dir', outDir], {
+        cwd: rootDir,
+        encoding: 'utf8',
+        timeout: RENDER_TIMEOUT_MS,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true,
+      })
+    : spawnSync(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['exec', 'tsx', runnerScript, '--export-file', exportFile, '--out-dir', outDir], {
+        cwd: rootDir,
+        encoding: 'utf8',
+        timeout: RENDER_TIMEOUT_MS,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true,
+        shell: process.platform === 'win32',
+      });
+  if (result.error) throw new PollerError(`independent render failed to start: ${result.error.message}`);
+  if (result.status !== 0) {
+    throw new PollerError(`independent render failed (${result.status ?? 'unknown'}): ${safeErrorText(result.stderr || result.stdout || '')}`);
+  }
+  const manifestPath = path.join(outDir, 'expected-manifest.json');
+  if (!fs.existsSync(manifestPath)) throw new PollerError('independent render manifest is missing');
+  return JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+}
+
+function assertExpectedExportMatchesD1(stagedRows, publicSlugs) {
+  if (!Array.isArray(stagedRows) || stagedRows.length !== publicSlugs.size) {
+    throw new PollerError('staged public export row count does not match fresh D1 export');
+  }
+  const seenSlugs = new Set();
+  const seenIds = new Set();
+  for (const row of stagedRows) {
+    if (!isRecord(row) || typeof row.slug !== 'string' || typeof row.id !== 'string') {
+      throw new PollerError('staged public export row is invalid');
+    }
+    if (seenSlugs.has(row.slug) || seenIds.has(row.id)) {
+      throw new PollerError('staged public export contains duplicate routes');
+    }
+    seenSlugs.add(row.slug);
+    seenIds.add(row.id);
+    const expected = publicSlugs.get(row.slug);
+    if (!expected || expected.id !== row.id) {
+      throw new PollerError(`staged public export does not match fresh D1 export for /peluang-usaha/${row.slug}`);
+    }
+    const digest = listingProjectionDigest(row);
+    if (digest !== expected.digest) {
+      throw new PollerError(`staged public export content digest mismatch for /peluang-usaha/${row.slug}`);
+    }
+  }
+}
+
 export async function prepareReceiptTemplate(env, distDir, options = {}) {
   const cfg = validateConfiguration(env);
   const now = parseNow(options);
   const fetchImpl = fetchImplFromOptions(options);
   const active = await readActiveAttempt(env, cfg, fetchImpl);
-  if (!active || active.status !== 'reserved') throw new PollerError('no reserved publish attempt for receipt preparation');
+  if (!receiptStatusAllowed(active)) throw new PollerError('no eligible publish attempt for receipt preparation');
   assertAttemptBinding(cfg, active);
   assertOptionAttemptId(options, active);
+  return prepareReceiptForAttempt(env, cfg, active, distDir, now, fetchImpl, options);
+}
+
+async function prepareReceiptForAttempt(env, cfg, active, distDir, now, fetchImpl, options = {}) {
   const files = listDistributionFiles(distDir);
   const fileSet = new Set(files);
   const htmlFiles = files.filter((file) => /\.html$/i.test(file));
 
-  const publicRows = await queryD1(
+  const exportResult = await fetchPublicExportBounded({
     env,
-    `SELECT p.slug, f.id AS franchise_id
-       FROM franchise_site_publications p
-       JOIN franchises f ON f.id = p.franchise_id
-      WHERE p.site_id = ? AND ${PUBLIC_LISTING_PREDICATE}
-      ORDER BY p.slug ASC
-      LIMIT 5000`,
-    [cfg.siteId],
+    sql: buildListingSql(cfg.siteId),
     fetchImpl,
-  );
+    timeoutMs: requestTimeoutMs(env),
+    maxBytes: PUBLIC_EXPORT_MAX_BYTES,
+    maxRows: PUBLIC_EXPORT_MAX_ROWS,
+    errorFactory: (message) => new PollerError(message),
+  });
+  const publicRows = exportResult.rows;
+  if (publicRows.length > PUBLIC_EXPORT_MAX_ROWS) throw new PollerError('public listing set exceeds the verification bound');
   const publicSlugs = new Map();
+  const publicIds = new Set();
   for (const row of publicRows) {
     if (!isRecord(row) || typeof row.slug !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,199}$/.test(row.slug) || RESERVED_LISTING_SLUGS.includes(row.slug)) {
       throw new PollerError('D1 returned an invalid public listing slug');
     }
-    if (publicSlugs.has(row.slug)) throw new PollerError('D1 returned duplicate public listing routes');
-    publicSlugs.set(row.slug, row.franchise_id);
+    if (typeof row.id !== 'string' || !row.id || row.id.length > 200) throw new PollerError('D1 returned an invalid public listing id');
+    if (row.publication_status !== 'published') throw new PollerError('D1 returned a non-public listing row');
+    if (publicSlugs.has(row.slug) || publicIds.has(row.id)) throw new PollerError('D1 returned duplicate public listing routes');
+    let digest;
+    try {
+      digest = listingProjectionDigest(row);
+    } catch {
+      throw new PollerError('D1 returned an invalid public listing projection');
+    }
+    if (!/^[0-9a-f]{64}$/.test(digest)) throw new PollerError('public listing projection digest is invalid');
+    publicSlugs.set(row.slug, { id: row.id, digest });
+    publicIds.add(row.id);
   }
 
   const snapshotIds = active.requests.map((item) => item.id);
@@ -1247,10 +1445,7 @@ export async function prepareReceiptTemplate(env, distDir, options = {}) {
     const previousSlug = validSlug(meta.previous_slug) ? meta.previous_slug : null;
     if (typeof row.franchise_id === 'string' && row.franchise_id.length > 0) {
       const state = franchiseState.get(row.franchise_id) || null;
-      const publishable = state
-        && state.publication_status === 'published'
-        && ['unclaimed', 'free', 'verified', 'premium'].includes(String(state.status || '').toLowerCase())
-        && Number(state.review_blocked || 0) === 0;
+      const publishable = Boolean(state && typeof state.slug === 'string' && publicSlugs.get(state.slug)?.id === row.franchise_id);
       if (publishable) {
         if (!publicSlugs.has(state.slug)) throw new PollerError('D1 public listing is missing from the public route query');
         for (const maybeOld of [metadataSlug, previousSlug]) {
@@ -1272,12 +1467,113 @@ export async function prepareReceiptTemplate(env, distDir, options = {}) {
   }
 
   const routes = new Set();
+  const slugArtifacts = new Map();
   for (const slug of publicSlugs.keys()) {
     const candidates = listingRouteCandidates(slug);
     const present = candidates.filter((candidate) => fileSet.has(candidate));
     if (present.length === 0) throw new PollerError(`D1 public listing route is missing from the built distribution: /peluang-usaha/${slug}`);
     if (present.length > 1) throw new PollerError(`D1 public listing route has multiple artifacts: /peluang-usaha/${slug}`);
     routes.add(artifactRouteForFile(present[0]));
+    slugArtifacts.set(slug, present[0]);
+  }
+  const directoryArtifact = fileSet.has('peluang-usaha/index.html')
+    ? 'peluang-usaha/index.html'
+    : fileSet.has('peluang-usaha.html')
+      ? 'peluang-usaha.html'
+      : null;
+  if (publicSlugs.size > 0 && !directoryArtifact) throw new PollerError('directory page artifact is missing from the built distribution');
+  if (directoryArtifact) {
+    const directoryHtml = fs.readFileSync(path.join(distDir, ...directoryArtifact.split('/')), 'utf8');
+    const cards = parseDirectoryCards(directoryHtml);
+    if (cards.length !== publicSlugs.size) throw new PollerError('directory card set does not match the public listing set');
+    const seenCardIds = new Set();
+    const seenCardSlugs = new Set();
+    for (const card of cards) {
+      if (!card.id || !card.slug || !card.digest) throw new PollerError('directory card is missing its identity or content digest');
+      if (seenCardIds.has(card.id) || seenCardSlugs.has(card.slug)) throw new PollerError('directory contains duplicate listing cards');
+      seenCardIds.add(card.id);
+      seenCardSlugs.add(card.slug);
+      const expected = publicSlugs.get(card.slug);
+      if (!expected || expected.id !== card.id) throw new PollerError(`directory card id/href pair does not match the public listing set for ${card.slug}`);
+      if (expected.digest !== card.digest) throw new PollerError(`directory card content digest does not match the current export for /peluang-usaha/${card.slug}`);
+      const expectedHref = `/peluang-usaha/${card.slug}`;
+      if (card.href !== expectedHref) throw new PollerError(`directory card primary link does not match for /peluang-usaha/${card.slug}`);
+    }
+    for (const [slug, expected] of publicSlugs) {
+      if (!seenCardIds.has(expected.id) || !seenCardSlugs.has(slug)) throw new PollerError(`directory card is missing for /peluang-usaha/${slug}`);
+    }
+    for (const [slug, expected] of publicSlugs) {
+      const artifact = slugArtifacts.get(slug);
+      const detailHtml = fs.readFileSync(path.join(distDir, ...artifact.split('/')), 'utf8');
+      assertDetailBinding(detailHtml, slug, expected.id, expected.digest);
+    }
+  }
+  // Independent deterministic render check against the final post-copy, post-sitemap HTML.
+  // Skip only when there are zero public rows AND no directory artifact exists (minimal non-directory fixtures).
+  const shouldVerifyRender = options.skipRenderCheck !== true && (publicSlugs.size > 0 || Boolean(directoryArtifact));
+  if (shouldVerifyRender) {
+    const stagingParent = typeof options.stagingParentDir === 'string' && options.stagingParentDir
+      ? path.resolve(options.stagingParentDir)
+      : path.dirname(path.resolve(distDir));
+    fs.mkdirSync(stagingParent, { recursive: true, mode: 0o700 });
+    const renderStageDir = fs.mkdtempSync(path.join(stagingParent, '.publish-render-check-'));
+    try {
+      let exportFile;
+      if (typeof options.exportStagingFile === 'string' && options.exportStagingFile) {
+        const resolvedExport = path.resolve(options.exportStagingFile);
+        if (!fs.existsSync(resolvedExport)) throw new PollerError('staged public export file is missing');
+        const exportStat = fs.lstatSync(resolvedExport);
+        if (!exportStat.isFile() || exportStat.isSymbolicLink() || exportStat.size > PUBLIC_EXPORT_MAX_BYTES) {
+          throw new PollerError('staged public export file is invalid');
+        }
+        const stagedRows = JSON.parse(fs.readFileSync(resolvedExport, 'utf8'));
+        assertExpectedExportMatchesD1(stagedRows, publicSlugs);
+        exportFile = resolvedExport;
+      } else {
+        exportFile = path.join(renderStageDir, 'public-export.json');
+        fs.writeFileSync(exportFile, JSON.stringify(publicRows), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      }
+      const expectedDir = path.join(renderStageDir, 'expected');
+      const renderFn = typeof options.renderExpected === 'function' ? options.renderExpected : defaultRenderExpected;
+      const expectedManifest = await renderFn(exportFile, expectedDir, options.renderRootDir || REPO_ROOT_DIR);
+      if (!isRecord(expectedManifest) || expectedManifest.schema_version !== 1 || !Array.isArray(expectedManifest.routes)) {
+        throw new PollerError('independent render manifest is invalid');
+      }
+      if (expectedManifest.row_count !== publicSlugs.size) {
+        throw new PollerError('independent render row count does not match public listing set');
+      }
+      const expectedDigestPairs = [...publicSlugs.entries()]
+        .map(([slug, info]) => ({ id: info.id, slug, digest: info.digest }))
+        .sort((a, b) => a.slug.localeCompare(b.slug) || a.id.localeCompare(b.id));
+      if (expectedManifest.export_digest !== sha256(JSON.stringify(expectedDigestPairs))) {
+        throw new PollerError('independent render export digest does not match fresh D1 export');
+      }
+      for (const entry of expectedManifest.routes) {
+        if (!isRecord(entry) || typeof entry.artifact !== 'string' || typeof entry.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
+          throw new PollerError('independent render manifest entry is invalid');
+        }
+        let targetArtifact = entry.artifact;
+        if (entry.kind === 'directory' && directoryArtifact) {
+          targetArtifact = directoryArtifact;
+        } else if (entry.kind === 'detail' && typeof entry.slug === 'string' && slugArtifacts.has(entry.slug)) {
+          const expectedInfo = publicSlugs.get(entry.slug);
+          if (!expectedInfo || entry.id !== expectedInfo.id || entry.content_digest !== expectedInfo.digest) {
+            throw new PollerError(`independent render entry mismatch for /peluang-usaha/${entry.slug}`);
+          }
+          targetArtifact = slugArtifacts.get(entry.slug);
+        }
+        if (!fileSet.has(targetArtifact)) {
+          throw new PollerError(`built artifact missing for rendered route ${entry.route || targetArtifact}`);
+        }
+        const builtBytes = normalizeAstroWrapper(fs.readFileSync(path.join(distDir, ...targetArtifact.split('/'))));
+        const builtDigest = sha256(builtBytes);
+        if (builtBytes.length !== entry.size || builtDigest !== entry.sha256) {
+          throw new PollerError(`rendered HTML does not match independent render for ${entry.route || targetArtifact}`);
+        }
+      }
+    } finally {
+      if (fs.existsSync(renderStageDir)) fs.rmSync(renderStageDir, { recursive: true, force: true });
+    }
   }
   const removedRoutes = new Set();
   for (const slug of removedSlugs) {
@@ -1332,9 +1628,13 @@ export async function sealDistribution(env, distDir, options = {}) {
   const cfg = validateConfiguration(env);
   parseNow(options);
   const active = await readActiveAttempt(env, cfg, fetchImplFromOptions(options));
-  if (!active || active.status !== 'reserved') throw new PollerError('no reserved publish attempt to seal');
+  if (!receiptStatusAllowed(active)) throw new PollerError('no eligible publish attempt to seal');
   assertAttemptBinding(cfg, active);
   assertOptionAttemptId(options, active);
+  return sealDistributionForAttempt(cfg, active, distDir);
+}
+
+function sealDistributionForAttempt(cfg, active, distDir) {
   const files = listDistributionFiles(distDir);
   const manifest = buildManifest(distDir, files);
   const actualRoutes = routesForManifest(manifest);
@@ -1479,11 +1779,185 @@ export async function markFailed(env, fetchImpl = fetch, message = '', options =
   return { released: true, attemptId: active.id, status: 'failed_retryable' };
 }
 
+const HOST_PRODUCTION = {
+  repository: 'cfpages-syamsulalam-net/Franchisee.id',
+  ...REPOS['cfpages-syamsulalam-net/Franchisee.id'],
+  targetRef: 'main',
+};
+
+function hostIdentity(env) {
+  if (!isRecord(env) || env.CF_PAGES !== '1') throw new PollerError('not a Cloudflare Pages production host build');
+  if (env.CF_PAGES_PROJECT_NAME !== HOST_PRODUCTION.project) throw new PollerError('host project does not match the production project');
+  if (env.CF_PAGES_BRANCH !== HOST_PRODUCTION.targetRef) throw new PollerError('host branch does not match the production branch');
+  const commit = env.CF_PAGES_COMMIT_SHA;
+  if (typeof commit !== 'string' || !/^[0-9a-f]{40}$/.test(commit)) throw new PollerError('host commit sha is missing or malformed');
+  return commit;
+}
+
+function hostD1Env(env) {
+  if (typeof env.CLOUDFLARE_API_TOKEN !== 'string' || env.CLOUDFLARE_API_TOKEN.length < 8 || env.CLOUDFLARE_API_TOKEN.length > 4096 || hasControl(env.CLOUDFLARE_API_TOKEN) || /\s/.test(env.CLOUDFLARE_API_TOKEN)) {
+    throw new PollerError('Cloudflare API token is missing or malformed');
+  }
+  const d1Env = {
+    CLOUDFLARE_ACCOUNT_ID: HOST_PRODUCTION.accountId,
+    CLOUDFLARE_D1_DATABASE_ID: HOST_PRODUCTION.databaseId,
+    CLOUDFLARE_API_TOKEN: env.CLOUDFLARE_API_TOKEN,
+  };
+  if (env.PUBLISH_REQUEST_TIMEOUT_MS !== undefined && env.PUBLISH_REQUEST_TIMEOUT_MS !== '') {
+    d1Env.PUBLISH_REQUEST_TIMEOUT_MS = env.PUBLISH_REQUEST_TIMEOUT_MS;
+  }
+  return d1Env;
+}
+
+function hostAttemptConfig(env) {
+  const sourceRevision = hostIdentity(env);
+  return {
+    repository: HOST_PRODUCTION.repository,
+    siteId: HOST_PRODUCTION.siteId,
+    project: HOST_PRODUCTION.project,
+    accountId: HOST_PRODUCTION.accountId,
+    databaseId: HOST_PRODUCTION.databaseId,
+    targetRef: HOST_PRODUCTION.targetRef,
+    defaultBranch: HOST_PRODUCTION.targetRef,
+    sourceRevision,
+    forcePublish: false,
+  };
+}
+
+export function classifyHostBuild(env) {
+  if (!isRecord(env) || env.CF_PAGES !== '1') return 'normal';
+  if (
+    typeof env.CF_PAGES_PROJECT_NAME !== 'string' || env.CF_PAGES_PROJECT_NAME.length === 0
+    || typeof env.CF_PAGES_BRANCH !== 'string' || env.CF_PAGES_BRANCH.length === 0
+  ) {
+    throw new PollerError('host build identity is incomplete: CF_PAGES_PROJECT_NAME and CF_PAGES_BRANCH are required');
+  }
+  if (env.CF_PAGES_PROJECT_NAME !== HOST_PRODUCTION.project || env.CF_PAGES_BRANCH !== HOST_PRODUCTION.targetRef) {
+    return 'preview';
+  }
+  hostIdentity(env);
+  return 'production';
+}
+
+export function isProductionHostBuild(env) {
+  try {
+    return classifyHostBuild(env) === 'production';
+  } catch {
+    return false;
+  }
+}
+
+export async function captureHostHookContext(env, fetchImpl = fetch) {
+  const cfg = hostAttemptConfig(env);
+  const d1Env = hostD1Env(env);
+  const rows = await queryD1(
+    d1Env,
+    `SELECT ${ATTEMPT_COLUMNS}
+       FROM site_publish_attempts
+      WHERE site_id = ? AND mode = 'cloudflare_deploy_hook' AND status = 'dispatched'
+      ORDER BY created_at ASC, id ASC
+      LIMIT 2`,
+    [cfg.siteId],
+    fetchImpl,
+  );
+  if (rows.length === 0) return null;
+  if (rows.length > 1) throw new PollerError('multiple dispatched hook attempts exist for this site');
+  const attempt = normalizeAttemptRow(rows[0], cfg);
+  if (attempt.mode !== 'cloudflare_deploy_hook' || attempt.status !== 'dispatched') {
+    throw new PollerError('active hook attempt is not awaiting host build');
+  }
+  if (attempt.targetRef !== HOST_PRODUCTION.targetRef) throw new PollerError('hook attempt target ref does not match the production branch');
+  if (!attempt.sourceRevision) throw new PollerError('publish attempt has no pinned source revision');
+  if (attempt.sourceRevision !== cfg.sourceRevision) {
+    throw new PollerError('host revision does not match the dispatched attempt pin; reconciliation required');
+  }
+  const queued = await readQueuedForAttempt(d1Env, attempt, fetchImpl);
+  assertExactQueuedSet(attempt, queued);
+  return {
+    attemptId: attempt.id,
+    snapshotDigest: attempt.snapshotDigest,
+    targetRef: attempt.targetRef,
+    sourceRevision: attempt.sourceRevision,
+    requests: attempt.requests.map((item) => ({
+      id: item.id,
+      status: item.status,
+      created_at: item.created_at,
+      metadata: item.metadata,
+    })),
+  };
+}
+
+function validateHostContextShape(context) {
+  if (!isRecord(context)) throw new PollerError('host publish context is invalid');
+  if (typeof context.attemptId !== 'string' || !/^pub_[A-Za-z0-9-]{8,100}$/.test(context.attemptId)) {
+    throw new PollerError('host publish context attempt id is invalid');
+  }
+  if (typeof context.snapshotDigest !== 'string' || !/^[0-9a-f]{64}$/.test(context.snapshotDigest)) {
+    throw new PollerError('host publish context snapshot digest is invalid');
+  }
+  if (context.targetRef !== HOST_PRODUCTION.targetRef) throw new PollerError('host publish context ref is invalid');
+  if (typeof context.sourceRevision !== 'string' || !/^[0-9a-f]{40}$/.test(context.sourceRevision)) {
+    throw new PollerError('host publish context revision is invalid');
+  }
+  if (!Array.isArray(context.requests) || context.requests.length === 0 || context.requests.length > MAX_SNAPSHOT_REQUESTS) {
+    throw new PollerError('host publish context snapshot is invalid');
+  }
+}
+
+async function verifyHostContext(env, context, fetchImpl) {
+  validateHostContextShape(context);
+  const cfg = hostAttemptConfig(env);
+  const d1Env = hostD1Env(env);
+  if (context.sourceRevision !== cfg.sourceRevision) {
+    throw new PollerError('host revision does not match the captured publish context');
+  }
+  const active = await readActiveAttempt(d1Env, cfg, fetchImpl);
+  if (!active || active.id !== context.attemptId || active.mode !== 'cloudflare_deploy_hook' || active.status !== 'dispatched') {
+    throw new PollerError('dispatched hook attempt is no longer active');
+  }
+  if (active.snapshotDigest !== context.snapshotDigest || active.sourceRevision !== context.sourceRevision || active.targetRef !== context.targetRef) {
+    throw new PollerError('dispatched hook attempt binding changed after capture');
+  }
+  if (!active.sourceRevision || active.sourceRevision !== cfg.sourceRevision) {
+    throw new PollerError('dispatched hook attempt source revision does not match the host');
+  }
+  const queued = await readQueuedForAttempt(d1Env, active, fetchImpl);
+  assertExactQueuedSet(active, queued);
+  if (queued.length !== context.requests.length) throw new PollerError('queued rows changed after capture');
+  const expectedById = new Map(context.requests.map((item) => [item.id, item]));
+  for (const row of queued) {
+    const expected = expectedById.get(row.id);
+    if (!expected || row.created_at !== expected.created_at) {
+      throw new PollerError('queued rows changed after capture');
+    }
+    if (metadataWithoutAttempt(row.metadata) !== metadataWithoutAttempt(expected.metadata)) {
+      throw new PollerError('queued rows changed after capture');
+    }
+    expectedById.delete(row.id);
+  }
+  if (expectedById.size !== 0) throw new PollerError('queued rows changed after capture');
+  return { cfg, d1Env, active };
+}
+
+export async function prepareHostReceipt(env, context, distDir, options = {}) {
+  const now = parseNow(options);
+  const fetchImpl = fetchImplFromOptions(options);
+  const { cfg, d1Env, active } = await verifyHostContext(env, context, fetchImpl);
+  return prepareReceiptForAttempt(d1Env, cfg, active, distDir, now, fetchImpl, options);
+}
+
+export async function sealHostDistribution(env, context, distDir, options = {}) {
+  const fetchImpl = fetchImplFromOptions(options);
+  const { cfg, active } = await verifyHostContext(env, context, fetchImpl);
+  return sealDistributionForAttempt(cfg, active, distDir);
+}
+
 function appendGithubOutputs(filePath, result) {
   if (!filePath) return;
   const allowed = [
     'should_publish', 'should_direct_deploy', 'should_call_deploy_hook', 'publish_mode',
     'attempt_id', 'snapshot_digest', 'skip_reason', 'bypass_interval',
+    'verification_status', 'verification_error',
   ];
   const lines = [];
   for (const key of allowed) {
@@ -1523,7 +1997,12 @@ async function cli() {
   if (command === 'run') result = await run(env, fetch, options);
   else if (command === 'reserve') result = await reserveAttempt(env, fetch, options);
   else if (command === 'dispatch-hook') result = await dispatchHook(env, fetch, options);
-  else if (command === 'prepare-receipt') result = await prepareReceiptTemplate(env, values['dist-dir'], { ...options, fetchImpl: fetch });
+  else if (command === 'prepare-receipt') result = await prepareReceiptTemplate(env, values['dist-dir'], {
+    ...options,
+    fetchImpl: fetch,
+    exportStagingFile: values['export-file'],
+    stagingParentDir: values['staging-parent-dir'],
+  });
   else if (command === 'seal-dist') result = await sealDistribution(env, values['dist-dir'], { ...options, fetchImpl: fetch });
   else if (command === 'verify-built') result = await verifyBuiltReceipt(env, values['dist-dir'], { ...options, fetchImpl: fetch });
   else if (command === 'dispatch-direct') result = await dispatchDirect(env, fetch, { ...options, distDir: values['dist-dir'] });

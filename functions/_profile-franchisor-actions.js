@@ -1,5 +1,6 @@
 import { buildUpdate, listingPatch } from "./_profile-listing-patch.js";
 import { queueOwnerReview } from "./_profile-owner-review.js";
+import { resolveWhatsappPair } from "./_phone-dial.js";
 import { auditStatement, jsonResponse, normalizeWhatsapp, textOrNull } from "./_profile-utils.js";
 import { manualLocationSummary, manualLocationWriteStatements } from "./_location-writes.js";
 import { SITE_FRANCHISEE_ID, fanoutSiteRebuildStatements, getPublishedSiteIdsForFranchise, siteRebuildStatements } from "./_site-publish-queue.js";
@@ -17,40 +18,141 @@ export async function updateFranchisorProfile(db, actor, data) {
     return jsonResponse({ success: false, message: "Silakan lengkapi form data brand terlebih dahulu." }, { status: 404 });
   }
 
-  const ownerListing = await db.prepare(`SELECT f.id FROM franchises f
-    JOIN franchise_site_publications p ON p.franchise_id = f.id
-    WHERE f.franchisor_profile_id = ? AND f.owner_user_id = ?
-      AND p.site_id = ? AND p.publication_status = 'published' LIMIT 1`)
-    .bind(existing.id, actor.id, SITE_FRANCHISEE_ID).first();
+  const requestedFranchiseId = typeof data.franchise_id === "string" && data.franchise_id.trim() ? data.franchise_id.trim() : null;
+  let ownerListing = null;
+  if (requestedFranchiseId) {
+    ownerListing = await db
+      .prepare(
+        `SELECT f.id, f.phone,
+                lc.franchise_id AS lc_franchise_id, lc.company_name AS lc_company_name, lc.pic_name AS lc_pic_name,
+                lc.email_contact AS lc_email_contact, lc.country_code AS lc_country_code, lc.whatsapp AS lc_whatsapp,
+                lc.website_url AS lc_website_url, lc.instagram_url AS lc_instagram_url, lc.facebook_url AS lc_facebook_url,
+                lc.tiktok_url AS lc_tiktok_url, lc.youtube_url AS lc_youtube_url, lc.linkedin_url AS lc_linkedin_url
+         FROM franchises f
+         JOIN franchise_site_publications p ON p.franchise_id = f.id
+         LEFT JOIN listing_contacts lc ON lc.franchise_id = f.id AND lc.owner_user_id = f.owner_user_id
+         WHERE f.id = ? AND f.owner_user_id = ?
+           AND p.site_id = ? AND p.publication_status = 'published'
+         LIMIT 1`,
+      )
+      .bind(requestedFranchiseId, actor.id, SITE_FRANCHISEE_ID)
+      .first();
+    if (!ownerListing) {
+      return jsonResponse({ success: false, message: "Listing yang dipilih tidak ditemukan atau bukan milik akun ini." }, { status: 404 });
+    }
+  } else {
+    const ownedPublished = await db
+      .prepare(
+        `SELECT f.id, f.phone,
+                lc.franchise_id AS lc_franchise_id, lc.company_name AS lc_company_name, lc.pic_name AS lc_pic_name,
+                lc.email_contact AS lc_email_contact, lc.country_code AS lc_country_code, lc.whatsapp AS lc_whatsapp,
+                lc.website_url AS lc_website_url, lc.instagram_url AS lc_instagram_url, lc.facebook_url AS lc_facebook_url,
+                lc.tiktok_url AS lc_tiktok_url, lc.youtube_url AS lc_youtube_url, lc.linkedin_url AS lc_linkedin_url
+         FROM franchises f
+         JOIN franchise_site_publications p ON p.franchise_id = f.id
+         LEFT JOIN listing_contacts lc ON lc.franchise_id = f.id AND lc.owner_user_id = f.owner_user_id
+         WHERE f.franchisor_profile_id = ? AND f.owner_user_id = ?
+           AND p.site_id = ? AND p.publication_status = 'published'
+         LIMIT 2`,
+      )
+      .bind(existing.id, actor.id, SITE_FRANCHISEE_ID)
+      .all();
+    const rows = ownedPublished.results || [];
+    if (rows.length > 1) {
+      return jsonResponse({ success: false, error: "FRANCHISE_SELECTION_REQUIRED", message: "Pilih brand yang ingin diperbarui kontaknya." }, { status: 400 });
+    }
+    ownerListing = rows[0] || null;
+  }
+
   if (ownerListing) {
+    const hasSnapshot = Boolean(ownerListing.lc_franchise_id);
+    const baseline = {
+      company_name: hasSnapshot ? ownerListing.lc_company_name : existing.company_name,
+      country_code: hasSnapshot ? ownerListing.lc_country_code : existing.country_code,
+      whatsapp: hasSnapshot ? ownerListing.lc_whatsapp : existing.whatsapp,
+      website_url: hasSnapshot ? ownerListing.lc_website_url : existing.website_url,
+      instagram_url: hasSnapshot ? ownerListing.lc_instagram_url : existing.instagram_url,
+      facebook_url: hasSnapshot ? ownerListing.lc_facebook_url : existing.facebook_url,
+      tiktok_url: hasSnapshot ? ownerListing.lc_tiktok_url : existing.tiktok_url,
+      youtube_url: hasSnapshot ? ownerListing.lc_youtube_url : existing.youtube_url,
+      linkedin_url: hasSnapshot ? ownerListing.lc_linkedin_url : existing.linkedin_url,
+      nib_number: existing.nib_number,
+      haki_status: existing.haki_status,
+      haki_number: existing.haki_number,
+    };
+    const waInputChanged = data.whatsapp !== undefined && (baseline.whatsapp ?? null) !== (data.whatsapp ? textOrNull(data.whatsapp) : null);
+    const ccInputChanged = data.country_code !== undefined && (baseline.country_code ?? null) !== textOrNull(data.country_code);
+    let nextCountryCode = data.country_code !== undefined ? textOrNull(data.country_code) : (baseline.country_code ?? null);
+    let nextWhatsapp = data.whatsapp !== undefined ? normalizeWhatsapp(data.whatsapp) : (baseline.whatsapp ?? null);
+    if ((waInputChanged || ccInputChanged) && (data.whatsapp !== undefined ? textOrNull(data.whatsapp) : baseline.whatsapp)) {
+      const rawWa = data.whatsapp !== undefined ? String(data.whatsapp || "") : String(baseline.whatsapp || "");
+      const rawCc = data.country_code !== undefined ? String(data.country_code || "") : String(baseline.country_code || "");
+      const resolved = resolveWhatsappPair(rawWa, rawCc);
+      if (!resolved.ok) {
+        return jsonResponse(
+          { success: false, error: "VALIDATION_ERROR", field: resolved.field, message: resolved.message },
+          { status: 400 },
+        );
+      }
+      nextWhatsapp = resolved.whatsapp;
+      nextCountryCode = resolved.country_code;
+    }
     const proposed = {
-      company_name: textOrNull(data.company_name), country_code: textOrNull(data.country_code),
-      whatsapp: normalizeWhatsapp(data.whatsapp), website_url: textOrNull(data.website_url),
-      instagram_url: textOrNull(data.instagram_url), facebook_url: textOrNull(data.facebook_url),
-      tiktok_url: textOrNull(data.tiktok_url), youtube_url: textOrNull(data.youtube_url),
-      linkedin_url: textOrNull(data.linkedin_url), nib_number: textOrNull(data.nib_number),
-      haki_status: textOrNull(data.haki_status), haki_number: textOrNull(data.haki_number),
+      company_name: data.company_name !== undefined ? textOrNull(data.company_name) : (baseline.company_name ?? null),
+      country_code: nextCountryCode,
+      whatsapp: nextWhatsapp,
+      website_url: data.website_url !== undefined ? textOrNull(data.website_url) : (baseline.website_url ?? null),
+      instagram_url: data.instagram_url !== undefined ? textOrNull(data.instagram_url) : (baseline.instagram_url ?? null),
+      facebook_url: data.facebook_url !== undefined ? textOrNull(data.facebook_url) : (baseline.facebook_url ?? null),
+      tiktok_url: data.tiktok_url !== undefined ? textOrNull(data.tiktok_url) : (baseline.tiktok_url ?? null),
+      youtube_url: data.youtube_url !== undefined ? textOrNull(data.youtube_url) : (baseline.youtube_url ?? null),
+      linkedin_url: data.linkedin_url !== undefined ? textOrNull(data.linkedin_url) : (baseline.linkedin_url ?? null),
+      nib_number: data.nib_number !== undefined ? textOrNull(data.nib_number) : (baseline.nib_number ?? null),
+      haki_status: data.haki_status !== undefined ? textOrNull(data.haki_status) : (baseline.haki_status ?? null),
+      haki_number: data.haki_number !== undefined ? textOrNull(data.haki_number) : (baseline.haki_number ?? null),
     };
     const changed = Object.fromEntries(Object.entries(proposed)
-      .filter(([field, value]) => (existing[field] ?? null) !== value)
+      .filter(([field, value]) => (baseline[field] ?? null) !== value)
       .map(([field, value]) => [`profile_${field}`, value]));
     if (Object.keys(changed).length) {
-      const shared = await db.prepare(`SELECT COUNT(*) AS total FROM franchises
-        WHERE franchisor_profile_id = ? AND owner_user_id IS NOT ?`)
-        .bind(existing.id, actor.id).first();
-      if (Number(shared?.total || 0) > 0) {
-        return jsonResponse({ success: false, message: 'Profil ini terhubung dengan listing lain. Hubungi admin untuk memperbarui kontak.' }, { status: 409 });
+      if (!hasSnapshot) {
+        const shared = await db.prepare(`SELECT COUNT(*) AS total FROM franchises
+          WHERE franchisor_profile_id = ? AND owner_user_id IS NOT ?`)
+          .bind(existing.id, actor.id).first();
+        if (Number(shared?.total || 0) > 0) {
+          return jsonResponse({ success: false, message: 'Profil ini terhubung dengan listing lain. Hubungi admin untuk memperbarui kontak.' }, { status: 409 });
+        }
       }
       const current = Object.fromEntries(Object.keys(changed)
-        .map((field) => [field, existing[field.slice(8)] ?? null]));
+        .map((field) => [field, baseline[field.slice(8)] ?? null]));
+      if (Object.prototype.hasOwnProperty.call(changed, 'profile_whatsapp') || Object.prototype.hasOwnProperty.call(changed, 'profile_country_code')) {
+        current.profile_whatsapp = baseline.whatsapp ?? null;
+        current.profile_country_code = baseline.country_code ?? null;
+        changed.profile_whatsapp = nextWhatsapp;
+        changed.profile_country_code = nextCountryCode;
+      }
       const review = await queueOwnerReview(db, actor, ownerListing.id, changed, current, 'franchisor_profile');
       if (!review.pending) return jsonResponse({ success: false, message: 'Usulan sebelumnya baru saja diputuskan. Muat ulang dan ajukan ulang.' }, { status: 409 });
       return jsonResponse({ success: true, status: 'pending', message: review.existing
         ? 'Perubahan sebelumnya masih menunggu pemeriksaan admin.'
         : 'Perubahan kontak dan identitas diajukan untuk diperiksa admin. Data publik tetap seperti semula.' });
     }
-    return jsonResponse({ success: true, profile: existing });
-  }  await db.batch([
+    return jsonResponse({ success: true, profile: hasSnapshot ? { ...existing, ...baseline } : existing });
+  }
+  let draftCountryCode = textOrNull(data.country_code);
+  let draftWhatsapp = normalizeWhatsapp(data.whatsapp);
+  if (textOrNull(data.whatsapp)) {
+    const resolved = resolveWhatsappPair(String(data.whatsapp || ""), String(data.country_code || ""));
+    if (!resolved.ok) {
+      return jsonResponse(
+        { success: false, error: "VALIDATION_ERROR", field: resolved.field, message: resolved.message },
+        { status: 400 },
+      );
+    }
+    draftWhatsapp = resolved.whatsapp;
+    draftCountryCode = resolved.country_code;
+  }
+  await db.batch([
     db
       .prepare(
         `UPDATE franchisor_profiles
@@ -61,8 +163,8 @@ export async function updateFranchisorProfile(db, actor, data) {
       )
       .bind(
         textOrNull(data.company_name),
-        textOrNull(data.country_code),
-        normalizeWhatsapp(data.whatsapp),
+        draftCountryCode,
+        draftWhatsapp,
         textOrNull(data.website_url),
         textOrNull(data.instagram_url),
         textOrNull(data.facebook_url),

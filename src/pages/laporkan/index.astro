@@ -1,0 +1,131 @@
+---
+export const prerender = true;
+---
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Laporkan Penawaran | Franchisee.id</title>
+    <meta name="description" content="Laporkan penawaran di Franchisee.id bila merek digunakan tanpa izin atau informasinya menyesatkan. Tim kami akan memeriksanya.">
+    <meta name="robots" content="noindex">
+    <link rel="canonical" href="https://franchisee.id/laporkan/">
+    <style>
+      :root { --ink:#1c1f26; --muted:#5a6070; --line:#e4e6ec; --brand:#0f6fd8; --bg:#fff; --soft:#f6f7f9; --danger:#b42318; --ok:#116329; }
+      * { box-sizing:border-box; }
+      body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; color:var(--ink); background:var(--bg); line-height:1.6; }
+      .rp-header { background:#0d0f14; color:#fff; padding:14px 20px; }
+      .rp-header .rp-inner, .rp-main { max-width:760px; margin:0 auto; }
+      .rp-header .rp-inner { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
+      .rp-brand { color:#fff; font-weight:800; text-decoration:none; }
+      .rp-nav a { color:#e7ebf3; text-decoration:none; margin-left:16px; font-size:.95rem; }
+      .rp-main { padding:32px 20px 48px; }
+      h1 { font-size:1.7rem; margin:0 0 8px; }
+      .rp-lead { color:var(--muted); margin:0 0 20px; }
+      form { border:1px solid var(--line); border-radius:12px; padding:22px; background:#fff; }
+      fieldset { border:0; padding:0; margin:0 0 18px; }
+      legend { font-weight:700; margin-bottom:8px; }
+      .rp-reason { display:flex; align-items:flex-start; gap:8px; margin:8px 0; }
+      label { display:block; font-weight:600; margin-bottom:6px; }
+      textarea { width:100%; min-height:140px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+      .rp-hint { color:var(--muted); font-size:.92rem; margin-top:6px; }
+      button { margin-top:14px; background:var(--brand); color:#fff; border:0; border-radius:8px; padding:11px 18px; font-weight:700; font-size:1rem; cursor:pointer; }
+      button[disabled] { opacity:.6; cursor:wait; }
+      .rp-status { margin-top:16px; padding:12px 14px; border-radius:8px; border:1px solid var(--line); background:var(--soft); }
+      .rp-status[data-tone="success"] { color:var(--ok); border-color:#b7e2c1; background:#f0faf2; }
+      .rp-status[data-tone="error"] { color:var(--danger); border-color:#f2c3bd; background:#fff5f4; }
+      .rp-back { margin-top:18px; display:inline-block; color:var(--brand); }
+    </style>
+  </head>
+  <body>
+    <header class="rp-header">
+      <div class="rp-inner">
+        <a class="rp-brand" href="/">Franchisee.id</a>
+        <nav class="rp-nav" aria-label="Navigasi utama">
+          <a href="/peluang-usaha/">Peluang Usaha</a>
+          <a href="/peraturan-waralaba/#lapor">Cara laporan ditangani</a>
+        </nav>
+      </div>
+    </header>
+    <main class="rp-main" id="content">
+      <h1>Laporkan penawaran ini</h1>
+      <p class="rp-lead">Sampaikan masalah pada penawaran yang Anda buka. Tim kami memeriksa laporan dan dapat menyembunyikan penawaran. <a href="/peraturan-waralaba/#lapor">Cara laporan ditangani</a>.</p>
+      <form id="report-form" novalidate>
+        <fieldset>
+          <legend>Alasan</legend>
+          <label class="rp-reason"><input type="radio" name="reason" value="merek_tanpa_izin" required> Merek digunakan tanpa izin</label>
+          <label class="rp-reason"><input type="radio" name="reason" value="informasi_menyesatkan"> Informasi menyesatkan</label>
+          <label class="rp-reason"><input type="radio" name="reason" value="lainnya"> Lainnya</label>
+        </fieldset>
+        <label for="report-detail">Penjelasan singkat</label>
+        <textarea id="report-detail" name="detail" maxlength="1000" required></textarea>
+        <p class="rp-hint">Jangan tulis data pribadi.</p>
+        <button type="submit" id="report-submit">Kirim laporan</button>
+        <div class="rp-status" id="report-status" role="status" aria-live="polite" hidden></div>
+      </form>
+      <a class="rp-back" href="/peluang-usaha/">Kembali ke direktori</a>
+    </main>
+    <script is:inline>
+      (function () {
+        var form = document.getElementById("report-form");
+        var status = document.getElementById("report-status");
+        var submit = document.getElementById("report-submit");
+        if (!form || !status || !submit) return;
+        var params = new URLSearchParams(window.location.search);
+        var slug = (params.get("slug") || "").trim();
+        var pendingId = null;
+        function newId() {
+          if (window.crypto && typeof window.crypto.randomUUID === "function") return window.crypto.randomUUID();
+          return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (ch) {
+            var r = Math.random() * 16 | 0;
+            var v = ch === "x" ? r : (r & 3 | 8);
+            return v.toString(16);
+          });
+        }
+        function show(message, tone) {
+          status.hidden = false;
+          status.textContent = message;
+          status.setAttribute("data-tone", tone || "");
+        }
+        if (!slug) {
+          show("Alamat penawaran tidak ditemukan. Buka halaman penawaran lalu pilih Laporkan penawaran ini.", "error");
+          submit.disabled = true;
+        }
+        form.addEventListener("submit", async function (event) {
+          event.preventDefault();
+          if (submit.disabled) return;
+          var reasonInput = form.querySelector('input[name="reason"]:checked');
+          var detailInput = form.querySelector("#report-detail");
+          var detail = (detailInput.value || "").trim();
+          if (!reasonInput) { show("Pilih salah satu alasan laporan.", "error"); return; }
+          if (!detail) { show("Jelaskan masalahnya secara singkat.", "error"); return; }
+          if (!pendingId) pendingId = newId();
+          submit.disabled = true;
+          try {
+            var response = await fetch("/listing-report", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: pendingId, slug: slug, reason: reasonInput.value, detail: detail })
+            });
+            var payload = null;
+            try { payload = await response.json(); } catch (_) { payload = null; }
+            if (response.ok && payload && payload.success) {
+              show("Laporan diterima. Tim kami akan memeriksanya.", "success");
+              form.reset();
+              pendingId = null;
+              return;
+            }
+            if (response.status === 409 && payload && payload.error === "REPORT_ID_CONFLICT") {
+              pendingId = newId();
+            }
+            show((payload && payload.message) || "Laporan belum bisa dikirim. Coba lagi nanti.", "error");
+          } catch (_) {
+            show("Laporan belum bisa dikirim. Periksa koneksi lalu coba lagi.", "error");
+          } finally {
+            submit.disabled = false;
+          }
+        });
+      }());
+    </script>
+  </body>
+</html>

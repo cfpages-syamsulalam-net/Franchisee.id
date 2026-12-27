@@ -1,12 +1,23 @@
+import { ruleLink } from "../src/lib/listing-rules.js";
+
 export const DEFAULT_TRADEMARK_NOTICE =
-  "Untuk memverifikasi kepemilikan merek Anda, kami memerlukan bukti hubungan dengan pemilik merek: surat lisensi atau surat kuasa, atau sertifikat merek atas nama Anda atau perusahaan Anda. Tanpa dokumen ini, kepemilikan merek belum dapat kami nyatakan terverifikasi. Kirimkan dokumen tersebut melalui email ke email@franchisee.id atau melalui halaman Kontak di /kontak-kami.";
+  "Penawaran Anda bisa tayang tanpa bukti merek. Unggah bukti untuk mendapatkan tanda bahwa kepemilikan merek sudah diperiksa.";
 
 export const TRADEMARK_NOTICE_SECTION_ID = "bukti-merek";
 export const TRADEMARK_NOTICE_LINK = `/profil/#${TRADEMARK_NOTICE_SECTION_ID}`;
 export const TRADEMARK_NOTICE_MISSING =
   "Bukti hubungan dengan pemilik merek (surat lisensi, surat kuasa, atau sertifikat merek)";
-export const TRADEMARK_NOTICE_CONTACT_CHANNEL = "email@franchisee.id atau halaman /kontak-kami";
+export const TRADEMARK_NOTICE_CONTACT_CHANNEL = "email@franchisee.id";
 export const TRADEMARK_NOTICE_MAX_LENGTH = 2000;
+
+export const TRADEMARK_NOTICE_GUIDE_LINK = {
+  href: ruleLink("data-merek"),
+  label: "Mengapa bukti diperlukan?",
+};
+export const TRADEMARK_NOTICE_FIX_LINK = {
+  href: TRADEMARK_NOTICE_LINK,
+  label: "Lihat cara melengkapi bukti",
+};
 
 export function normalizeTrademarkNotice(value) {
   if (value === undefined || value === null) return DEFAULT_TRADEMARK_NOTICE;
@@ -18,12 +29,11 @@ export function normalizeTrademarkNotice(value) {
   return notice;
 }
 
-export function applicantNotice(notice) {
-  if (!notice || typeof notice !== "string" || !notice.trim()) return null;
+export function applicantNotice(_storedNotice) {
   return {
-    missing: TRADEMARK_NOTICE_MISSING,
-    message: notice,
+    message: DEFAULT_TRADEMARK_NOTICE,
+    link: TRADEMARK_NOTICE_GUIDE_LINK,
+    fix_link: TRADEMARK_NOTICE_FIX_LINK,
     contact_channel: TRADEMARK_NOTICE_CONTACT_CHANNEL,
-    link: { href: TRADEMARK_NOTICE_LINK, label: "Buka bagian bukti merek" },
   };
 }

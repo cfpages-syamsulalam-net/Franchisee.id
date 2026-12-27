@@ -226,6 +226,7 @@
 
             for (const [key, value] of fd.entries()) {
                 if (key === 'unclaimed_id') continue;
+                if (key === 'declare_authority' || key === 'declare_truth' || key === 'wording_version') continue;
                 const text = (value || '').toString();
                 if (payload.fields[key] === undefined) {
                     payload.fields[key] = text;
@@ -271,6 +272,26 @@
         localStorage.removeItem(FF.constants.FRANCHISOR_DRAFT_KEY);
     };
 
+    FF.resetDeclarations = function (form) {
+        if (!form) return;
+        form.querySelectorAll('input[name="declare_authority"], input[name="declare_truth"]').forEach((box) => {
+            box.checked = false;
+            box.classList.remove('is-invalid', 'is-valid');
+            if (typeof window.removeErrorMsg === 'function') window.removeErrorMsg(box);
+        });
+        if (form.dataset) {
+            const nextEpoch = (Number(form.dataset.declarationEpoch || 0) || 0) + 1;
+            form.dataset.declarationEpoch = String(nextEpoch);
+            form.dataset.declarationAccount = '';
+            form.dataset.declarationSession = '';
+            form.dataset.declarationBrand = '';
+            form.dataset.declarationVersion = '';
+            form.dataset.declarationAuthAck = '';
+            form.dataset.declarationTruthAck = '';
+            form.dataset.declarationPending = '';
+        }
+    };
+
     FF.restoreFranchisorDraft = function (form) {
         if (!form) return;
         const draft = FF.getFranchisorDraft();
@@ -281,7 +302,10 @@
             return;
         }
 
+        if (typeof FF.resetDeclarations === 'function') FF.resetDeclarations(form);
+
         Object.entries(draft.fields).forEach(([name, val]) => {
+            if (name === 'declare_authority' || name === 'declare_truth' || name === 'wording_version') return;
             const nodes = form.querySelectorAll(`[name="${name}"]`);
             if (!nodes.length) return;
 

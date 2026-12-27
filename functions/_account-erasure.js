@@ -45,6 +45,7 @@ const PERSONAL_TABLES = [
   ["user_roles", "user_id"],
   ["franchisee_profiles", "user_id"],
   ["franchisor_profiles", "user_id"],
+  ["listing_contacts", "owner_user_id"],
   ["franchise_saved_opportunities", "user_id"],
   ["staff_google_connections", "user_id"],
   ["staff_google_oauth_states", "user_id"],
@@ -113,11 +114,26 @@ export async function findErasureBrands(db, userId) {
                      SELECT 1 FROM franchise_submission_reviews r
                      WHERE r.franchise_id = f.id AND r.status = 'approved' AND r.applicant_user_id = f.owner_user_id
                    )
+                   OR (
+                     f.owner_user_id = ?
+                     AND EXISTS (
+                       SELECT 1 FROM listing_declarations d
+                       JOIN franchisor_submission_attempts a
+                         ON a.id = d.attempt_id AND a.franchise_id = d.franchise_id AND a.user_id = d.user_id
+                       JOIN franchise_site_publications p
+                         ON p.franchise_id = d.franchise_id AND p.site_id = d.site_id
+                       WHERE d.franchise_id = f.id AND d.site_id = 'site_franchisee_id'
+                         AND d.user_id = f.owner_user_id AND d.authority = 1 AND d.truth = 1
+                         AND a.kind = 'brand' AND a.status = 'approved'
+                         AND a.franchise_id = f.id AND a.user_id = f.owner_user_id
+                         AND p.franchise_id = f.id
+                     )
+                   )
               THEN 1 ELSE 0 END AS proven
        FROM franchises f
        WHERE f.owner_user_id = ?`
     )
-    .bind(userId)
+    .bind(userId, userId)
     .all();
 
   const list = (rows && rows.results) || rows || [];
@@ -216,6 +232,15 @@ export async function eraseAccount(db, userId, options = {}) {
   }
 
   const statements = [
+    db
+      .prepare(
+        `UPDATE franchisor_submission_attempts
+         SET payload_json = '{}', evidence_text = NULL, email_contact = NULL, whatsapp = NULL,
+             company_name = NULL, pic_name = NULL, nib_number = NULL, haki_number = NULL,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE user_id = ?`,
+      )
+      .bind(userId),
     ...plan.deletes.map((entry) => db.prepare(entry.sql).bind(userId)),
     ...plan.nulls.map((entry) => db.prepare(entry.sql).bind(userId)),
   ];
@@ -250,6 +275,7 @@ export async function eraseAccount(db, userId, options = {}) {
       // the file, which on this network includes bulk imports, so deleting by uploader could take out media
       // belonging to brands that have nothing to do with this person.
       db.prepare("DELETE FROM franchise_assets WHERE franchise_id = ?").bind(brandId),
+      db.prepare("DELETE FROM listing_contacts WHERE franchise_id = ?").bind(brandId),
       // Publications must be hidden explicitly. Archiving the brand is not enough on its own: the directory query
       // filters on `franchise_site_publications.publication_status = 'published'` and never looks at
       // `franchises.status`, so without this the brand the person just had erased keeps appearing in the

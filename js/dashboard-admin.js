@@ -78,6 +78,10 @@
     refreshQualityButton: document.querySelector("[data-refresh-quality]"),
     claimRows: document.querySelector("[data-claim-rows]"),
     brandSubmissionRows: document.querySelector("[data-brand-submission-rows]"),
+    listingReportRows: document.querySelector("[data-listing-report-rows]"),
+    listingReportCount: document.querySelector("[data-listing-report-count]"),
+    listingHoldRows: document.querySelector("[data-listing-hold-rows]"),
+    listingHoldCount: document.querySelector("[data-listing-hold-count]"),
     editRows: document.querySelector("[data-edit-rows]"),
     ocrReviewRows: document.querySelector("[data-ocr-review-rows]"),
     editCount: document.querySelector("[data-edit-count]"),
@@ -102,7 +106,10 @@
     postDashboardAction: postDashboardAction,
     reloadDashboard: reloadDashboard,
     loadMoreBrands: loadMoreBrands,
+    loadMoreExceptions: loadMoreExceptions,
     loadMoreClaims: loadMoreClaims,
+    loadMoreReports: loadMoreReports,
+    loadMoreHolds: loadMoreHolds,
     setStatus: setStatus
   });
   var ocrOperations = ocrClient.createOperations({
@@ -348,7 +355,41 @@
         summary: next.summary || current.summary,
         pending: (current.pending || []).concat(next.pending || []),
         history: next.history || current.history || [],
-        next_cursor: next.next_cursor || null
+        next_cursor: next.next_cursor || null,
+        exceptions: current.exceptions || next.exceptions || { count: 0, items: [], next_cursor: null }
+      };
+      reviewOperations.render(dashboardState);
+    }
+  }
+
+  async function loadMoreExceptions(cursor) {
+    if (!cursor) return;
+    var headers = await window.FranchiseAuth.getAuthHeaders();
+    var response = await fetch("/dashboard-data?exception_cursor=" + encodeURIComponent(cursor), { headers: headers, cache: "no-store" });
+    var data = await readDashboardJson(response, "Halaman pengecualian gagal dimuat.");
+    if (!response.ok || !data.success) throw dashboardLoadError(response, data, "Halaman pengecualian gagal dimuat.");
+    if (dashboardState) {
+      var current = dashboardState.pending_brand_submissions || {};
+      var currentEx = current.exceptions || { count: 0, items: [], next_cursor: null };
+      var nextEx = (data.pending_brand_submissions && data.pending_brand_submissions.exceptions) || { count: currentEx.count || 0, items: [], next_cursor: null };
+      var existing = Array.isArray(currentEx.items) ? currentEx.items.slice() : [];
+      var seenIds = new Set(existing.map(function (item) { return item && (item.id || item.review_id); }));
+      (Array.isArray(nextEx.items) ? nextEx.items : []).forEach(function (item) {
+        var key = item && (item.id || item.review_id);
+        if (key && seenIds.has(key)) return;
+        if (key) seenIds.add(key);
+        existing.push(item);
+      });
+      dashboardState.pending_brand_submissions = {
+        summary: current.summary,
+        pending: current.pending || [],
+        history: current.history || [],
+        next_cursor: current.next_cursor || null,
+        exceptions: {
+          count: Number(nextEx.count !== undefined ? nextEx.count : currentEx.count || existing.length),
+          items: existing,
+          next_cursor: nextEx.next_cursor || null
+        }
       };
       reviewOperations.render(dashboardState);
     }
@@ -369,6 +410,48 @@
         history: next.history || current.history || [],
         next_cursor: next.next_cursor || null
       };
+      reviewOperations.render(dashboardState);
+    }
+  }
+
+  async function loadMoreReports(cursor) {
+    if (!cursor) return;
+    var headers = await window.FranchiseAuth.getAuthHeaders();
+    var response = await fetch("/dashboard-data?report_cursor=" + encodeURIComponent(cursor), { headers: headers, cache: "no-store" });
+    var data = await readDashboardJson(response, "Halaman laporan penawaran gagal dimuat.");
+    if (!response.ok || !data.success) throw dashboardLoadError(response, data, "Halaman laporan penawaran gagal dimuat.");
+    if (dashboardState) {
+      var current = dashboardState.listing_reports || {};
+      var next = data.listing_reports || {};
+      dashboardState.listing_reports = Object.assign({}, current, {
+        summary: next.summary || current.summary,
+        pending: (current.pending || []).concat(next.pending || []),
+        history: next.history || current.history || [],
+        next_cursor: next.next_cursor || null,
+        holds: current.holds || [],
+        next_hold_cursor: current.next_hold_cursor || null
+      });
+      reviewOperations.render(dashboardState);
+    }
+  }
+
+  async function loadMoreHolds(cursor) {
+    if (!cursor) return;
+    var headers = await window.FranchiseAuth.getAuthHeaders();
+    var response = await fetch("/dashboard-data?hold_cursor=" + encodeURIComponent(cursor), { headers: headers, cache: "no-store" });
+    var data = await readDashboardJson(response, "Halaman penahanan aktif gagal dimuat.");
+    if (!response.ok || !data.success) throw dashboardLoadError(response, data, "Halaman penahanan aktif gagal dimuat.");
+    if (dashboardState) {
+      var current = dashboardState.listing_reports || {};
+      var next = data.listing_reports || {};
+      dashboardState.listing_reports = Object.assign({}, current, {
+        summary: next.summary || current.summary,
+        pending: current.pending || [],
+        history: current.history || [],
+        next_cursor: current.next_cursor || null,
+        holds: (current.holds || []).concat(next.holds || []),
+        next_hold_cursor: next.next_hold_cursor || null
+      });
       reviewOperations.render(dashboardState);
     }
   }

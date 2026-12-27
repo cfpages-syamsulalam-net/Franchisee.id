@@ -1,4 +1,5 @@
 import type { FranchiseStaticRow } from "./franchise-static";
+import { listingDescriptionForDisplay, listingDisclosure, listingOptionalFieldForDisplay, renderDisclosureJson } from "./listing-disclosure";
 import { canonicalCategoryLabel } from "../shared/franchise-category-route.mjs";
 import { getCapitalSummaries, budgetRecommendationLabel, getComparableCapital } from "./franchise-capital";
 import { getCategorySummaries, canonicalCategoryHref } from "./franchise-category";
@@ -105,18 +106,27 @@ export function renderBuyerToolsPage(rows: FranchiseStaticRow[]) {
 function comparisonPayload(rows: FranchiseStaticRow[]) {
   return rows.map((row) => {
     const capital = getComparableCapital(row);
+    const disclosure = listingDisclosure(row);
     return {
       id: row.id,
       slug: row.slug,
       brand: normalizeBrandName(row.brand_name),
-    category: canonicalCategoryLabel(normalizeText(row.category)) || "Bisnis Umum",
+      category: canonicalCategoryLabel(normalizeText(row.category)) || "Bisnis Umum",
+      offerType: disclosure.offer_type,
+      offerTypeLabel: disclosure.offer_type_label,
+      offerSentence: disclosure.offer_sentence,
+      disclosure: renderDisclosureJson(row),
+      support: listingOptionalFieldForDisplay(row, row.support_system),
+      additionalCostNotes: listingOptionalFieldForDisplay(row, row.additional_cost_notes),
+      locationRequirement: listingOptionalFieldForDisplay(row, row.location_requirement),
+      outletType: listingOptionalFieldForDisplay(row, row.outlet_type),
       capital,
       capitalLabel: formatRupiah(capital),
       bep: row.estimated_bep_months ? `${row.estimated_bep_months} bulan` : "Tanya Admin",
       royalty: row.royalty_percent ? `${row.royalty_percent}%` : "Tanya Admin",
       city: primaryCityLabel(row) || normalizeText(row.city_origin) || "-",
-      status: normalizeText(row.verification_tier || row.status) || "free",
-      description: truncate(normalizeDescriptionText(row.short_desc || row.full_desc, row.brand_name) || `Peluang franchise ${normalizeBrandName(row.brand_name)}.`, 120),
+      status: disclosure.premium_placement ? "premium" : (disclosure.unclaimed ? "unclaimed" : "free"),
+      description: truncate(normalizeDescriptionText(listingDescriptionForDisplay(row, row.short_desc || row.full_desc, row.brand_name), row.brand_name) || `${disclosure.offer_type_label} ${normalizeBrandName(row.brand_name)}.`, 120),
       image: getThumb(row.cover_url || row.logo_url),
       href: `/peluang-usaha/${row.slug}`,
       budgetHref: budgetRecommendationLabel(capital)?.href || "/peluang-usaha",

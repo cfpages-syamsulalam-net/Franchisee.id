@@ -1,6 +1,33 @@
 (function (window) {
     const FF = window.FranchiseForm = window.FranchiseForm || {};
 
+    FF.readClerkBinding = function () {
+        const auth = window.FranchiseAuth;
+        const clerk = auth && auth.clerk;
+        const userId = clerk && clerk.user && clerk.user.id ? String(clerk.user.id).trim() : '';
+        const sessionId = clerk && clerk.session && clerk.session.id ? String(clerk.session.id).trim() : '';
+        if (!userId || !sessionId) return null;
+        return { userId, sessionId };
+    };
+
+    FF.currentAccountKey = async function () {
+        const live = FF.readClerkBinding();
+        if (live) return live.userId;
+        const auth = window.FranchiseAuth;
+        if (!auth) return '';
+        const fromClerk = function (clerk) {
+            return (clerk && clerk.user && clerk.session && clerk.user.id && clerk.session.id)
+                ? String(clerk.user.id).trim()
+                : '';
+        };
+        try {
+            const clerk = typeof auth.init === 'function' ? await auth.init() : auth.clerk;
+            const key = fromClerk(clerk);
+            if (key) return key;
+        } catch (_error) {}
+        return '';
+    };
+
     // Auto-save configuration
     FF.autoSaveConfig = {
         enabled: true,
@@ -106,6 +133,14 @@
             const formData = new FormData(formElement);
             const data = Object.fromEntries(formData.entries());
             data.form_type = type;
+            const authorityBox = formElement.querySelector('input[name="declare_authority"]');
+            const truthBox = formElement.querySelector('input[name="declare_truth"]');
+            if (authorityBox || truthBox) {
+                data.declare_authority = Boolean(authorityBox && authorityBox.checked === true);
+                data.declare_truth = Boolean(truthBox && truthBox.checked === true);
+                const wordingEl = formElement.querySelector('input[name="wording_version"]');
+                if (wordingEl) data.wording_version = wordingEl.value;
+            }
 
             // Normalize WhatsApp number
             if (Object.prototype.hasOwnProperty.call(data, 'whatsapp')) {
@@ -121,6 +156,41 @@
                 data.form_type = 'claim';
             }
 
+            const declarationChangedMessage = 'Akun berubah. Periksa data dan centang ulang kedua pernyataan.';
+            const isNewBrandDeclaration = !data.unclaimed_id && Boolean(authorityBox || truthBox);
+            const preSubmitEpoch = formElement.dataset ? String(formElement.dataset.declarationEpoch || '0') : '0';
+            const preSubmitBoundAccount = formElement.dataset ? String(formElement.dataset.declarationAccount || '') : '';
+            const preSubmitBoundSession = formElement.dataset ? String(formElement.dataset.declarationSession || '') : '';
+            const preSubmitAuthAck = formElement.dataset ? String(formElement.dataset.declarationAuthAck || '') : '';
+            const preSubmitTruthAck = formElement.dataset ? String(formElement.dataset.declarationTruthAck || '') : '';
+            const preSubmitSavedBrand = formElement.dataset ? String(formElement.dataset.declarationBrand || '') : '';
+            const preSubmitSavedVersion = formElement.dataset ? String(formElement.dataset.declarationVersion || '') : '';
+            const preSubmitBrand = String(formElement.querySelector('input[name="brand_name"]')?.value || data.brand_name || '').trim();
+            const preSubmitWording = String(formElement.querySelector('input[name="wording_version"]')?.value || data.wording_version || '').trim();
+            const preSubmitAuthChecked = Boolean(authorityBox && authorityBox.checked === true);
+            const preSubmitTruthChecked = Boolean(truthBox && truthBox.checked === true);
+            const preSubmitLive = isNewBrandDeclaration ? FF.readClerkBinding() : null;
+
+            if (isNewBrandDeclaration) {
+                if (!preSubmitAuthChecked || !preSubmitTruthChecked) {
+                    throw new Error('Centang kedua pernyataan sebelum mengirim.');
+                }
+                if (
+                    !preSubmitLive ||
+                    !preSubmitBoundAccount ||
+                    !preSubmitBoundSession ||
+                    preSubmitLive.userId !== preSubmitBoundAccount ||
+                    preSubmitLive.sessionId !== preSubmitBoundSession ||
+                    preSubmitAuthAck !== '1' ||
+                    preSubmitTruthAck !== '1' ||
+                    preSubmitSavedBrand !== preSubmitBrand ||
+                    preSubmitSavedVersion !== preSubmitWording
+                ) {
+                    if (typeof FF.resetDeclarations === 'function') FF.resetDeclarations(formElement);
+                    throw new Error(declarationChangedMessage);
+                }
+            }
+
             let authHeaders = {};
             if (window.FranchiseAuth && typeof window.FranchiseAuth.getAuthHeaders === 'function') {
                 authHeaders = await window.FranchiseAuth.getAuthHeaders();
@@ -130,9 +200,51 @@
                 throw new Error('Silakan login terlebih dahulu sebelum menyimpan data.');
             }
 
+            if (isNewBrandDeclaration) {
+                const postLive = FF.readClerkBinding();
+                const postEpoch = formElement.dataset ? String(formElement.dataset.declarationEpoch || '0') : '0';
+                const postBoundAccount = formElement.dataset ? String(formElement.dataset.declarationAccount || '') : '';
+                const postBoundSession = formElement.dataset ? String(formElement.dataset.declarationSession || '') : '';
+                const postAuthAck = formElement.dataset ? String(formElement.dataset.declarationAuthAck || '') : '';
+                const postTruthAck = formElement.dataset ? String(formElement.dataset.declarationTruthAck || '') : '';
+                const postSavedBrand = formElement.dataset ? String(formElement.dataset.declarationBrand || '') : '';
+                const postSavedVersion = formElement.dataset ? String(formElement.dataset.declarationVersion || '') : '';
+                const postBrand = String(formElement.querySelector('input[name="brand_name"]')?.value || '').trim();
+                const postWording = String(formElement.querySelector('input[name="wording_version"]')?.value || '').trim();
+                const postAuthChecked = Boolean(authorityBox && authorityBox.checked === true);
+                const postTruthChecked = Boolean(truthBox && truthBox.checked === true);
+                if (
+                    !postLive ||
+                    postLive.userId !== preSubmitBoundAccount ||
+                    postLive.sessionId !== preSubmitBoundSession ||
+                    postEpoch !== preSubmitEpoch ||
+                    postBoundAccount !== preSubmitBoundAccount ||
+                    postBoundSession !== preSubmitBoundSession ||
+                    postAuthAck !== '1' ||
+                    postTruthAck !== '1' ||
+                    postSavedBrand !== preSubmitSavedBrand ||
+                    postSavedVersion !== preSubmitSavedVersion ||
+                    !postAuthChecked ||
+                    !postTruthChecked ||
+                    postBrand !== preSubmitBrand ||
+                    postWording !== preSubmitWording
+                ) {
+                    if (typeof FF.resetDeclarations === 'function') FF.resetDeclarations(formElement);
+                    throw new Error(declarationChangedMessage);
+                }
+                data.declare_authority = true;
+                data.declare_truth = true;
+                data.wording_version = preSubmitWording;
+            }
+
+            const requestHeaders = {
+                'Content-Type': 'application/json',
+                ...authHeaders,
+                ...(isNewBrandDeclaration ? { 'X-Declaration-Subject': preSubmitBoundAccount } : {}),
+            };
             const response = await fetch('/form-submit', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', ...authHeaders },
+                headers: requestHeaders,
                 body: JSON.stringify(data)
             });
 
@@ -140,13 +252,19 @@
             if (result.success) {
                 if (btn) btn.innerHTML = '<i class="fas fa-check"></i> Berhasil!';
                 const nextTarget = FF.formSuccessNextUrl();
-                FF.setSubmitFeedback(feedback, result.status === 'pending' ? (data.form_type === 'claim' ? 'Klaim diterima untuk ditinjau admin. Listing tetap belum diklaim sampai kepemilikan diverifikasi.' : 'Pendaftaran brand tersimpan dan menunggu verifikasi admin. Kontak serta listing belum ditampilkan publik.') : 'Data tersimpan. Anda bisa lanjut dari Profil atau kembali ke halaman sebelumnya.', 'success', {
+                const publishedText = result.message || 'Data tersimpan. Halaman usaha Anda akan tayang otomatis. Lihat perkembangannya di Profil.';
+                const successText = result.status === 'pending'
+                    ? (data.form_type === 'claim' ? 'Klaim diterima untuk ditinjau admin. Listing tetap belum diklaim sampai kepemilikan diverifikasi.' : 'Pendaftaran brand tersimpan dan menunggu verifikasi admin. Kontak serta listing belum ditampilkan publik.')
+                    : (result.status === 'published' ? publishedText : 'Data tersimpan. Anda bisa lanjut dari Profil atau kembali ke halaman sebelumnya.');
+                FF.setSubmitFeedback(feedback, successText, 'success', {
                     actionLabel: nextTarget === '/profil/' ? 'Buka Profil' : 'Kembali ke peluang',
                     actionUrl: nextTarget
                 });
                 Swal.fire({
                     title: 'Berhasil!',
-                    text: result.status === 'pending' ? (data.form_type === 'claim' ? 'Klaim Anda menunggu verifikasi admin. Listing belum menjadi milik Anda.' : 'Brand Anda menunggu verifikasi admin sebelum listing diterbitkan.') : 'Data Anda sudah tersimpan. Lanjutkan dari Profil atau kembali ke halaman sebelumnya.',
+                    text: result.status === 'pending'
+                        ? (data.form_type === 'claim' ? 'Klaim Anda menunggu verifikasi admin. Listing belum menjadi milik Anda.' : 'Brand Anda menunggu verifikasi admin sebelum listing diterbitkan.')
+                        : (result.status === 'published' ? publishedText : 'Data Anda sudah tersimpan. Lanjutkan dari Profil atau kembali ke halaman sebelumnya.'),
                     icon: 'success',
                     confirmButtonText: nextTarget === '/profil/' ? 'Buka Profil' : 'Kembali ke peluang'
                 }).then(() => {
@@ -161,6 +279,16 @@
                     window.location.href = nextTarget;
                 });
             } else {
+                if (result.error === 'DECLARATION_ACCOUNT_CHANGED' || result.error === 'WORDING_VERSION_CHANGED' || result.error === 'DECLARATION_REQUIRED' || result.error === 'DECLARATION_INVALID') {
+                    if (typeof FF.resetDeclarations === 'function') FF.resetDeclarations(formElement);
+                }
+                if (result.field && typeof window.showErrorMsg === 'function') {
+                    const fieldEl = formElement.querySelector(`[name="${result.field}"]`);
+                    if (fieldEl) {
+                        fieldEl.classList.add('is-invalid');
+                        window.showErrorMsg(fieldEl, result.message || 'Periksa kembali isian ini.');
+                    }
+                }
                 if (result.error === 'BRAND_ALREADY_LISTED' && typeof FF.renderExistingBrandNotice === 'function') {
                     FF.renderExistingBrandNotice(result.matches || []);
                     document.getElementById('franchisor-brand-name')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -336,6 +464,129 @@
             FF.bindLiveValidation(lForm);
             // Restore saved draft on page load
             FF.restoreFranchisorDraft(lForm);
+            if (typeof FF.resetDeclarations === 'function') FF.resetDeclarations(lForm);
+            const brandNameField = lForm.querySelector('input[name="brand_name"]');
+            if (brandNameField) {
+                brandNameField.addEventListener('input', function () {
+                    if (typeof FF.resetDeclarations === 'function') FF.resetDeclarations(lForm);
+                });
+            }
+            const declarationBoxes = lForm.querySelectorAll('input[name="declare_authority"], input[name="declare_truth"]');
+            const currentBrandForDecl = () => String(lForm.querySelector('input[name="brand_name"]')?.value || '').trim();
+            const currentWordingForDecl = () => String(lForm.querySelector('input[name="wording_version"]')?.value || '').trim();
+            const isClaimModeForDecl = () => Boolean(String(lForm.querySelector('[name="unclaimed_id"]')?.value || '').trim());
+            const declarationChangedMsg = 'Akun berubah. Periksa data dan centang ulang kedua pernyataan.';
+            const invalidateDecl = (message) => {
+                if (typeof FF.resetDeclarations === 'function') FF.resetDeclarations(lForm);
+                if (message) {
+                    const fb = typeof FF.ensureSubmitFeedback === 'function' ? FF.ensureSubmitFeedback(lForm) : null;
+                    if (fb && typeof FF.setSubmitFeedback === 'function') {
+                        FF.setSubmitFeedback(fb, message, 'error');
+                    }
+                }
+            };
+            const syncDeclarationAvailability = () => {
+                const claimMode = isClaimModeForDecl();
+                const live = FF.readClerkBinding();
+                declarationBoxes.forEach((box) => {
+                    box.disabled = !claimMode && !live;
+                });
+                if (claimMode || !lForm.dataset) return;
+                const existingAccount = String(lForm.dataset.declarationAccount || '');
+                const existingSession = String(lForm.dataset.declarationSession || '');
+                const authBox = lForm.querySelector('input[name="declare_authority"]');
+                const truthBox = lForm.querySelector('input[name="declare_truth"]');
+                const anyChecked = Boolean(authBox?.checked || truthBox?.checked);
+                if (!live) {
+                    if (anyChecked || existingAccount || existingSession) invalidateDecl(declarationChangedMsg);
+                    return;
+                }
+                if ((existingAccount || existingSession) && (existingAccount !== live.userId || existingSession !== live.sessionId)) {
+                    invalidateDecl(declarationChangedMsg);
+                }
+            };
+            FF.syncDeclarationAvailability = syncDeclarationAvailability;
+            const wordingField = lForm.querySelector('input[name="wording_version"]');
+            if (wordingField && typeof wordingField.addEventListener === 'function') {
+                wordingField.addEventListener('change', function () {
+                    invalidateDecl('');
+                });
+            }
+            let clerkUnsub = null;
+            const attachClerkListener = () => {
+                const clerk = window.FranchiseAuth && window.FranchiseAuth.clerk;
+                if (!clerkUnsub && clerk && typeof clerk.addListener === 'function') {
+                    const maybeUnsub = clerk.addListener(() => syncDeclarationAvailability());
+                    if (typeof maybeUnsub === 'function') clerkUnsub = maybeUnsub;
+                }
+            };
+            syncDeclarationAvailability();
+            attachClerkListener();
+            if (!FF.readClerkBinding() && window.FranchiseAuth && typeof window.FranchiseAuth.init === 'function') {
+                Promise.resolve(window.FranchiseAuth.init())
+                    .then(() => {
+                        attachClerkListener();
+                        syncDeclarationAvailability();
+                    })
+                    .catch(() => {
+                        syncDeclarationAvailability();
+                    });
+            }
+            if (typeof window.addEventListener === 'function') {
+                window.addEventListener('focus', syncDeclarationAvailability);
+                window.addEventListener('beforeunload', () => {
+                    if (typeof clerkUnsub === 'function') {
+                        try { clerkUnsub(); } catch (_error) {}
+                        clerkUnsub = null;
+                    }
+                });
+            }
+            declarationBoxes.forEach((box) => {
+                box.addEventListener('change', function () {
+                    if (!lForm.dataset || isClaimModeForDecl()) return;
+                    const authBox = lForm.querySelector('input[name="declare_authority"]');
+                    const truthBox = lForm.querySelector('input[name="declare_truth"]');
+                    if (!authBox?.checked && !truthBox?.checked) {
+                        invalidateDecl('');
+                        return;
+                    }
+                    const live = FF.readClerkBinding();
+                    if (!live) {
+                        invalidateDecl(declarationChangedMsg);
+                        syncDeclarationAvailability();
+                        return;
+                    }
+                    const brand = currentBrandForDecl();
+                    const wording = currentWordingForDecl();
+                    const existingAccount = String(lForm.dataset.declarationAccount || '');
+                    const existingSession = String(lForm.dataset.declarationSession || '');
+                    const existingBrand = String(lForm.dataset.declarationBrand || '');
+                    const existingVersion = String(lForm.dataset.declarationVersion || '');
+                    if (
+                        (existingAccount || existingSession) &&
+                        (
+                            existingAccount !== live.userId ||
+                            existingSession !== live.sessionId ||
+                            existingBrand !== brand ||
+                            existingVersion !== wording
+                        )
+                    ) {
+                        invalidateDecl(declarationChangedMsg);
+                        return;
+                    }
+                    if (!existingAccount && !existingSession) {
+                        lForm.dataset.declarationAccount = live.userId;
+                        lForm.dataset.declarationSession = live.sessionId;
+                        lForm.dataset.declarationBrand = brand;
+                        lForm.dataset.declarationVersion = wording;
+                    }
+                    if (box.name === 'declare_authority') {
+                        lForm.dataset.declarationAuthAck = box.checked ? '1' : '';
+                    } else if (box.name === 'declare_truth') {
+                        lForm.dataset.declarationTruthAck = box.checked ? '1' : '';
+                    }
+                });
+            });
             
             // AGGRESSIVE AUTO-SAVE: Multiple save triggers for maximum data protection
             

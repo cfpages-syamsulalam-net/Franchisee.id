@@ -15,6 +15,8 @@ import {
   handleUpdateListingLocations,
   handleUpdateOutreachStatus,
   handleUpdatePublication,
+  handleResolveListingReport,
+  handleRestoreModeratedListing,
 } from "./_dashboard-actions.js";
 import { handleSaveOutreachGoogleContacts } from "./_google-contacts.js";
 import { getStaffGoogleContactsState, revokeStaffGoogleContactsConnection } from "./_google-contacts-oauth.js";
@@ -26,6 +28,7 @@ import {
   getOverview,
   getPendingClaims,
   getPendingBrandSubmissions,
+  getListingReports,
   parseReviewCursor,
   getPendingPremiumPayments,
   getPremiumOperations,
@@ -66,26 +69,39 @@ export async function onRequestGet({ request, env }) {
     const auth = await requireDashboardAccess(request, env, { fast: true });
     const db = env.franchise_db;
     const url = new URL(request.url);
-    const brandCursor = parseReviewCursor(url.searchParams.get("brand_cursor"));
-    const claimCursor = parseReviewCursor(url.searchParams.get("claim_cursor"));
-    if ((url.searchParams.get("brand_cursor") && !brandCursor) || (url.searchParams.get("claim_cursor") && !claimCursor)) {
+    const brandCursorRaw = url.searchParams.get("brand_cursor");
+    const exceptionCursorRaw = url.searchParams.get("exception_cursor");
+    const claimCursorRaw = url.searchParams.get("claim_cursor");
+    const reportCursorRaw = url.searchParams.get("report_cursor");
+    const holdCursorRaw = url.searchParams.get("hold_cursor");
+    if (
+      (brandCursorRaw !== null && !parseReviewCursor(brandCursorRaw))
+      || (exceptionCursorRaw !== null && !parseReviewCursor(exceptionCursorRaw))
+      || (claimCursorRaw !== null && !parseReviewCursor(claimCursorRaw))
+      || (reportCursorRaw !== null && !parseReviewCursor(reportCursorRaw))
+      || (holdCursorRaw !== null && !parseReviewCursor(holdCursorRaw))
+    ) {
       return jsonResponse({ success: false, error: "INVALID_REVIEW_CURSOR" }, { status: 400 });
     }
     const fallback = (value) => Promise.resolve(value).catch(() => null);
     // Review data loads independently of the other dashboard tabs: a failure in an
     // unrelated feature must not hide pending review work.
-    let pendingBrandSubmissions = { summary: { pending_count: 0, oldest_pending_at: null, oldest_age_minutes: null }, pending: [], history: [], next_cursor: null };
+    let pendingBrandSubmissions = { summary: { pending_count: 0, oldest_pending_at: null, oldest_age_minutes: null }, pending: [], history: [], next_cursor: null, exceptions: { count: 0, items: [], next_cursor: null } };
     let pendingClaims = { summary: { pending_count: 0, oldest_pending_at: null, oldest_age_minutes: null }, pending: [], history: [], next_cursor: null };
     let reviewError = null;
+    let listingReports = { summary: { pending_count: 0, oldest_pending_at: null, oldest_age_minutes: null, hold_count: 0 }, pending: [], history: [], next_cursor: null, holds: [], next_hold_cursor: null };
     if (isAdmin(auth)) {
-      const [brandResult, claimResult] = await Promise.allSettled([
-        getPendingBrandSubmissions(db, { cursor: brandCursor }),
-        getPendingClaims(db, { cursor: claimCursor }),
+      const [brandResult, claimResult, reportResult] = await Promise.allSettled([
+        getPendingBrandSubmissions(db, { cursor: brandCursorRaw, exceptionCursor: exceptionCursorRaw }),
+        getPendingClaims(db, { cursor: claimCursorRaw }),
+        getListingReports(db, { cursor: reportCursorRaw, holdCursor: holdCursorRaw }),
       ]);
       if (brandResult.status === "fulfilled") pendingBrandSubmissions = brandResult.value;
       else reviewError = "BRAND_REVIEW_LOAD_FAILED";
       if (claimResult.status === "fulfilled") pendingClaims = claimResult.value;
       else reviewError = reviewError || "CLAIM_REVIEW_LOAD_FAILED";
+      if (reportResult.status === "fulfilled") listingReports = reportResult.value;
+      else reviewError = reviewError || "LISTING_REPORT_LOAD_FAILED";
     }
 
     const [overview, dataQuality, publishState, publicationControls, outreachQueue, outreachSummary, googleContacts, pendingPremiumPayments, premiumOperations, recentOutreach, editSuggestions, editableListings, leadSummary, systemHealth, ocrProviders, ocrJobs, ocrSchedulers] = await Promise.all([
@@ -133,6 +149,7 @@ export async function onRequestGet({ request, env }) {
       review_error: reviewError,
       pending_claims: pendingClaims,
       pending_brand_submissions: pendingBrandSubmissions,
+      listing_reports: isAdmin(auth) ? listingReports : null,
       pending_premium_payments: pendingPremiumPayments || [],
       premium_operations: premiumOperations,
       recent_outreach: recentOutreach,
@@ -188,6 +205,8 @@ export async function onRequestPost({ request, env }) {
     if (data.action === "update_premium_settings") return handleUpdatePremiumSettings(env.franchise_db, auth, data);
     if (data.action === "refresh_quality_checks") return handleRefreshQualityChecks(env.franchise_db, auth);
     if (data.action === "update_publication") return handleUpdatePublication(env.franchise_db, auth, data);
+    if (data.action === "resolve_listing_report") return handleResolveListingReport(env.franchise_db, auth, data);
+    if (data.action === "restore_moderated_listing") return handleRestoreModeratedListing(env.franchise_db, auth, data);
     if (data.action === "update_listing_locations") return handleUpdateListingLocations(env.franchise_db, auth, data);
     if (data.action === "update_ocr_provider_config") return handleUpdateOcrProviderConfig(env.franchise_db, auth, data, env);
     if (data.action === "toggle_ocr_provider_enabled") return handleToggleOcrProviderEnabled(env.franchise_db, auth, data, env);

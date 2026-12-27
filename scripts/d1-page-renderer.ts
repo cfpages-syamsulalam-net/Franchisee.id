@@ -8,6 +8,9 @@ import { generatePremiumLeadPanel } from "../src/lib/franchise-premium-detail";
 import { injectDetailAssets } from "../src/lib/franchise-static-assets";
 import type { D1FranchiseRow } from "../src/lib/shared-schemas";
 import { escapeScriptJson } from "../src/lib/public-listing.js";
+import { listingProjectionDigest } from "../src/lib/listing-build-projection.mjs";
+import { listingDescriptionForDisplay, listingDisclosure, listingOptionalFieldForDisplay, renderDisclosureList } from "../src/lib/listing-disclosure";
+import { buyerTipHtml, listingReportActionsHtml } from "../src/lib/listing-rules.js";
 
 const GENERATED_MARKER = "<!-- d1-generated:franchisee.id";
 const SITE_FALLBACK_IMAGE = "/wp-content/uploads/2025/09/franchise.id-favicon-logo.png";
@@ -41,15 +44,17 @@ export function renderDetailPage(row: D1FranchiseRow, template: string): string 
   const isUnclaimed = tier === "unclaimed";
   const brandName = normalizeText(row.brand_name);
   const category = canonicalCategoryLabel(normalizeText(row.category)) || "Bisnis Umum";
-  const description = normalizeText(row.full_desc || row.short_desc) || `Peluang usaha franchise ${brandName}.`;
+  const disclosure = listingDisclosure(row);
+  const offerLabel = disclosure.offer_type === "waralaba" ? "Waralaba" : "Kemitraan / peluang usaha";
+  const description = normalizeText(listingDescriptionForDisplay(row, row.full_desc || row.short_desc, brandName)) || `${offerLabel} ${brandName}.`;
   const logoUrl = normalizeUrl(row.logo_url);
   const heroImage = normalizeUrl(row.cover_url || row.logo_url);
   const ogImage = logoUrl || heroImage || SITE_FALLBACK_IMAGE;
   const minimumModal = formatRupiah(
     row.total_investment_idr || row.min_investment_idr || row.package_price_idr || row.package_min_capital_idr,
   );
-  const seoTitle = `Franchise ${brandName} - Info Modal & Peluang Usaha 2026`;
-  const seoDescription = `Cek modal dan biaya franchise ${brandName}. Dapatkan profil lengkap, syarat jadi mitra, dan kontak resmi franchisor ${brandName} di Franchisee.id.`;
+  const seoTitle = `${offerLabel} ${brandName} - Info Modal & Peluang Usaha 2026`;
+  const seoDescription = `Lihat ${offerLabel} ${brandName}: modal, label yang dinyatakan franchisor dan yang belum diverifikasi, serta kontak di Franchisee.id.`;
 
   const replacements: Record<string, string> = {
     "{BRAND_NAME}": escapeHtml(brandName),
@@ -61,7 +66,7 @@ export function renderDetailPage(row: D1FranchiseRow, template: string): string 
     "{FRANCHISE_FEE}": escapeHtml(formatRupiah(row.fee_license_idr)),
     "{ROYALTY_FEE}": escapeHtml(row.royalty_percent ? `${row.royalty_percent}%` : "Tanya Admin"),
     "{YEAR_ESTABLISHED}": escapeHtml(row.year_established ? String(row.year_established) : "-"),
-    "{OUTLETS_NUMBER}": escapeHtml(normalizeText(row.outlets_location) || "-"),
+    "{OUTLETS_NUMBER}": escapeHtml(listingOptionalFieldForDisplay(row, row.outlets_location) || "-"),
     "{BEP_PERIOD}": escapeHtml(row.estimated_bep_months ? `${row.estimated_bep_months} bulan` : "Tanya Admin"),
     "{ADVERTISING_FEE}": "Tanya Admin",
     "{LONG_DESCRIPTION}": escapeHtml(description),
@@ -70,7 +75,7 @@ export function renderDetailPage(row: D1FranchiseRow, template: string): string 
     "{OG_IMAGE}": escapeAttr(ogImage),
     "{SEO_TITLE}": escapeHtml(seoTitle),
     "{SEO_DESCRIPTION}": escapeHtml(seoDescription),
-    "{VERIFIED_ICON}": tier === "verified" || tier === "premium" ? '<i class="fas fa-check-circle franchise-verified-badge" title="Verified Brand"></i>' : "",
+    "{VERIFIED_ICON}": "",
     "{TITLE_ACTIONS}": "",
     "{INFO_SECTION_ACTIONS}": "",
     "{DETAIL_QUICK_FACTS}": generateDetailQuickFacts(row, tier),
@@ -81,14 +86,18 @@ export function renderDetailPage(row: D1FranchiseRow, template: string): string 
     "{DYNAMIC_TABS_CONTENT}": generateTabs(row, description, isUnclaimed, { logoUrl, category, minimumModal }),
   };
 
-  let html = template.replace("<!-- DYNAMIC_DISCLAIMER_BOX -->", isUnclaimed ? generateDisclaimer(row) : "");
+  let html = template.replace(
+    "<!-- DYNAMIC_DISCLAIMER_BOX -->",
+    `${isUnclaimed ? generateDisclaimer(row) : ""}${generateListingNotice(row)}`,
+  );
 
   for (const [key, value] of Object.entries(replacements)) {
     html = html.split(key).join(value);
   }
 
   const enhanced = injectDetailAssets(replaceLegacyFloatingContacts(canonicalizeLegacyLinks(html), row));
-  return normalizeGeneratedHtml(`${GENERATED_MARKER}:v1 slug=${escapeAttr(row.slug)} franchise_id=${escapeAttr(row.id)} -->\n${enhanced}`);
+  const contentDigest = listingProjectionDigest(row);
+  return normalizeGeneratedHtml(`${GENERATED_MARKER}:v1 slug=${escapeAttr(row.slug)} franchise_id=${escapeAttr(row.id)} content_digest=${contentDigest} -->\n${enhanced}`);
 }
 
 export function compareFranchises(a: D1FranchiseRow, b: D1FranchiseRow) {
@@ -116,16 +125,18 @@ function generateCard(row: D1FranchiseRow, index: number) {
     ? `<img loading="lazy" src="${escapeAttr(imageUrl)}" alt="${escapeAttr(brandName)}" width="300" height="150">`
     : `<div class="franchise-css-placeholder" aria-label="${escapeAttr(brandName)}"><span>${escapeHtml(initials(brandName))}</span></div>`;
   const modal = formatRupiah(row.total_investment_idr || row.min_investment_idr || row.package_price_idr || row.package_min_capital_idr);
-  const desc = truncate(normalizeText(row.short_desc || row.full_desc) || `Peluang usaha franchise ${brandName}.`, 90);
+  const disclosure = listingDisclosure(row);
+  const cardOfferLabel = disclosure.offer_type === "waralaba" ? "Waralaba" : "Kemitraan / peluang usaha";
+  const desc = truncate(normalizeText(listingDescriptionForDisplay(row, row.short_desc || row.full_desc, brandName)) || `${cardOfferLabel} ${brandName}.`, 90);
   const badge =
-    tier === "VERIFIED" || tier === "PREMIUM"
-      ? `<span class="franchise-status-badge ${tier === "PREMIUM" ? "franchise-status-premium" : "franchise-status-verified"} franchise-status-badge--icon-only" aria-label="${tier === "PREMIUM" ? "Brand Premium" : "Brand Terverifikasi"}" data-fr-tooltip="${tier === "PREMIUM" ? "Brand Premium: Listing prioritas resmi dan terverifikasi." : "Brand Terverifikasi: Profil resmi terverifikasi."}"><i class="fas ${tier === "PREMIUM" ? "fa-crown" : "fa-check-circle"}" aria-hidden="true"></i></span>`
+    tier === "PREMIUM"
+      ? `<span class="listing-placement-label franchise-status-premium">Premium · penempatan berbayar</span>`
       : tier === "UNCLAIMED"
-        ? `<span class="franchise-status-badge franchise-status-unclaimed franchise-status-badge--icon-only" aria-label="Halaman Belum Dikelola" data-fr-tooltip="Halaman Belum Dikelola: Profil ini dihimpun dari sumber publik dan belum dikelola langsung oleh pemilik brand."><i class="fas fa-store-slash" aria-hidden="true"></i></span>`
+        ? `<span class="franchise-status-badge franchise-status-unclaimed" aria-label="Halaman Belum Dikelola"><i class="fas fa-store-slash" aria-hidden="true"></i> Halaman belum dikelola</span>`
         : "";
 
   return `
-    <div id="uc_post_grid_elementor_d0f4a5f_item${index}" class="uc_post_grid_style_one_item ue_post_grid_item ue-item ${escapeAttr(tier.toLowerCase())}-tier">
+    <div id="uc_post_grid_elementor_d0f4a5f_item${index}" class="uc_post_grid_style_one_item ue_post_grid_item ue-item ${escapeAttr(tier.toLowerCase())}-tier" data-franchise-card data-franchise-id="${escapeAttr(row.id)}" data-content-digest="${listingProjectionDigest(row)}" data-status="${escapeAttr(tier.toLowerCase())}">
         <a class="uc_post_grid_style_one_image" href="${escapeAttr(link)}">
             <div class="uc_post_image">
                 ${imageBlock}
@@ -148,7 +159,10 @@ function generateCard(row: D1FranchiseRow, index: number) {
                             Modal: <b>${escapeHtml(modal)}</b>
                         </span>
                     </div>
+                    ${renderDisclosureList(row, { compact: true })}
                     <div class="uc_post_text">${escapeHtml(desc)}</div>
+                    ${buyerTipHtml()}
+                    ${listingReportActionsHtml(row.slug)}
                 </div>
                 <div class="uc_post_button">
                     <a class="uc_more_btn" href="${escapeAttr(link)}">
@@ -161,6 +175,7 @@ function generateCard(row: D1FranchiseRow, index: number) {
 }
 
 function generateJsonLd(row: D1FranchiseRow, description: string, logoUrl: string) {
+  const disclosure = listingDisclosure(row);
   const schema = {
     "@context": "https://schema.org",
     "@type": "Brand",
@@ -168,9 +183,17 @@ function generateJsonLd(row: D1FranchiseRow, description: string, logoUrl: strin
     description,
     url: `https://franchisee.id/peluang-usaha/${row.slug}`,
     logo: logoUrl,
-    category: canonicalCategoryLabel(row.category) || "Franchise",
+    category: disclosure.jsonld_category,
   };
   return `<script type="application/ld+json">${escapeScriptJson(schema)}</script>`;
+}
+
+function generateListingNotice(row: D1FranchiseRow) {
+  return `<section class="listing-notice" aria-label="Informasi dan label penawaran">
+    ${renderDisclosureList(row)}
+    ${buyerTipHtml()}
+    ${listingReportActionsHtml(row.slug)}
+  </section>`;
 }
 
 function generateBreadcrumbs(row: D1FranchiseRow) {

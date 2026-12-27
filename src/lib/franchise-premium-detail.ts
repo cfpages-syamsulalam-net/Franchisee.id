@@ -1,5 +1,7 @@
 import type { D1FranchiseRow } from "./shared-schemas";
 import { canonicalCategoryLabel } from "../shared/franchise-category-route.mjs";
+import { isDeclaredListing, listingOptionalFieldForDisplay } from "./listing-disclosure";
+import { selectWhatsappContact } from "./franchise-contact";
 import {
   escapeAttr,
   escapeHtml,
@@ -24,7 +26,9 @@ export function isPremiumListing(row: D1FranchiseRow) {
 export function generatePremiumLeadPanel(row: D1FranchiseRow) {
   if (!isPremiumListing(row)) return "";
   const brandName = normalizeBrandName(row.brand_name);
-  const whatsappUrl = whatsappHref(row.whatsapp || row.phone);
+  const whatsappUrl = isDeclaredListing(row)
+    ? (selectWhatsappContact(row)?.whatsappHref || "")
+    : whatsappHref(row.whatsapp || row.phone);
   const detailPath = `/peluang-usaha/${row.slug}`;
   const hasProposal = extractUrls(row.proposal_url).length > 0;
 
@@ -145,7 +149,7 @@ function generateFaqTab(row: D1FranchiseRow): DetailTabEntry {
   const brandName = normalizeBrandName(row.brand_name);
   const investment = formatRupiah(row.total_investment_idr || row.min_investment_idr || row.package_price_idr || row.package_min_capital_idr);
   const category = canonicalCategoryLabel(normalizeText(row.category)) || "kategori ini";
-  const support = normalizeText(row.support_system);
+  const support = listingOptionalFieldForDisplay(row, row.support_system);
   const faqItems = [
     ["Berapa estimasi modal awal?", investment === "Tanya Admin" ? "Modal belum ditampilkan lengkap. Gunakan tombol minta info untuk mendapatkan rincian terbaru dari brand." : `Estimasi modal yang tersedia mulai dari ${investment}.`],
     ["Cocok untuk siapa?", `${brandName} cocok dipertimbangkan oleh calon mitra yang mencari peluang di ${category}.`],

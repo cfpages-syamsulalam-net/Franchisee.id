@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+// @ts-ignore -- the Functions modules are plain JavaScript
 import { upsertD1User } from "../functions/_clerk-auth.js";
+// @ts-ignore -- the Functions modules are plain JavaScript
 import { updateAccount } from "../functions/_profile-account.js";
 import { createTestDb, makeD1 } from "./db-fixtures";
 
@@ -42,7 +44,7 @@ async function main() {
   const refused = await updateAccount(env, d1, actor, { email: "waiting@example.invalid", display_name: "Uji" }, clerk);
   assert.equal(refused.status, 409);
   assert.equal((await refused.json()).error, "EMAIL_NOT_VERIFIED");
-  assert.deepEqual(calls, [], "Clerk is not written");
+  assert.equal(calls.length, 0, "Clerk is not written");
   assert.equal(storedEmail(), "mine@example.invalid", "D1 is not written");
 
   const accepted = await updateAccount(env, d1, actor, { email: "second@example.invalid", display_name: "Uji" }, clerk);

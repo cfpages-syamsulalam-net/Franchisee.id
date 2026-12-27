@@ -14,10 +14,9 @@ import { renderDetailPage as renderAstroDetail } from "../src/lib/franchise-stat
 // @ts-ignore Node ESM helper without generated declarations.
 import { renderDetailPage as renderBridgeDetail } from "./d1-page-renderer.ts";
 
-const requireHelper = createRequire(import.meta.url);
+const requireHelper = createRequire(__filename);
 const { DatabaseSync } = requireHelper("node:sqlite");
-const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, "..");
+const root = path.resolve(__dirname, "..");
 const workspaceTmp = path.resolve(root, "..", "jobs", "part1-publish", "tmp");
 
 function createDb() {

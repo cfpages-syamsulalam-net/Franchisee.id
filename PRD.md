@@ -57,7 +57,7 @@ confirm the signer's identity.
 
 A full backend review found faults that are being repaired in six parts, released one at a time:
 1. 🔄 Publishing and the new-brand review queue
-2. ❌ Automatic publishing with honest labels, declarations, report link and rules page
+2. 🔄 Automatic publishing with honest labels, declarations, report link and rules page (part 2a offline checks implemented and passing; awaiting engineering review and real-data acceptance)
 3. ❌ Brand proof upload and automatic check (designed)
 4. ❌ Private data handling
 5. ❌ Sign-in and roles

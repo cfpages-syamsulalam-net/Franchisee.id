@@ -272,6 +272,13 @@
         return;
       }
 
+      const declareForm = event.target.closest("[data-declare-pending-form]");
+      if (declareForm) {
+        event.preventDefault();
+        await submitDeclarePendingBrand(declareForm);
+        return;
+      }
+
       const premiumForm = event.target.closest("[data-premium-confirm-form]");
       if (premiumForm) {
         event.preventDefault();
@@ -547,6 +554,63 @@
       setMessage(message, error.message || "Data gagal disimpan.", "error");
     } finally {
       setBusy(form, false);
+    }
+  }
+
+  async function submitDeclarePendingBrand(form) {
+    const message = form.querySelector("[data-declare-message]");
+    const authority = form.querySelector('input[name="declare_authority"]');
+    const truth = form.querySelector('input[name="declare_truth"]');
+    const wording = form.querySelector('input[name="wording_version"]');
+    const declarationVersion = form.querySelector('input[name="declaration_version"]');
+    const reviewId = form.querySelector('input[name="review_id"]');
+    if (message) { message.textContent = "Menyimpan..."; message.setAttribute("data-tone", ""); }
+    if (!authority || !truth || !authority.checked || !truth.checked) {
+      if (message) { message.textContent = "Centang kedua pernyataan sebelum mengirim."; message.setAttribute("data-tone", "error"); }
+      return;
+    }
+    const button = form.querySelector('button[type="submit"]');
+    if (button) button.disabled = true;
+    try {
+      const headers = await Auth.getAuthHeaders();
+      const response = await fetch("/profile-data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({
+          action: "declare_pending_brand",
+          review_id: reviewId ? reviewId.value : "",
+          declare_authority: authority.checked === true,
+          declare_truth: truth.checked === true,
+          wording_version: wording ? wording.value : "",
+          declaration_version: declarationVersion ? declarationVersion.value : "",
+        }),
+      });
+      const payload = await readProfileJson(response, "Pernyataan belum bisa dikirim.");
+      if (!payload.success) {
+        if (response.status === 409 || payload.error === "DECLARATION_DATA_CHANGED") {
+          authority.checked = false;
+          truth.checked = false;
+          const conflictText = payload.message || "Data pengajuan berubah. Periksa kembali dan centang ulang kedua pernyataan.";
+          await loadProfile();
+          const refreshedForm = reviewId
+            ? Array.from(document.querySelectorAll("[data-declare-pending-form]")).find((el) => el.querySelector('input[name="review_id"]')?.value === reviewId.value)
+            : null;
+          const refreshedMsg = refreshedForm ? refreshedForm.querySelector("[data-declare-message]") : message;
+          if (refreshedMsg) {
+            refreshedMsg.textContent = conflictText;
+            refreshedMsg.setAttribute("data-tone", "error");
+          }
+          return;
+        }
+        const missing = payload.fields && typeof payload.fields === "object" ? Object.keys(payload.fields) : [];
+        throw new Error((payload.message || "Pernyataan belum bisa dikirim.") + (missing.length ? " Kolom belum lengkap: " + missing.join(", ") + "." : ""));
+      }
+      if (message) { message.textContent = payload.message || "Data tersimpan. Halaman usaha Anda akan tayang otomatis. Lihat perkembangannya di Profil."; message.setAttribute("data-tone", "success"); }
+      await loadProfile();
+    } catch (error) {
+      if (message) { message.textContent = error.message || "Pernyataan belum bisa dikirim."; message.setAttribute("data-tone", "error"); }
+    } finally {
+      if (button) button.disabled = false;
     }
   }
 

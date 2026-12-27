@@ -28,6 +28,7 @@ const FranchiseeProfileSchema = z.object({
 
 const FranchisorProfileSchema = z.object({
   action: z.literal("update_franchisor_profile"),
+  franchise_id: optionalText(120),
   company_name: optionalText(180),
   country_code: optionalText(12),
   whatsapp: optionalText(40),
@@ -185,6 +186,15 @@ const LeadStatusSchema = z.object({
   status: z.enum(["new", "sent", "viewed", "contacted", "qualified", "closed", "archived"]),
 });
 
+const DeclarePendingBrandSchema = z.object({
+  action: z.literal("declare_pending_brand"),
+  review_id: z.string().trim().min(1).max(120),
+  declare_authority: z.boolean(),
+  declare_truth: z.boolean(),
+  wording_version: z.string().trim().min(1).max(80),
+  declaration_version: z.string().trim().regex(/^[0-9a-f]{64}$/),
+}).strict();
+
 export const MutationSchema = z.discriminatedUnion("action", [
   AccountSchema,
   FranchiseeProfileSchema,
@@ -199,6 +209,7 @@ export const MutationSchema = z.discriminatedUnion("action", [
   LeadStatusSchema,
   CreatePremiumOrderSchema,
   ConfirmPremiumPaymentSchema,
+  DeclarePendingBrandSchema,
 ]);
 
 function optionalText(max) {

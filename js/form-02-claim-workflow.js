@@ -73,6 +73,9 @@
             fBrandName.classList.add('is-valid');
             fBrandName.readOnly = true;
         }
+        if (typeof FF.resetDeclarations === 'function') {
+            FF.resetDeclarations(document.getElementById('franchiseListingForm'));
+        }
 
         if (fCategory && brand.category) {
             Array.from(fCategory.options).forEach((opt) => {
@@ -197,7 +200,7 @@
                 : match.state === 'pending_review'
                 ? 'Pendaftaran brand belum diterbitkan'
                 : match.state === 'managed'
-                    ? (match.ownership_confirmed ? 'Pengelola dikonfirmasi admin' : 'Dikelola; kepemilikan belum diverifikasi')
+                    ? (match.ownership_confirmed ? 'Pengelola disetujui admin; kepemilikan merek belum diverifikasi' : 'Dikelola; kepemilikan belum diverifikasi')
                     : 'Sudah tercantum';
             detail.textContent = location ? state + ' · ' + location : state;
             item.appendChild(detail);

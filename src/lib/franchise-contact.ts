@@ -1,17 +1,33 @@
 import type { FranchiseStaticRow } from "./franchise-static";
 import {
+  COUNTRY_METADATA,
   formatInternationalPhone as formatInternationalPhoneFromMetadata,
   internationalMobileRuleForDigits,
 } from "./country-metadata";
 import { escapeAttr, escapeHtml, normalizeExternalUrl, normalizeText } from "./franchise-text";
+import { isDeclaredListing } from "./listing-disclosure";
+import {
+  PHONE_INLINE_GROUP_CLASS,
+  PHONE_INLINE_WS_CLASS,
+  PHONE_WS_CLASS,
+} from "./phone-format.mjs";
+import {
+  EXPLICIT_DELIMITER_RE,
+  consumeGroupedPhoneCandidate,
+  hasUsefulDigitVariety,
+  resolveWholePhoneDestination,
+  type NormalizedPhoneDigits,
+} from "./phone-contact-parse.mjs";
 
-interface ParsedPhoneContact {
+export interface SelectedWhatsappContact {
   label: string;
   display: string;
   href: string;
   whatsappHref: string;
   type: "whatsapp" | "mobile" | "landline";
 }
+
+type ParsedPhoneContact = SelectedWhatsappContact;
 
 export function generateContactBlock(row: FranchiseStaticRow, isUnclaimed = false) {
   const links = [
@@ -55,8 +71,23 @@ export function generateContactBlock(row: FranchiseStaticRow, isUnclaimed = fals
   return `<div class="franchise-contact-block"><p>${escapeHtml(lead)}</p>${contactList}${linkList}</div>`;
 }
 
+export function selectWhatsappContact(
+  row: { listing_declared?: number | boolean | string | null; whatsapp?: unknown; phone?: unknown } | null | undefined,
+): SelectedWhatsappContact | null {
+  if (!row || typeof row !== "object") return null;
+  if (isDeclaredListing(row)) {
+    const rawWa = typeof row.whatsapp === "string" ? row.whatsapp.trim() : "";
+    if (!rawWa || !STRUCTURED_DIGITS_RE.test(rawWa)) return null;
+    const digits = rawWa.startsWith("+") ? rawWa.slice(1) : rawWa;
+    const parsed = resolveStructuredMobile(digits);
+    if (!parsed || !parsed.canUseWhatsApp) return null;
+    return buildParsedContact(parsed, "WhatsApp", "whatsapp");
+  }
+  return parsePhoneContacts(row.whatsapp || row.phone, "WhatsApp", "whatsapp").find((contact) => Boolean(contact.whatsappHref)) || null;
+}
+
 export function replaceLegacyFloatingContacts(html: string, row: FranchiseStaticRow) {
-  const whatsapp = parsePhoneContacts(row.whatsapp || row.phone, "WhatsApp", "whatsapp").find((contact) => contact.whatsappHref);
+  const whatsapp = selectWhatsappContact(row);
   const phone = parsePhoneContacts(row.phone, "Telepon", "phone").find((contact) => contact.href !== whatsapp?.href);
   const contactName = normalizeText(row.pic_name) || normalizeText(row.brand_name);
   const buttons = [
@@ -74,33 +105,113 @@ export function replaceLegacyFloatingContacts(html: string, row: FranchiseStatic
     .replace(/<div class="tlp-floating"[\s\S]*?<\/div>/, "");
 }
 
+const STRUCTURED_DIGITS_RE = /^\+?\d+$/;
+const INLINE_WS_CHAR_RE = new RegExp(`[${PHONE_INLINE_WS_CLASS}]`);
+const ALL_WS_RE = new RegExp(`[${PHONE_WS_CLASS}]+`, "g");
+const ID_METADATA = COUNTRY_METADATA.find((country) => country.dialCode === "+62");
+const ID_MOBILE_INTL_RE = new RegExp(`^62${ID_METADATA ? ID_METADATA.internationalMobilePattern : "8\\d{8,11}"}$`);
+
+const FREE_TEXT_START_PATTERN = buildFreeTextStartPattern();
+
+function buildFreeTextStartPattern() {
+  const g = `[${PHONE_INLINE_GROUP_CLASS}]*`;
+  const parts: string[] = [
+    `(?:\\+?${g}62|0)(?=${g}[2-9])`,
+  ];
+  const sorted = [...COUNTRY_METADATA].sort(
+    (a, b) => b.dialCode.replace(/\D/g, "").length - a.dialCode.replace(/\D/g, "").length,
+  );
+  for (const country of sorted) {
+    const dial = country.dialCode.replace(/\D/g, "");
+    if (dial === "62") continue;
+    if (dial === "1") {
+      parts.push(`\\+${g}1(?=${g}[2-9])`);
+      continue;
+    }
+    const patternHead = country.internationalMobilePattern.slice(0, 1) === "["
+      ? country.internationalMobilePattern.slice(0, country.internationalMobilePattern.indexOf("]") + 1)
+      : country.internationalMobilePattern.slice(0, country.internationalMobilePattern.startsWith("20") ? 2 : 1);
+    const headExpr = patternHead.split("").join(g);
+    parts.push(`\\+?${g}${dial}(?=${g}${patternHead.length === 2 && !patternHead.startsWith("[") ? headExpr : patternHead})`);
+  }
+  parts.push(`1(?=${g}5${g}0${g}0${g}\\d)`);
+  return new RegExp(`(?:\\(${g})?(?:${parts.join("|")})`, "g");
+}
+
+function resolveStructuredMobile(digits: string): NormalizedPhoneDigits | null {
+  if (!hasUsefulDigitVariety(digits)) return null;
+  if (ID_MOBILE_INTL_RE.test(digits)) {
+    return {
+      countryCode: "62",
+      localDigits: `0${digits.slice(2)}`,
+      internationalDigits: digits,
+      kind: "mobile",
+      canUseWhatsApp: true,
+    };
+  }
+  const internationalRule = internationalMobileRuleForDigits(digits);
+  if (internationalRule) {
+    return {
+      countryCode: internationalRule.countryCode,
+      localDigits: internationalRule.localDigits,
+      internationalDigits: digits,
+      kind: "international_mobile",
+      canUseWhatsApp: true,
+    };
+  }
+  return null;
+}
+
+function resolveDisplayPhoneDestination(value: string): NormalizedPhoneDigits | null {
+  const digits = value.replace(/\D/g, "");
+  const displayDigits = !value.trim().startsWith("+") && digits.startsWith("00") ? digits.slice(2) : digits;
+  if (!hasUsefulDigitVariety(displayDigits)) return null;
+  return resolveWholePhoneDestination(value, COUNTRY_METADATA);
+}
+
+function buildParsedContact(parsed: NormalizedPhoneDigits, label: string, source: "whatsapp" | "phone"): ParsedPhoneContact {
+  const type = classifyPhone(parsed, label, source);
+  return {
+    label,
+    display: formatPhoneDisplay(parsed, type),
+    href: toPhoneHref(parsed),
+    whatsappHref: parsed.canUseWhatsApp ? `https://wa.me/${parsed.internationalDigits}` : "",
+    type,
+  };
+}
+
 function parsePhoneContacts(value: unknown, defaultLabel: string, source: "whatsapp" | "phone"): ParsedPhoneContact[] {
-  const text = normalizeText(value);
-  if (!text) return [];
+  const rawText = (value ?? "").toString().trim();
+  if (!rawText) return [];
+
+  // Structured mobile path: validate the entire digit sequence directly against
+  // COUNTRY_METADATA and never fall back to free-text prefix extraction.
+  if (STRUCTURED_DIGITS_RE.test(rawText)) {
+    const digits = rawText.startsWith("+") ? rawText.slice(1) : rawText;
+    const direct = resolveStructuredMobile(digits) || resolveDisplayPhoneDestination(digits);
+    return direct ? [buildParsedContact(direct, defaultLabel, source)] : [];
+  }
 
   const contacts: ParsedPhoneContact[] = [];
-  const starts = findPhoneStarts(text);
+  const segments = rawText.split(EXPLICIT_DELIMITER_RE);
+  for (const segment of segments) {
+    const text = segment.replace(ALL_WS_RE, " ").trim();
+    if (!text) continue;
+    const starts = findPhoneStarts(text);
+    for (let index = 0; index < starts.length; index += 1) {
+      const start = starts[index];
+      const nextStart = starts[index + 1] ?? text.length;
+      const slice = text.slice(start, nextStart);
+      const raw = consumeGroupedPhoneCandidate(slice);
+      if (!raw) continue;
 
-  for (let index = 0; index < starts.length; index += 1) {
-    const start = starts[index];
-    const nextStart = starts[index + 1] ?? text.length;
-    const slice = text.slice(start, nextStart);
-    const raw = matchPhoneCandidate(slice);
-    if (!raw) continue;
+      const parsed = resolveDisplayPhoneDestination(raw);
+      if (!parsed) continue;
 
-    const parsed = normalizePhoneDigits(raw);
-    if (!parsed) continue;
-
-    const end = start + raw.length;
-    const label = inferPhoneLabel(text, start, end, defaultLabel);
-    const type = classifyPhone(parsed, label, source);
-    contacts.push({
-      label: label || defaultLabel,
-      display: formatPhoneDisplay(parsed, type),
-      href: toPhoneHref(parsed),
-      whatsappHref: parsed.canUseWhatsApp ? `https://wa.me/${parsed.internationalDigits}` : "",
-      type,
-    });
+      const end = start + raw.length;
+      const label = inferPhoneLabel(text, start, end, defaultLabel);
+      contacts.push(buildParsedContact(parsed, label || defaultLabel, source));
+    }
   }
 
   return contacts;
@@ -108,7 +219,7 @@ function parsePhoneContacts(value: unknown, defaultLabel: string, source: "whats
 
 function findPhoneStarts(text: string) {
   const starts: number[] = [];
-  const startPattern = /(?:\(\s*)?(?:(?:\+?\s*62|0)(?=[\s().-]*[2-9])|\+?\s*886(?=[\s().-]*9)|\+?\s*852(?=[\s().-]*[569])|\+?\s*853(?=[\s().-]*6)|\+?\s*84(?=[\s().-]*[35789])|\+?\s*86(?=[\s().-]*1)|\+?\s*65(?=[\s().-]*[689])|\+?\s*60(?=[\s().-]*1)|\+?\s*673(?=[\s().-]*[78])|\+?\s*855(?=[\s().-]*[1-9])|\+?\s*670(?=[\s().-]*7)|\+?\s*856(?=[\s().-]*2[\s().-]*0)|\+?\s*95(?=[\s().-]*9)|\+?\s*63(?=[\s().-]*9)|\+?\s*66(?=[\s().-]*[689])|\+?\s*81(?=[\s().-]*[789][\s().-]*0)|\+?\s*82(?=[\s().-]*1[\s().-]*0)|\+?\s*91(?=[\s().-]*[6-9])|\+?\s*880(?=[\s().-]*1)|\+?\s*92(?=[\s().-]*3)|\+?\s*94(?=[\s().-]*7)|\+?\s*977(?=[\s().-]*9)|1(?=[\s().-]*5[\s().-]*0[\s().-]*0[\s().-]*\d))/g;
+  const startPattern = new RegExp(FREE_TEXT_START_PATTERN.source, "g");
   let match: RegExpExecArray | null;
 
   while ((match = startPattern.exec(text))) {
@@ -116,45 +227,25 @@ function findPhoneStarts(text: string) {
     const beforePrevious = text[match.index - 2] || "";
     if (/\d/.test(previous)) continue;
     if (/[-.]/.test(previous) && /\d/.test(beforePrevious)) continue;
-    if (/\s/.test(previous) && /\d/.test(beforePrevious) && isGroupedNonMobileStart(text, match.index)) continue;
+    if (INLINE_WS_CHAR_RE.test(previous) && /\d/.test(beforePrevious)) {
+      if (isGroupedNonMobileStart(text, match.index)) continue;
+      // Avoid splitting trailing malformed digits like "62812345678901 08" into a fake second number.
+      if (!startsAnotherValidPhone(text, match.index)) continue;
+    }
     starts.push(match.index);
   }
 
   return starts;
 }
 
-function isGroupedNonMobileStart(text: string, start: number) {
-  return /^(?:\(\s*)?0[\s().-]*[2-79]/.test(text.slice(start));
+function startsAnotherValidPhone(text: string, start: number) {
+  const candidate = consumeGroupedPhoneCandidate(text.slice(start));
+  if (!candidate) return false;
+  return resolveDisplayPhoneDestination(candidate) !== null;
 }
 
-function matchPhoneCandidate(value: string) {
-  return (
-    value.match(/^(?:\(\s*)?(?:\+?\s*62|0)\s*8(?:[\s().-]*\d){8,11}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*886\s*9(?:[\s().-]*\d){8}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*852\s*[569](?:[\s().-]*\d){7}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*853\s*6(?:[\s().-]*\d){7}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*84\s*[35789](?:[\s().-]*\d){8}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*86\s*1(?:[\s().-]*\d){10}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*65\s*[689](?:[\s().-]*\d){7}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*60\s*1(?:[\s().-]*\d){7,9}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*673\s*[78](?:[\s().-]*\d){6}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*855\s*[1-9](?:[\s().-]*\d){7,8}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*670\s*7(?:[\s().-]*\d){6,7}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*856\s*2[\s().-]*0(?:[\s().-]*\d){8}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*95\s*9(?:[\s().-]*\d){7,9}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*63\s*9(?:[\s().-]*\d){9}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*66\s*[689](?:[\s().-]*\d){8}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*81\s*[789][\s().-]*0(?:[\s().-]*\d){8}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*82\s*1[\s().-]*0(?:[\s().-]*\d){8}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*91\s*[6-9](?:[\s().-]*\d){9}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*880\s*1(?:[\s().-]*\d){9}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*92\s*3(?:[\s().-]*\d){9}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*94\s*7(?:[\s().-]*\d){8}/)?.[0] ||
-    value.match(/^(?:\(\s*)?\+?\s*977\s*9[\s().-]*[78](?:[\s().-]*\d){8}/)?.[0] ||
-    value.match(/^(?:\(\s*)?(?:\+?\s*62|0)\s*[2-9](?:[\s().-]*\d){6,11}/)?.[0] ||
-    value.match(/^1(?:[\s().-]*\d){5,7}/)?.[0] ||
-    ""
-  );
+function isGroupedNonMobileStart(text: string, start: number) {
+  return new RegExp(`^(?:\\([${PHONE_INLINE_GROUP_CLASS}]*)?0[${PHONE_INLINE_GROUP_CLASS}]*[2-79]`).test(text.slice(start));
 }
 
 function inferPhoneLabel(text: string, start: number, end: number, fallback: string) {
@@ -179,100 +270,6 @@ function classifyPhone(parsed: NormalizedPhoneDigits, label: string, source: "wh
   return "landline";
 }
 
-interface NormalizedPhoneDigits {
-  countryCode: string;
-  localDigits: string;
-  internationalDigits: string;
-  kind: "mobile" | "international_mobile" | "landline" | "call_center";
-  canUseWhatsApp: boolean;
-}
-
-function normalizePhoneDigits(value: string): NormalizedPhoneDigits | null {
-  const digits = value.replace(/\D/g, "");
-  if (!hasUsefulDigitVariety(digits)) return null;
-
-  if (digits.startsWith("0")) {
-    if (!/^08/.test(digits)) {
-      if (!isIndonesianLandline(digits)) return null;
-      return {
-        countryCode: "62",
-        localDigits: digits,
-        internationalDigits: `62${digits.slice(1)}`,
-        kind: "landline",
-        canUseWhatsApp: false,
-      };
-    }
-
-    if (!/^08\d{8,11}$/.test(digits)) return null;
-    return {
-      countryCode: "62",
-      localDigits: digits,
-      internationalDigits: `62${digits.slice(1)}`,
-      kind: "mobile",
-      canUseWhatsApp: true,
-    };
-  }
-
-  if (digits.startsWith("620")) {
-    const normalized = `62${digits.slice(3)}`;
-    if (!/^628\d{8,11}$/.test(normalized)) return null;
-    return {
-      countryCode: "62",
-      localDigits: `0${normalized.slice(2)}`,
-      internationalDigits: normalized,
-      kind: "mobile",
-      canUseWhatsApp: true,
-    };
-  }
-
-  if (digits.startsWith("62")) {
-    if (/^628\d{8,11}$/.test(digits)) {
-      return {
-        countryCode: "62",
-        localDigits: `0${digits.slice(2)}`,
-        internationalDigits: digits,
-        kind: "mobile",
-        canUseWhatsApp: true,
-      };
-    }
-
-    const landlineLocal = `0${digits.slice(2)}`;
-    if (!isIndonesianLandline(landlineLocal)) return null;
-    return {
-      countryCode: "62",
-      localDigits: landlineLocal,
-      internationalDigits: digits,
-      kind: "landline",
-      canUseWhatsApp: false,
-    };
-  }
-
-  if (isIndonesianLandline(digits)) {
-    return {
-      countryCode: "62",
-      localDigits: digits,
-      internationalDigits: `62${digits.slice(1)}`,
-      kind: "landline",
-      canUseWhatsApp: false,
-    };
-  }
-
-  const internationalRule = internationalMobileRuleForDigits(digits);
-  if (internationalRule) return normalizeInternationalMobile(digits, internationalRule.countryCode, internationalRule.localDigits);
-
-  if (/^1500\d{3,5}$/.test(digits)) {
-    return {
-      countryCode: "",
-      localDigits: digits,
-      internationalDigits: digits,
-      kind: "call_center",
-      canUseWhatsApp: false,
-    };
-  }
-
-  return null;
-}
-
 function formatPhoneDisplay(parsed: NormalizedPhoneDigits, _type: ParsedPhoneContact["type"]) {
   if (parsed.kind === "international_mobile") {
     return formatInternationalPhone(parsed.countryCode, parsed.localDigits);
@@ -287,30 +284,8 @@ function toPhoneHref(parsed: NormalizedPhoneDigits) {
   return parsed.kind === "call_center" ? `tel:${parsed.localDigits}` : `tel:+${parsed.internationalDigits}`;
 }
 
-function hasUsefulDigitVariety(digits: string) {
-  return new Set(digits.split("")).size > 2;
-}
-
-function normalizeInternationalMobile(
-  digits: string,
-  countryCode: string,
-  localDigits: string,
-): NormalizedPhoneDigits | null {
-  return {
-    countryCode,
-    localDigits,
-    internationalDigits: digits,
-    kind: "international_mobile",
-    canUseWhatsApp: true,
-  };
-}
-
 function formatInternationalPhone(countryCode: NormalizedPhoneDigits["countryCode"], localDigits: string) {
   return formatInternationalPhoneFromMetadata(countryCode, localDigits);
-}
-
-function isIndonesianLandline(digits: string) {
-  return /^0[2-9]\d{7,11}$/.test(digits) && !/^08/.test(digits);
 }
 
 function formatIndonesianLandline(localDigits: string) {

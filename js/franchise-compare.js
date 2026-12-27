@@ -48,6 +48,8 @@
           '</div>';
       })) +
       row("Kategori", items.map(function (item) { return escapeHtml(item.category); })) +
+      row("Jenis penawaran", items.map(function (item) { return offerCell(item); })) +
+      row("Label penawaran", items.map(function (item) { return disclosureCell(item); })) +
       row("Estimasi modal", items.map(function (item) { return escapeHtml(item.capitalLabel); })) +
       row("BEP", items.map(function (item) { return escapeHtml(item.bep); })) +
       row("Royalty", items.map(function (item) { return escapeHtml(item.royalty); })) +
@@ -59,6 +61,22 @@
 
   function row(label, cells) {
     return '<tr><th>' + escapeHtml(label) + '</th>' + cells.map(function (cell) { return '<td>' + cell + '</td>'; }).join("") + '</tr>';
+  }
+
+  function offerCell(item) {
+    var sentence = item.offerSentence || "Kemitraan / peluang usaha · Nomor STPW belum dicantumkan.";
+    return '<a href="/peraturan-waralaba/#waralaba-dan-stpw">' + escapeHtml(sentence) + '</a>';
+  }
+
+  function disclosureCell(item) {
+    var items = item.disclosure && Array.isArray(item.disclosure.items) ? item.disclosure.items : [];
+    if (!items.length) return "";
+    return '<ul class="fr-compare-disclosure">' + items.map(function (entry) {
+      var label = String(entry.label || "");
+      var status = String(entry.status_label || "");
+      var link = String(entry.link || "/peraturan-waralaba/#yang-kami-periksa");
+      return '<li><a href="' + escapeAttr(link) + '">' + escapeHtml(label + " — " + status) + '</a></li>';
+    }).join("") + '</ul>';
   }
 
   function loadSelected() {

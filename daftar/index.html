@@ -615,12 +615,12 @@ var latepoint_helper = {"route_action":"latepoint_route_call","response_status":
 										<div id="tab-franchisor" class="tab-content" style="display:none;">
 											<div class="elementor-element elementor-element-b1a5117 elementor-widget elementor-widget-heading" data-element_type="widget" data-widget_type="heading.default">
 												<div class="elementor-widget-container text-center">
-													<h3 class="elementor-heading-title elementor-size-default">Pasarkan Waralaba Anda &amp; Temukan Mitra Tepat</h3>
+													<h3 class="elementor-heading-title elementor-size-default">Tawarkan kemitraan Anda &amp; Temukan Mitra Tepat</h3>
 												</div>
 											</div>
 											<div class="elementor-element elementor-element-0efbcc9 elementor-widget elementor-widget-text-editor" data-element_type="widget" data-widget_type="text-editor.default">
 												<div class="elementor-widget-container">
-													<p class="text-muted">Tingkatkan ekspansi bisnis Anda bersama Franchise.id. Tampilkan profil bisnis Anda secara profesional dan dapatkan <strong>leads investor berkualitas</strong> untuk pertumbuhan outlet Anda.</p>
+													<p class="text-muted">Tingkatkan ekspansi bisnis Anda bersama Franchisee.id. Tampilkan profil bisnis Anda secara profesional dan dapatkan <strong>leads investor berkualitas</strong> untuk pertumbuhan outlet Anda. <a href="/peraturan-waralaba/#pernyataan-franchisor">Syarat penayangan dan pernyataan franchisor</a>.</p>
 													<div class="d-inline-block bg-white border border-primary rounded-pill px-4 py-2 shadow-sm">
 														<small class="text-dark">
 														Sedang mencari peluang usaha?
@@ -750,7 +750,7 @@ var latepoint_helper = {"route_action":"latepoint_route_call","response_status":
 															</div>
 														</div>
 														<div class="form-group-row">
-															<div class="label-col"><label class="form-label">Status HAKI <span class="text-danger">*</span></label></div>
+															<div class="label-col"><label class="form-label">Status HAKI <span class="text-danger">*</span> <a href="/peraturan-waralaba/#data-merek" class="small">Info data merek</a></label></div>
 															<div class="input-col">
 																<div class="radio-group-vertical">
 																	<label class="radio-custom"><input type="radio" name="haki_status" class="haki-radio" value="registered" required> Terdaftar</label>
@@ -762,6 +762,13 @@ var latepoint_helper = {"route_action":"latepoint_route_call","response_status":
 																	<input type="text" class="form-control" name="haki_number" placeholder="Nomor Sertifikat / ID Merek">
 																	<small class="helper-text-bottom text-muted">Masukkan nomor bukti pendaftaran dari DJKI.</small>
 																</div>
+															</div>
+														</div>
+														<div class="form-group-row">
+															<div class="label-col"><label class="form-label" for="franchisor-stpw-number">Nomor STPW (opsional)</label></div>
+															<div class="input-col">
+																<input type="text" id="franchisor-stpw-number" name="stpw_number" class="form-control" maxlength="100" placeholder="Contoh: 001/ABC/2026">
+																<small class="helper-text-bottom text-muted">Isi bila usaha Anda sudah memiliki Surat Tanda Pendaftaran Waralaba. Tanpa nomor STPW, penawaran ditampilkan sebagai kemitraan / peluang usaha. <a href="/peraturan-waralaba/#waralaba-dan-stpw">Aturan STPW</a>.</small>
 															</div>
 														</div>
 														<div class="form-group-row">
@@ -1104,6 +1111,21 @@ var latepoint_helper = {"route_action":"latepoint_route_call","response_status":
 															<div class="label-col"><label class="form-label">LinkedIn</label></div>
 															<div class="input-col">
 																<input type="url" name="linkedin_url" class="form-control" placeholder="https://linkedin.com/company/brand">
+															</div>
+														</div>
+														<p class="helper-text-bottom text-muted">Kontak bisnis yang tampil publik adalah nama PIC, email, WhatsApp, website, dan media sosial yang Anda isi di sini. NIB dan nomor HAKI tidak ditampilkan. <a href="/peraturan-waralaba/#pernyataan-franchisor">Syarat penayangan dan pernyataan franchisor</a>.</p>
+														<div class="form-group-row">
+															<div class="label-col"><label class="form-label">Pernyataan <span class="text-danger">*</span></label></div>
+															<div class="input-col">
+																<input type="hidden" name="wording_version" value="id-2026-12-26-v1">
+																<label class="form-check d-flex gap-2 align-items-start">
+																	<input type="checkbox" name="declare_authority" class="form-check-input" required>
+																	<span>Saya pemilik merek ini atau memegang izin tertulis dari pemilik merek. <a href="/peraturan-waralaba/#pernyataan-franchisor">Baca pernyataan franchisor</a>.</span>
+																</label>
+																<label class="form-check d-flex gap-2 align-items-start mt-2">
+																	<input type="checkbox" name="declare_truth" class="form-check-input" required>
+																	<span>Informasi yang saya kirim benar dan saya bertanggung jawab atas informasi tersebut. <a href="/peraturan-waralaba/#pernyataan-franchisor">Baca pernyataan franchisor</a>.</span>
+																</label>
 															</div>
 														</div>
 														<div class="d-flex justify-content-center gap-2 mt-4">

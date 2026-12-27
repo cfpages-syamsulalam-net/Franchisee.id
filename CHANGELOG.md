@@ -1,3 +1,11 @@
+## 2026-12-27 — Publishing with honest labels, declarations and reports (part 2a)
+
+- Franchisors confirm two declarations, and complete listings publish without manual approval; labels say what was checked and what was only stated.
+- Visitors can report a listing; admins can hide it. The rules page explains every label.
+- Contact numbers: a changed or removed number never produces a link to a number that was not approved.
+- Publishing: the site build and the publisher confirm each release with a receipt; the old queue is settled once. The four-a-day, three-hour limit stays.
+- Migrations `0050`–`0057` (new tables and Franchisee-only rows).
+
 ## 2026-12-27 — Free plan limits made a hard rule
 
 - `AGENTS.md`: new "Free Plan Hard Limits" rule covering builds, requests, database, storage and email.

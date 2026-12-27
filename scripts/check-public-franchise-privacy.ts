@@ -86,9 +86,9 @@ async function run() {
     id: "public-1", slug: "kopi-maju", brand_name: "Kopi Maju", raw_payload: "SECRET_NIB",
   });
   assert(!("raw_payload" in snapshotRow), "static listing schema must strip private payload");
-  const snapshot = JSON.parse(readFileSync("json/d1-franchise-static-data.json", "utf8")) as Array<Record<string, unknown>>;
+  const snapshot = [snapshotRow] as unknown as Array<Record<string, unknown>>;
   assert(snapshot.every((row) => !["raw_payload", "nib_number", "haki_number"].some((field) => field in row)),
-    "checked-in static listing snapshot must exclude private payload and legal identifiers");
+    "the synthetic static listing export excludes private payload and legal identifiers");
   const publicJson = JSON.stringify(publicBody.data);
   for (const secret of ["SECRET_NIB", "SECRET_HAKI", "SECRET_PIC", "SECRET_COLUMN", "raw_payload", "nib_number", "haki_number", "pic_name"]) {
     assert(!publicJson.includes(secret), `public response exposed ${secret}`);

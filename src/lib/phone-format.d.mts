@@ -1,0 +1,14 @@
+export declare const PHONE_GROUP_SEPARATOR_CHARS: ReadonlyArray<string>;
+export declare const PHONE_INLINE_WHITESPACE_CODEPOINTS: ReadonlyArray<number>;
+export declare const PHONE_WHITESPACE_CODEPOINTS: ReadonlyArray<number>;
+export declare const PHONE_INLINE_WS_CLASS: string;
+export declare const PHONE_WS_CLASS: string;
+export declare const PHONE_GROUP_SEP_CLASS: string;
+export declare const PHONE_INLINE_GROUP_CLASS: string;
+export declare const PHONE_FULL_GROUP_CLASS: string;
+export declare const PHONE_INLINE_WS_RE: RegExp;
+export declare const PHONE_WS_RE: RegExp;
+export declare const PHONE_ALLOWED_INPUT_RE: RegExp;
+export declare const PHONE_INLINE_GROUP_CHAR_RE: RegExp;
+export declare function sqlPhoneStripTokens(): string[];
+export declare function normalizePhoneText(value: unknown): string;

@@ -10,25 +10,42 @@
     function franchisorPanel() {
       var profile = state.data.franchisor_profile;
       if (!profile) return emptyState("fa-store", "Data brand belum lengkap", "/daftar/?role=franchisor&continue=1");
+      var listings = (state.data.owned_franchises || []).filter(function (item) {
+        return item && item.can_edit !== false;
+      });
+      var selected = listings.length
+        ? (listings.find(function (item) { return item.id === state.selectedFranchiseId; }) || listings[0])
+        : null;
+      var hasSnapshot = Boolean(selected && selected.listing_contact);
+      var contact = hasSnapshot ? selected.listing_contact : profile;
+      var contactVal = function (key) {
+        var value = contact ? contact[key] : "";
+        return value === null || value === undefined ? "" : value;
+      };
+      var brandSelector = listings.length > 1
+        ? `<label class="fr-profile-field-note" for="fr-contact-franchise-select">Kontak untuk usaha yang dipilih</label><div class="fr-profile-select-row"><i class="fas fa-list" aria-hidden="true"></i><select id="fr-contact-franchise-select" data-franchise-select>${listings.map(function (item) { return `<option value="${attr(item.id)}" ${selected && item.id === selected.id ? "selected" : ""}>${escapeHtml(item.brand_name || item.slug || item.id)}</option>`; }).join("")}</select></div>`
+        : "";
       return `
         <h2 class="fr-profile-section-title"><i class="fas fa-store" aria-hidden="true"></i> Data Brand</h2>
         <p class="fr-profile-copy">Nama kontak dan email mengikuti akun Anda. Data perusahaan dan kanal resmi bisa diperbarui.</p>
+        ${brandSelector}
         <form data-profile-form="franchisor">
+          ${selected ? `<input type="hidden" name="franchise_id" value="${attr(selected.id)}">` : ""}
           <div class="fr-profile-grid">
-            ${readonlyIdentity("PIC", "pic_name", profile.pic_name)}
-            ${readonlyIdentity("Email Kontak", "email_contact", profile.email_contact)}
-            ${field("Nama Perusahaan", "company_name", profile.company_name, "fa-building")}
-            ${field("Kode Negara", "country_code", profile.country_code, "fa-globe")}
-            ${field("WhatsApp", "whatsapp", profile.whatsapp, "fa-whatsapp")}
-            ${field("Website", "website_url", profile.website_url, "fa-link")}
-            ${field("Instagram", "instagram_url", profile.instagram_url, "fa-instagram")}
-            ${field("Facebook", "facebook_url", profile.facebook_url, "fa-facebook")}
-            ${field("TikTok", "tiktok_url", profile.tiktok_url, "fa-music")}
-            ${field("YouTube", "youtube_url", profile.youtube_url, "fa-youtube")}
-            ${field("LinkedIn", "linkedin_url", profile.linkedin_url, "fa-linkedin")}
-            ${field("NIB", "nib_number", profile.nib_number, "fa-file-signature")}
-            ${field("Status HAKI", "haki_status", profile.haki_status, "fa-shield-halved")}
-            ${field("Nomor HAKI", "haki_number", profile.haki_number, "fa-hashtag")}
+            ${readonlyIdentity("PIC", "pic_name", contactVal("pic_name"))}
+            ${readonlyIdentity("Email Kontak", "email_contact", contactVal("email_contact"))}
+            ${field("Nama Perusahaan", "company_name", contactVal("company_name"), "fa-building")}
+            ${field("Kode Negara", "country_code", contactVal("country_code"), "fa-globe")}
+            ${field("WhatsApp", "whatsapp", contactVal("whatsapp"), "fa-whatsapp")}
+            ${field("Website", "website_url", contactVal("website_url"), "fa-link")}
+            ${field("Instagram", "instagram_url", contactVal("instagram_url"), "fa-instagram")}
+            ${field("Facebook", "facebook_url", contactVal("facebook_url"), "fa-facebook")}
+            ${field("TikTok", "tiktok_url", contactVal("tiktok_url"), "fa-music")}
+            ${field("YouTube", "youtube_url", contactVal("youtube_url"), "fa-youtube")}
+            ${field("LinkedIn", "linkedin_url", contactVal("linkedin_url"), "fa-linkedin")}
+            ${field("NIB", "nib_number", profile.nib_number ?? "", "fa-file-signature")}
+            ${field("Status HAKI", "haki_status", profile.haki_status ?? "", "fa-shield-halved")}
+            ${field("Nomor HAKI", "haki_number", profile.haki_number ?? "", "fa-hashtag")}
           </div>
           <p class="fr-profile-message" data-profile-message></p>
           <div class="fr-profile-actions">

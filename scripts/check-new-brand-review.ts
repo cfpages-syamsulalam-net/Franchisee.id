@@ -53,6 +53,8 @@ async function main() {
     sqlite.prepare("INSERT INTO franchises (id, franchisor_profile_id, brand_name, slug, status, verification_tier, source_sheet, source_site_id) VALUES ('listing-2', 'profile-1', 'Second Brand', 'second-brand', 'pending_review', 'free', 'FRANCHISOR', 'site_franchisee_id')").run();
     sqlite.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status) VALUES ('publication-2', 'listing-2', 'site_franchisee_id', 'second-brand', 'draft')").run();
     sqlite.prepare("INSERT INTO franchise_submission_reviews (id, franchise_id, applicant_user_id, status) VALUES ('review-2', 'listing-2', 'applicant-1', 'pending')").run();
+    sqlite.prepare("INSERT INTO franchisor_submission_attempts (id, user_id, profile_id, franchise_id, public_id, kind, payload_json, fingerprint, status) VALUES ('attempt-2', 'applicant-1', 'profile-1', 'listing-2', 'PUB2', 'brand', '{}', ?, 'approved')").run("b".repeat(64));
+    sqlite.prepare("INSERT INTO listing_declarations (attempt_id, franchise_id, site_id, user_id, authority, truth, wording_version) VALUES ('attempt-2', 'listing-2', 'site_franchisee_id', 'applicant-1', 1, 1, 'id-2026-12-26-v1')").run();
     const second = (await getPendingBrandSubmissions(db as never)).pending.find((row: any) => row.id === "review-2");
     const approved = await response(handleReviewBrandSubmission(db as never, admin as never, { review_id: "review-2", decision: "approve", notes: "Verified on brand-controlled channel", expected_version: second.version }));
     assert.equal(approved.body.status, "approved");

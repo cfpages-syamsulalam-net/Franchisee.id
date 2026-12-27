@@ -1,5 +1,8 @@
 import { SITE_ID } from "./_dashboard-schemas.js";
 import { attachDocumentSuggestionEvidence } from "./_dashboard-review-evidence.js";
+import { PENDING_PROJECTION_COLUMNS_SQL, PROFILE_MISMATCH_MESSAGE, UNEXPECTED_CONTACT_MESSAGE, buildListingInput, fieldLabelId } from "./_pending-declaration.js";
+import { activePackageIdSubquerySql } from "../src/lib/listing-projection-sql.mjs";
+import { isTypedFormError, validateBrandSubmission } from "./_listing-declarations.js";
 import { brandReviewVersion, claimReviewVersion, editReviewVersion } from "./_review-guards.js";
 import { computeQualityChecks } from "./_quality-checks.js";
 import {
@@ -344,11 +347,14 @@ const BRAND_REVIEW_COLUMNS = `r.id, r.franchise_id, r.applicant_user_id, r.statu
 
 export async function getPendingBrandSubmissions(db, options = {}) {
   const cursor = parseReviewCursor(options.cursor);
+  const exceptionCursor = parseReviewCursor(options.exceptionCursor);
   const pageSize = Number.isInteger(options.limit) && options.limit > 0 && options.limit <= 100 ? options.limit : REVIEW_PAGE_SIZE;
   const pendingParams = [SITE_ID];
   const cursorSql = cursorFilter("r", cursor, pendingParams);
   const pendingSql = `
-    SELECT ${BRAND_REVIEW_COLUMNS}
+    SELECT ${BRAND_REVIEW_COLUMNS},
+           EXISTS (SELECT 1 FROM listing_declarations ld WHERE ld.franchise_id = f.id AND ld.site_id = 'site_franchisee_id' AND ld.authority = 1 AND ld.truth = 1) AS has_declaration,
+           EXISTS (SELECT 1 FROM legacy_declaration_holds lh WHERE lh.franchise_id = f.id AND lh.site_id = 'site_franchisee_id') AS legacy_held
     FROM franchise_submission_reviews r
     JOIN franchises f ON f.id = r.franchise_id
     LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
@@ -392,6 +398,206 @@ export async function getPendingBrandSubmissions(db, options = {}) {
     )
     .bind(SITE_ID, SITE_ID)
     .all();
+  const activePkgIdSql = activePackageIdSubquerySql("f", "pkg2");
+  const candidateColumns = `r.id,
+    ${PENDING_PROJECTION_COLUMNS_SQL},
+    CASE WHEN fp.user_id = r.applicant_user_id THEN fp.legal_name ELSE NULL END AS legal_name,
+    u.primary_email AS applicant_email, u.display_name AS applicant_name, u.status AS applicant_status`;
+
+  // Walk home pending and unresolved legacy hold candidates in ordered chunks,
+  // deduplicate by review ID, and run the exact same structural checks and
+  // validateBrandSubmission(buildListingInput(row)) before counting and paging.
+  const CHUNK_SIZE = 100;
+  const seenReviewIds = new Set();
+  let exceptionTotal = 0;
+  const exceptionPageItems = [];
+  let hasMoreExceptions = false;
+
+  function classifyExceptionRow(row, source) {
+    const unexpectedContact = Number(row.has_unexpected_contact || 0) === 1;
+    const profileMismatch = Boolean(row.franchisor_profile_id && (!row.profile_id || row.profile_user_id !== row.applicant_user_id));
+    const structuralInvalid = !row.publication_id
+      || row.publication_status !== "draft"
+      || Boolean(row.owner_user_id)
+      || row.franchise_status !== "pending_review"
+      || (source === "hold" && row.review_status !== "pending");
+    let missingFields = [];
+    if (!unexpectedContact && !profileMismatch) {
+      try {
+        validateBrandSubmission(buildListingInput(row));
+      } catch (error) {
+        if (isTypedFormError(error)) {
+          const fields = error.fieldErrors && typeof error.fieldErrors === "object" ? Object.keys(error.fieldErrors) : [];
+          missingFields = fields.length ? fields : (error.field ? [error.field] : []);
+        } else {
+          missingFields = ["data"];
+        }
+      }
+    }
+    if (!unexpectedContact && !profileMismatch && !structuralInvalid && !missingFields.length) return null;
+    const missingFieldLabels = missingFields.map(fieldLabelId);
+    const baseReason = unexpectedContact
+      ? "unexpected_listing_contact"
+      : profileMismatch
+        ? "profile_mismatch"
+        : !row.publication_id
+          ? "publication_missing"
+          : row.publication_status !== "draft"
+            ? "publication_not_draft"
+            : row.owner_user_id
+              ? "owner_mismatch"
+              : row.franchise_status !== "pending_review"
+                ? "franchise_not_pending"
+                : source === "hold" && row.review_status !== "pending"
+                  ? `held_${row.review_status}`
+                  : "exception";
+    const baseReasonLabel = unexpectedContact
+      ? UNEXPECTED_CONTACT_MESSAGE
+      : profileMismatch
+        ? PROFILE_MISMATCH_MESSAGE
+        : !row.publication_id
+          ? "Data penayangan belum tersedia"
+          : row.publication_status !== "draft"
+            ? "Status penayangan bukan draf"
+            : row.owner_user_id
+              ? "Pemilik brand sudah ditetapkan"
+              : row.franchise_status !== "pending_review"
+                ? "Status brand bukan menunggu peninjauan"
+                : source === "hold" && row.review_status !== "pending"
+                  ? "Pengajuan lama sudah diputuskan tanpa pernyataan"
+                  : "Data pengajuan perlu diperiksa pengelola";
+    return {
+      ...row,
+      status: row.review_status,
+      exception_source: source,
+      missing_fields: missingFields,
+      missing_field_labels: missingFieldLabels,
+      reason: unexpectedContact
+        ? "unexpected_listing_contact"
+        : (profileMismatch ? "profile_mismatch" : (missingFields.length ? `missing:${missingFields[0]}` : baseReason)),
+      reason_label: unexpectedContact
+        ? UNEXPECTED_CONTACT_MESSAGE
+        : (profileMismatch
+          ? PROFILE_MISMATCH_MESSAGE
+          : (missingFieldLabels.length ? `Belum valid/lengkap: ${missingFieldLabels.join(", ")}` : baseReasonLabel)),
+      cursor: encodeReviewCursor(row.review_created_at, row.id),
+    };
+  }
+
+  function considerCandidate(row, source) {
+    if (!row || !row.id || seenReviewIds.has(row.id)) return;
+    seenReviewIds.add(row.id);
+    const item = classifyExceptionRow(row, source);
+    if (!item) return;
+    exceptionTotal += 1;
+    if (exceptionCursor) {
+      const afterCursor = item.review_created_at > exceptionCursor.createdAt
+        || (item.review_created_at === exceptionCursor.createdAt && item.id > exceptionCursor.id);
+      if (!afterCursor) return;
+    }
+    if (exceptionPageItems.length < pageSize) {
+      exceptionPageItems.push(item);
+    } else {
+      hasMoreExceptions = true;
+    }
+  }
+
+  // Merge-walk home pending reviews and unresolved legacy holds in (created_at, id) order
+  // so deduplication and paging order stay deterministic while retaining only one page.
+  async function loadReviewChunk(afterCursor) {
+    const params = [SITE_ID, SITE_ID];
+    const whereCursor = afterCursor ? " AND (r.created_at > ? OR (r.created_at = ? AND r.id > ?))" : "";
+    if (afterCursor) params.push(afterCursor.createdAt, afterCursor.createdAt, afterCursor.id);
+    params.push(CHUNK_SIZE);
+    const result = await db
+      .prepare(
+        `SELECT ${candidateColumns}
+         FROM franchise_submission_reviews r
+         JOIN franchises f ON f.id = r.franchise_id
+         LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
+         LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
+         LEFT JOIN franchise_packages pkg ON pkg.id = (${activePkgIdSql})
+         LEFT JOIN users u ON u.id = r.applicant_user_id
+         WHERE f.source_site_id = ? AND r.status = 'pending'${whereCursor}
+         ORDER BY r.created_at ASC, r.id ASC
+         LIMIT ?`,
+      )
+      .bind(...params)
+      .all();
+    return result.results || [];
+  }
+
+  async function loadHoldChunk(afterCursor) {
+    const params = [SITE_ID];
+    const whereCursor = afterCursor ? " AND (r.created_at > ? OR (r.created_at = ? AND r.id > ?))" : "";
+    if (afterCursor) params.push(afterCursor.createdAt, afterCursor.createdAt, afterCursor.id);
+    params.push(CHUNK_SIZE);
+    const result = await db
+      .prepare(
+        `SELECT ${candidateColumns}
+         FROM legacy_declaration_holds lh
+         JOIN franchise_submission_reviews r ON r.id = lh.review_id
+         JOIN franchises f ON f.id = lh.franchise_id
+         LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = lh.site_id
+         LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
+         LEFT JOIN franchise_packages pkg ON pkg.id = (${activePkgIdSql})
+         LEFT JOIN users u ON u.id = r.applicant_user_id
+         WHERE lh.site_id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM listing_declarations ld
+             WHERE ld.franchise_id = lh.franchise_id AND ld.site_id = lh.site_id AND ld.authority = 1 AND ld.truth = 1
+           )${whereCursor}
+         ORDER BY r.created_at ASC, r.id ASC
+         LIMIT ?`,
+      )
+      .bind(...params)
+      .all();
+    return result.results || [];
+  }
+
+  const compareRowKey = (a, b) => {
+    if (a.review_created_at < b.review_created_at) return -1;
+    if (a.review_created_at > b.review_created_at) return 1;
+    if (a.id < b.id) return -1;
+    if (a.id > b.id) return 1;
+    return 0;
+  };
+
+  let reviewBuf = await loadReviewChunk(null);
+  let holdBuf = await loadHoldChunk(null);
+  let reviewIdx = 0;
+  let holdIdx = 0;
+  let reviewDone = reviewBuf.length < CHUNK_SIZE;
+  let holdDone = holdBuf.length < CHUNK_SIZE;
+
+  while (reviewIdx < reviewBuf.length || holdIdx < holdBuf.length) {
+    const rRow = reviewIdx < reviewBuf.length ? reviewBuf[reviewIdx] : null;
+    const hRow = holdIdx < holdBuf.length ? holdBuf[holdIdx] : null;
+    if (rRow && (!hRow || compareRowKey(rRow, hRow) <= 0)) {
+      considerCandidate(rRow, "review");
+      reviewIdx += 1;
+      if (reviewIdx === reviewBuf.length && !reviewDone) {
+        const last = reviewBuf[reviewBuf.length - 1];
+        reviewBuf = await loadReviewChunk({ createdAt: last.review_created_at, id: last.id });
+        reviewIdx = 0;
+        reviewDone = reviewBuf.length < CHUNK_SIZE;
+      }
+    } else if (hRow) {
+      considerCandidate(hRow, "hold");
+      holdIdx += 1;
+      if (holdIdx === holdBuf.length && !holdDone) {
+        const last = holdBuf[holdBuf.length - 1];
+        holdBuf = await loadHoldChunk({ createdAt: last.review_created_at, id: last.id });
+        holdIdx = 0;
+        holdDone = holdBuf.length < CHUNK_SIZE;
+      }
+    }
+  }
+
+  const exceptions = exceptionPageItems;
+  const nextExceptionCursor = hasMoreExceptions && exceptions.length
+    ? exceptions[exceptions.length - 1].cursor
+    : null;
   return {
     summary: {
       pending_count: Number(summary?.pending_count || 0),
@@ -401,6 +607,124 @@ export async function getPendingBrandSubmissions(db, options = {}) {
     pending: pendingRows,
     history: historyResult.results || [],
     next_cursor: nextCursor,
+    exceptions: { count: exceptionTotal, items: exceptions, next_cursor: nextExceptionCursor },
+  };
+}
+
+export async function getListingReports(db, options = {}) {
+  const cursor = parseReviewCursor(options.cursor);
+  const holdCursor = parseReviewCursor(options.holdCursor);
+  const pageSize = Number.isInteger(options.limit) && options.limit > 0 && options.limit <= 100 ? options.limit : 25;
+  const params = [SITE_ID];
+  const cursorSql = cursorFilter("r", cursor, params);
+  const pendingSql = `
+    SELECT r.id, r.site_id, r.franchise_id, r.publication_id, r.reason, r.detail, r.created_at, r.handled_at,
+           f.brand_name, p.slug, p.publication_status,
+           EXISTS (SELECT 1 FROM listing_moderation_holds mh WHERE mh.publication_id = r.publication_id AND mh.site_id = r.site_id AND mh.cleared_at IS NULL) AS held
+    FROM listing_reports r
+    JOIN franchises f ON f.id = r.franchise_id
+    JOIN franchise_site_publications p ON p.id = r.publication_id AND p.site_id = r.site_id
+    WHERE r.site_id = ? AND r.handled_at IS NULL${cursorSql}
+    ORDER BY r.created_at ASC, r.id ASC
+    LIMIT ?`;
+  params.push(pageSize + 1);
+  const pendingResult = await db.prepare(pendingSql).bind(...params).all();
+  const fetched = pendingResult.results || [];
+  const hasMore = fetched.length > pageSize;
+  const rows = fetched.slice(0, pageSize).map((row) => ({
+    ...row,
+    version: `${row.created_at}|${row.id}`,
+    cursor: encodeReviewCursor(row.created_at, row.id),
+  }));
+  const nextCursor = hasMore && rows.length ? rows[rows.length - 1].cursor : null;
+  const summary = await db
+    .prepare(
+      `SELECT COUNT(*) AS pending_count, MIN(created_at) AS oldest_pending_at
+       FROM listing_reports WHERE site_id = ? AND handled_at IS NULL`,
+    )
+    .bind(SITE_ID)
+    .first();
+  const handledResult = await db
+    .prepare(
+      `SELECT r.id, r.site_id, r.franchise_id, r.publication_id, r.reason, r.created_at, r.handled_at,
+              f.brand_name, p.slug, p.publication_status
+       FROM listing_reports r
+       JOIN franchises f ON f.id = r.franchise_id
+       JOIN franchise_site_publications p ON p.id = r.publication_id AND p.site_id = r.site_id
+       WHERE r.site_id = ? AND r.handled_at IS NOT NULL
+       ORDER BY r.handled_at DESC, r.id DESC
+       LIMIT 25`,
+    )
+    .bind(SITE_ID)
+    .all();
+  const holdParams = [SITE_ID];
+  let holdCursorSql = "";
+  if (holdCursor) {
+    holdCursorSql = " AND (mh.created_at > ? OR (mh.created_at = ? AND mh.publication_id > ?))";
+    holdParams.push(holdCursor.createdAt, holdCursor.createdAt, holdCursor.id);
+  }
+  holdParams.push(pageSize + 1);
+  const holdResult = await db
+    .prepare(
+      `SELECT mh.publication_id, mh.site_id, mh.franchise_id, mh.report_id, mh.reason, mh.created_at, mh.created_by,
+              mh.operation_token,
+              f.brand_name, p.slug, p.publication_status,
+              sr.id AS removal_request_id,
+              sr.status AS removal_status,
+              sr.deployed_at AS removal_deployed_at,
+              json_extract(sr.metadata, '$.publish_receipt_digest') AS removal_receipt_digest
+       FROM listing_moderation_holds mh
+       JOIN franchise_site_publications p ON p.id = mh.publication_id AND p.site_id = mh.site_id
+       JOIN franchises f ON f.id = mh.franchise_id
+       LEFT JOIN site_rebuild_requests sr ON sr.rowid = (
+         SELECT sr2.rowid FROM site_rebuild_requests sr2
+         WHERE sr2.site_id = mh.site_id AND sr2.franchise_id = mh.franchise_id
+           AND sr2.entity_type = 'franchise_site_publications' AND sr2.entity_id = mh.publication_id
+           AND sr2.reason = 'moderation_listing_hidden'
+           AND json_extract(sr2.metadata, '$.report_id') = mh.report_id
+           AND json_extract(sr2.metadata, '$.operation_token') = mh.operation_token
+         ORDER BY sr2.created_at DESC, sr2.rowid DESC LIMIT 1
+       )
+       WHERE mh.site_id = ? AND mh.cleared_at IS NULL${holdCursorSql}
+       ORDER BY mh.created_at ASC, mh.publication_id ASC
+       LIMIT ?`,
+    )
+    .bind(...holdParams)
+    .all();
+  const fetchedHolds = (holdResult.results || []).filter((row) => {
+    if (row.site_id !== SITE_ID || typeof row.publication_id !== "string") return false;
+    return true;
+  });
+  const hasMoreHolds = fetchedHolds.length > pageSize;
+  const holdRows = fetchedHolds.slice(0, pageSize).map((row) => {
+    const removed = row.removal_status === "deployed"
+      && Boolean(row.removal_deployed_at)
+      && typeof row.removal_receipt_digest === "string"
+      && row.removal_receipt_digest.length > 0;
+    return {
+      ...row,
+      delivery_state: removed ? "removed" : "processing",
+      delivery_message: removed ? "Halaman sudah dihapus." : "Penghapusan halaman sedang diproses.",
+      cursor: encodeReviewCursor(row.created_at, row.publication_id),
+    };
+  });
+  const nextHoldCursor = hasMoreHolds && holdRows.length ? holdRows[holdRows.length - 1].cursor : null;
+  const holdSummary = await db
+    .prepare("SELECT COUNT(*) AS hold_count FROM listing_moderation_holds WHERE site_id = ? AND cleared_at IS NULL")
+    .bind(SITE_ID)
+    .first();
+  return {
+    summary: {
+      pending_count: Number(summary?.pending_count || 0),
+      oldest_pending_at: summary?.oldest_pending_at || null,
+      oldest_age_minutes: reviewAgeMinutes(summary?.oldest_pending_at),
+      hold_count: Number(holdSummary?.hold_count || 0),
+    },
+    pending: rows,
+    history: handledResult.results || [],
+    next_cursor: nextCursor,
+    holds: holdRows,
+    next_hold_cursor: nextHoldCursor,
   };
 }
 
