@@ -17,6 +17,9 @@ import {
   handleUpdatePublication,
   handleResolveListingReport,
   handleRestoreModeratedListing,
+  handleListBrandProofs,
+  handleWithdrawBrandProof,
+  handleSuspendBrandProofPolicy,
 } from "./_dashboard-actions.js";
 import { handleSaveOutreachGoogleContacts } from "./_google-contacts.js";
 import { getStaffGoogleContactsState, revokeStaffGoogleContactsConnection } from "./_google-contacts-oauth.js";
@@ -90,11 +93,13 @@ export async function onRequestGet({ request, env }) {
     let pendingClaims = { summary: { pending_count: 0, oldest_pending_at: null, oldest_age_minutes: null }, pending: [], history: [], next_cursor: null };
     let reviewError = null;
     let listingReports = { summary: { pending_count: 0, oldest_pending_at: null, oldest_age_minutes: null, hold_count: 0 }, pending: [], history: [], next_cursor: null, holds: [], next_hold_cursor: null };
+    let brandProofs = { items: [], total: 0, limit: 20, offset: 0 };
     if (isAdmin(auth)) {
-      const [brandResult, claimResult, reportResult] = await Promise.allSettled([
+      const [brandResult, claimResult, reportResult, bpResult] = await Promise.allSettled([
         getPendingBrandSubmissions(db, { cursor: brandCursorRaw, exceptionCursor: exceptionCursorRaw }),
         getPendingClaims(db, { cursor: claimCursorRaw }),
         getListingReports(db, { cursor: reportCursorRaw, holdCursor: holdCursorRaw }),
+        handleListBrandProofs(db, auth, { query: "", state: "", limit: 20, offset: 0 }).then((r) => r.json()),
       ]);
       if (brandResult.status === "fulfilled") pendingBrandSubmissions = brandResult.value;
       else reviewError = "BRAND_REVIEW_LOAD_FAILED";
@@ -102,6 +107,14 @@ export async function onRequestGet({ request, env }) {
       else reviewError = reviewError || "CLAIM_REVIEW_LOAD_FAILED";
       if (reportResult.status === "fulfilled") listingReports = reportResult.value;
       else reviewError = reviewError || "LISTING_REPORT_LOAD_FAILED";
+      if (bpResult.status === "fulfilled" && bpResult.value && bpResult.value.success) {
+        brandProofs = {
+          items: Array.isArray(bpResult.value.items) ? bpResult.value.items : [],
+          total: Number(bpResult.value.total || 0),
+          limit: Number(bpResult.value.limit || 20),
+          offset: Number(bpResult.value.offset || 0),
+        };
+      }
     }
 
     const [overview, dataQuality, publishState, publicationControls, outreachQueue, outreachSummary, googleContacts, pendingPremiumPayments, premiumOperations, recentOutreach, editSuggestions, editableListings, leadSummary, systemHealth, ocrProviders, ocrJobs, ocrSchedulers] = await Promise.all([
@@ -150,6 +163,7 @@ export async function onRequestGet({ request, env }) {
       pending_claims: pendingClaims,
       pending_brand_submissions: pendingBrandSubmissions,
       listing_reports: isAdmin(auth) ? listingReports : null,
+      brand_proofs: isAdmin(auth) ? brandProofs : null,
       pending_premium_payments: pendingPremiumPayments || [],
       premium_operations: premiumOperations,
       recent_outreach: recentOutreach,
@@ -207,6 +221,9 @@ export async function onRequestPost({ request, env }) {
     if (data.action === "update_publication") return handleUpdatePublication(env.franchise_db, auth, data);
     if (data.action === "resolve_listing_report") return handleResolveListingReport(env.franchise_db, auth, data);
     if (data.action === "restore_moderated_listing") return handleRestoreModeratedListing(env.franchise_db, auth, data);
+    if (data.action === "list_brand_proofs") return handleListBrandProofs(env.franchise_db, auth, data);
+    if (data.action === "withdraw_brand_proof") return handleWithdrawBrandProof(env.franchise_db, auth, data);
+    if (data.action === "suspend_brand_proof_policy") return handleSuspendBrandProofPolicy(env.franchise_db, auth, data);
     if (data.action === "update_listing_locations") return handleUpdateListingLocations(env.franchise_db, auth, data);
     if (data.action === "update_ocr_provider_config") return handleUpdateOcrProviderConfig(env.franchise_db, auth, data, env);
     if (data.action === "toggle_ocr_provider_enabled") return handleToggleOcrProviderEnabled(env.franchise_db, auth, data, env);

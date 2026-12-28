@@ -154,6 +154,7 @@ export async function deleteAccount(env, db, actor, data) {
 
   const erasure = await eraseAccount(db, actor.id, {
     bucket: env.FRANCHISE_ASSETS,
+    brandProofBucket: env.BRAND_PROOF_PRIVATE_BUCKET || null,
     homeSiteId: SITE_FRANCHISEE_ID,
     blockStatements,
     consentStatements,
@@ -174,6 +175,9 @@ export async function deleteAccount(env, db, actor, data) {
       // operator should be able to see that it was one.
       brands_left_standing: erasure.brandsLeftStanding.length,
       objects_deleted: erasure.objectsDeleted,
+      cleanup_pending: erasure.cleanupPending,
+      brand_proof_cleanup_pending: erasure.brandProofCleanupPending || 0,
+      brand_proof_public_removal_pending: erasure.brandProofPublicRemovalPending || 0,
     },
   });
 
@@ -181,6 +185,9 @@ export async function deleteAccount(env, db, actor, data) {
     success: true,
     blocked: true,
     erased: true,
+    cleanup_pending: erasure.cleanupPending > 0 || (erasure.brandProofCleanupPending || 0) > 0,
+    brand_proof_cleanup_pending: erasure.brandProofCleanupPending || 0,
+    brand_proof_public_removal_pending: erasure.brandProofPublicRemovalPending || 0,
     message:
       "Akun Anda sudah dihapus dan diblokir permanen. Anda tidak bisa masuk lagi, dan email ini tidak bisa dipakai untuk mendaftar lagi.",
   });

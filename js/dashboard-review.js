@@ -34,7 +34,45 @@
       if (options.refreshQualityButton) {
         options.refreshQualityButton.addEventListener("click", refreshQualityChecks);
       }
+      if (options.brandProofSearchBtn) {
+        options.brandProofSearchBtn.addEventListener("click", function () {
+          brandProofOffset = 0;
+          searchBrandProofs(options.brandProofSearch ? options.brandProofSearch.value : "", { offset: 0, state: options.brandProofStateFilter ? options.brandProofStateFilter.value : "" });
+        });
+      }
+      if (options.brandProofStateFilter) {
+        options.brandProofStateFilter.addEventListener("change", function () {
+          brandProofOffset = 0;
+          searchBrandProofs(options.brandProofSearch ? options.brandProofSearch.value : "", { offset: 0, state: options.brandProofStateFilter.value });
+        });
+      }
+      if (options.brandProofPrev) {
+        options.brandProofPrev.addEventListener("click", function () {
+          var nextOff = Math.max(0, brandProofOffset - brandProofLimit);
+          searchBrandProofs(options.brandProofSearch ? options.brandProofSearch.value : "", { offset: nextOff, state: options.brandProofStateFilter ? options.brandProofStateFilter.value : "" });
+        });
+      }
+      if (options.brandProofNext) {
+        options.brandProofNext.addEventListener("click", function () {
+          var nextOff = brandProofOffset + brandProofLimit;
+          searchBrandProofs(options.brandProofSearch ? options.brandProofSearch.value : "", { offset: nextOff, state: options.brandProofStateFilter ? options.brandProofStateFilter.value : "" });
+        });
+      }
+      if (options.brandProofRows) {
+        options.brandProofRows.addEventListener("click", function (event) {
+          var btn = event.target.closest("[data-bp-withdraw]");
+          if (!btn) return;
+          var proofId = btn.getAttribute("data-bp-withdraw") || "";
+          var version = btn.getAttribute("data-bp-version") || "";
+          var reason = options.brandProofReasonSelect ? options.brandProofReasonSelect.value : "admin_error";
+          withdrawBrandProofAction(proofId, version, reason);
+        });
+      }
     }
+
+    var brandProofOffset = 0;
+    var brandProofLimit = 20;
+    var brandProofTotal = 0;
 
     function render(data) {
       data = data || {};
@@ -47,6 +85,102 @@
       try { renderListingOptions(data.editable_listings || []); } catch (error) { reportPanelError(options.listingSelect, error); }
       try { ensureEditFieldRows(); } catch (_error) { /* optional editor */ }
       try { renderEditSuggestions(data.edit_suggestions || { summary: {}, pending: [] }); } catch (error) { reportPanelError(options.editRows, error); }
+      try { renderBrandProofsPanel(data.brand_proofs || []); } catch (error) { reportPanelError(options.brandProofRows, error); }
+    }
+
+    function renderBrandProofsPanel(payload) {
+      if (!options.brandProofRows) return;
+      if (!isAdmin()) {
+        options.brandProofRows.innerHTML = '<tr><td colspan="5" class="dash-empty">Login admin dibutuhkan untuk mengelola bukti merek.</td></tr>';
+        if (options.brandProofPrev) options.brandProofPrev.disabled = true;
+        if (options.brandProofNext) options.brandProofNext.disabled = true;
+        if (options.brandProofPageInfo) options.brandProofPageInfo.textContent = "-";
+        return;
+      }
+      var list = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.items) ? payload.items : []);
+      if (payload && !Array.isArray(payload)) {
+        brandProofLimit = Number(payload.limit || brandProofLimit || 20);
+        brandProofOffset = Number(payload.offset || 0);
+        brandProofTotal = Number(payload.total !== undefined ? payload.total : list.length);
+      } else {
+        brandProofTotal = list.length;
+      }
+      if (options.brandProofPrev) options.brandProofPrev.disabled = brandProofOffset <= 0;
+      if (options.brandProofNext) options.brandProofNext.disabled = (brandProofOffset + list.length) >= brandProofTotal;
+      if (options.brandProofPageInfo) {
+        options.brandProofPageInfo.textContent = brandProofTotal
+          ? ((brandProofOffset + 1) + "-" + (brandProofOffset + list.length) + " / " + brandProofTotal)
+          : "0";
+      }
+      if (!list.length) {
+        options.brandProofRows.innerHTML = '<tr><td colspan="5" class="dash-empty">Tidak ada bukti merek.</td></tr>';
+        return;
+      }
+      options.brandProofRows.innerHTML = list.map(function (row) {
+        var canWithdraw = row.state === "granted";
+        var btn = canWithdraw
+          ? '<button type="button" class="dash-btn dash-btn-danger" data-bp-withdraw="' + utils.escapeAttr(row.id || "") + '" data-bp-version="' + utils.escapeAttr(row.version || "") + '">Cabut label</button>'
+          : "";
+        return '<tr>'
+          + '<td>' + utils.escapeHtml(row.cert_brand_name || row.target_slug || "-") + '</td>'
+          + '<td>' + utils.escapeHtml(row.registration_number || "-") + '</td>'
+          + '<td>' + utils.escapeHtml(row.state || "-") + '</td>'
+          + '<td>' + utils.escapeHtml(row.decision_at || row.updated_at || "-") + '</td>'
+          + '<td>' + btn + '</td>'
+          + '</tr>';
+      }).join("");
+    }
+
+    async function searchBrandProofs(query, opts) {
+      if (!isAdmin()) return;
+      opts = opts || {};
+      var offset = Number.isInteger(opts.offset) && opts.offset >= 0 ? opts.offset : brandProofOffset;
+      var limit = Number.isInteger(opts.limit) && opts.limit >= 1 && opts.limit <= 50 ? opts.limit : brandProofLimit;
+      var state = typeof opts.state === "string" ? opts.state.trim() : "";
+      var payload = await options.postDashboardAction({
+        action: "list_brand_proofs",
+        query: String(query || "").trim().slice(0, 40),
+        state: state,
+        limit: limit,
+        offset: offset
+      });
+      renderBrandProofsPanel(payload || { items: [], total: 0, limit: limit, offset: offset });
+    }
+
+    async function withdrawBrandProofAction(proofId, expectedVersion, reasonCode) {
+      if (!isAdmin()) return;
+      var validReasons = [
+        "mark_cancelled_or_transferred",
+        "forged_or_invalid_evidence",
+        "authorization_revoked",
+        "policy_compromised",
+        "dispute_pending",
+        "admin_error"
+      ];
+      if (!reasonCode || validReasons.indexOf(reasonCode) === -1) {
+        if (options.setStatus) options.setStatus("Pilih alasan pencabutan yang valid.", true);
+        return;
+      }
+      if (typeof window !== "undefined" && typeof window.confirm === "function") {
+        var ok = window.confirm("Cabut tanda kepemilikan merek ini? Listing tetap tayang tanpa tanda.");
+        if (!ok) return;
+      }
+      try {
+        var res = await options.postDashboardAction({
+          action: "withdraw_brand_proof",
+          proof_id: proofId,
+          expected_version: expectedVersion,
+          reason_code: reasonCode
+        });
+        if (!res || res.success === false) {
+          if (options.setStatus) options.setStatus((res && res.error) || "Pencabutan bukti merek gagal.", true);
+          return;
+        }
+        if (options.setStatus) options.setStatus("Label bukti merek berhasil dicabut. Listing tetap tayang.", false);
+        if (options.reloadDashboard) await options.reloadDashboard();
+      } catch (error) {
+        if (options.setStatus) options.setStatus((error && error.message) || "Pencabutan bukti merek gagal.", true);
+      }
     }
 
     function reportPanelError(target, error) {
@@ -1129,7 +1263,9 @@
 
     return {
       bind: bind,
-      render: render
+      render: render,
+      searchBrandProofs: searchBrandProofs,
+      withdrawBrandProofAction: withdrawBrandProofAction
     };
   }
 

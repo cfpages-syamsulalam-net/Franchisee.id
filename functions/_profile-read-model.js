@@ -24,7 +24,7 @@ export const profileLoaders = {
   loadSavedOpportunities,
 };
 
-export async function loadProfileData(db, actor) {
+export async function loadProfileData(db, actor, options = {}) {
   const franchiseeProfile = await loadFranchiseeProfile(db, actor.id);
   const franchisorProfile = await db
     .prepare(
@@ -53,7 +53,7 @@ export async function loadProfileData(db, actor) {
               f.short_desc, f.full_desc, f.support_system, f.phone, f.office_address,
               f.outlets_location, f.logo_url, f.cover_url, f.gallery_urls, f.video_url,
               f.proposal_url, f.updated_at,
-              p.publication_status, p.canonical_url, p.last_synced_at,
+              p.id AS publication_id, p.publication_status, p.canonical_url, p.last_synced_at,
               lc.franchise_id AS lc_franchise_id, lc.company_name AS lc_company_name, lc.pic_name AS lc_pic_name,
               lc.email_contact AS lc_email_contact, lc.country_code AS lc_country_code, lc.whatsapp AS lc_whatsapp,
               lc.website_url AS lc_website_url, lc.instagram_url AS lc_instagram_url, lc.facebook_url AS lc_facebook_url,
@@ -133,7 +133,7 @@ export async function loadProfileData(db, actor) {
        JOIN franchises f ON f.id = r.franchise_id
        WHERE r.applicant_user_id = ?
        ORDER BY r.created_at ASC, r.id ASC
-       LIMIT 20`,
+       LIMIT 200`,
     )
     .bind(actor.id)
     .all();
@@ -148,16 +148,105 @@ export async function loadProfileData(db, actor) {
          AND d.site_id = ? AND d.authority = 1 AND d.truth = 1
          AND NOT EXISTS (SELECT 1 FROM franchise_submission_reviews r WHERE r.franchise_id = a.franchise_id)
        ORDER BY a.created_at ASC, a.id ASC
-       LIMIT 20`,
+       LIMIT 200`,
     )
     .bind(actor.id, SITE_FRANCHISEE_ID)
     .all();
   const seenNoticeBrands = new Set();
   const applicantNotices = [];
+  let brandProofAutoEnabled = false;
+  let brandProofHidesEnabled = false;
+  let brandProofs = [];
+  const grantedFranchiseIds = new Set();
+  try {
+    const bpControl = await db
+      .prepare(
+        `SELECT c.auto_enabled, c.hides_enabled, c.active_policy_version, c.suspended_policy_versions_json,
+                p.enabled AS policy_enabled, p.suspended_at AS policy_suspended_at,
+                p.verifier_route, p.verifier_version, p.is_test_policy
+         FROM brand_proof_control c
+         LEFT JOIN brand_proof_policies p ON p.policy_version = c.active_policy_version
+         WHERE c.control_key = ?
+         LIMIT 1`,
+      )
+      .bind(SITE_FRANCHISEE_ID)
+      .first();
+    let suspendedList = [];
+    try {
+      const parsedSusp = JSON.parse(bpControl?.suspended_policy_versions_json || "[]");
+      if (Array.isArray(parsedSusp)) suspendedList = parsedSusp.map(String);
+    } catch { suspendedList = []; }
+    const envAuto = options?.env?.BRAND_PROOF_AUTO_ENABLED === "1" || options?.env?.BRAND_PROOF_AUTO_ENABLED === "true";
+    const allowTest = options?.env?.BRAND_PROOF_ALLOW_TEST_PINS === "1";
+    const policyOk = Boolean(
+      bpControl
+      && bpControl.active_policy_version
+      && Number(bpControl.policy_enabled) === 1
+      && !bpControl.policy_suspended_at
+      && !suspendedList.includes(bpControl.active_policy_version)
+      && bpControl.verifier_route === "actions_pyhanko"
+      && bpControl.verifier_version === "pyhanko-0.38.2-v1"
+      && (Number(bpControl.is_test_policy) === 0 || allowTest),
+    );
+    brandProofAutoEnabled = Boolean(envAuto && Number(bpControl?.auto_enabled) === 1 && policyOk);
+    brandProofHidesEnabled = Boolean(brandProofAutoEnabled && Number(bpControl?.hides_enabled) === 1);
+    const activeGrantsRes = await db
+      .prepare(
+        `SELECT DISTINCT bp.franchise_id
+         FROM brand_proofs bp
+         JOIN brand_proof_generations bpg ON bpg.site_id = bp.site_id AND bpg.publication_id = bp.publication_id
+         JOIN brand_proof_policies bpp ON bpp.policy_version = bp.policy_version
+         LEFT JOIN brand_proof_control bpc ON bpc.control_key = bp.site_id
+         JOIN users bpu ON bpu.id = bp.target_owner_user_id
+         WHERE bp.requester_user_id = ? AND bp.site_id = ? AND bp.purpose = 'badge' AND bp.state = 'granted'
+           AND bpg.generation = bp.material_generation
+           AND bpp.enabled = 1 AND bpp.suspended_at IS NULL
+           AND bpp.verifier_route = 'actions_pyhanko' AND bpp.verifier_version = 'pyhanko-0.38.2-v1'
+           AND (bpp.is_test_policy = 0 OR ? = 1)
+           AND (bpc.control_key IS NULL OR instr(bpc.suspended_policy_versions_json, '"' || bp.policy_version || '"') = 0)
+           AND bpu.status = 'active'
+           AND bp.requester_identity_id IS NOT NULL
+           AND EXISTS (SELECT 1 FROM user_identities bpui WHERE bpui.id = bp.requester_identity_id AND bpui.user_id = bp.requester_user_id AND bpui.revoked_at IS NULL)
+           AND EXISTS (SELECT 1 FROM user_roles bpr WHERE bpr.user_id = bp.target_owner_user_id AND bpr.role = 'franchisor' AND (bpr.scope_type = 'network' OR bpr.site_id = bp.site_id))
+           AND bp.protection_start <= date('now')
+           AND ((bp.effective_end_at IS NOT NULL AND datetime('now', '+' || COALESCE(bpc.max_build_refresh_window_hours, 24) || ' hours') <= bp.effective_end_at AND datetime('now') < bp.effective_end_at)
+                OR (bp.effective_end_at IS NULL AND date('now') < bp.protection_end AND (bp.permission_end IS NULL OR date('now') < bp.permission_end)))`,
+      )
+      .bind(actor.id, SITE_FRANCHISEE_ID, allowTest ? 1 : 0)
+      .all();
+    for (const g of activeGrantsRes.results || []) {
+      grantedFranchiseIds.add(g.franchise_id);
+    }
+    const bpRows = await db
+      .prepare(
+        `SELECT id, purpose, grant_type, publication_id, franchise_id, target_slug, state, reason_code,
+                registration_number, cert_brand_name, cert_class, holder_display_name, protection_end,
+                permission_end, upload_deadline_at, decision_at, withdrawal_reason, withdrawn_at, updated_at
+         FROM brand_proofs
+         WHERE requester_user_id = ? AND site_id = ?
+         ORDER BY created_at DESC, id DESC
+         LIMIT 50`,
+      )
+      .bind(actor.id, SITE_FRANCHISEE_ID)
+      .all();
+    const rawProofs = bpRows.results || [];
+    const deliveryIds = rawProofs
+      .filter((r) => ["granted", "withdrawn", "expired", "invalidated", "hidden", "erased"].includes(r.state))
+      .map((r) => r.id);
+    let deliveryMap = new Map();
+    if (deliveryIds.length > 0) {
+      const { lookupDeliveryStatusBatch } = await import("./_brand-proof-core.js");
+      deliveryMap = await lookupDeliveryStatusBatch(db, deliveryIds);
+    }
+    brandProofs = rawProofs.map((r) => ({ ...r, delivery_status: deliveryMap.get(r.id) || "none" }));
+  } catch {
+    // Graceful when running against a schema prior to migration 0061
+  }
+
   for (const row of noticesResult.results || []) {
-    if (seenNoticeBrands.has(row.franchise_id)) continue;
+    if (seenNoticeBrands.has(row.franchise_id) || grantedFranchiseIds.has(row.franchise_id)) continue;
     seenNoticeBrands.add(row.franchise_id);
-    const notice = applicantNotice(null);
+    const notice = applicantNotice(null, { franchiseId: row.franchise_id });
     applicantNotices.push({
       review_id: row.review_id,
       franchise_id: row.franchise_id,
@@ -167,9 +256,9 @@ export async function loadProfileData(db, actor) {
     });
   }
   for (const row of declaredNoticeResult.results || []) {
-    if (seenNoticeBrands.has(row.franchise_id)) continue;
+    if (seenNoticeBrands.has(row.franchise_id) || grantedFranchiseIds.has(row.franchise_id)) continue;
     seenNoticeBrands.add(row.franchise_id);
-    const notice = applicantNotice(null);
+    const notice = applicantNotice(null, { franchiseId: row.franchise_id });
     applicantNotices.push({
       review_id: null,
       attempt_id: row.attempt_id,
@@ -197,6 +286,9 @@ export async function loadProfileData(db, actor) {
     },
     franchisee_profile: franchiseeProfile || null,
     franchisor_profile: franchisorProfile || null,
+    brand_proof_auto_enabled: brandProofAutoEnabled,
+    brand_proof_hides_enabled: brandProofHidesEnabled,
+    brand_proofs: brandProofs,
     owned_franchises: ownedRows.map((row) => {
       const {
         lc_franchise_id, lc_company_name, lc_pic_name, lc_email_contact, lc_country_code,

@@ -24,31 +24,32 @@ browse.
 |---|---|---|
 | ❌ | 1 | **Publish without waiting for proof.** A complete listing publishes by itself, with no admin approval step, once the franchisor has ticked the declarations. |
 | ❌ | 2 | **Say what was and was not checked.** Each listing shows one line per item: checked, stated by the franchisor, or not verified. No blanket "verified" label; the strongest is "partly verified". Brand ownership without proof reads "not verified". Whether the mark is still active and the investment and profit figures are always not verified. Older and unclaimed listings show "not yet verified". |
-| ❌ | 3 | **What earns the brand-ownership check.** The signed government trademark certificate and the trademark owner's certified electronic signature authorizing this account. A matching name alone never earns it. The site checks this by itself; what it cannot check stays "not verified". |
-| ❌ | 4 | **What visitors see.** The certificate's brand, registration number, class, owner name and expiry date, with a tested link to the official DJKI register. Never the certificate file or the owner's address. A number the franchisor only typed in is not shown as theirs. |
+| 🟡 | 3 | **What earns the brand-ownership check.** The signed government trademark certificate and the trademark owner's certified electronic signature authorizing this account. A matching name alone never earns it. The site checks this by itself; what it cannot check stays "not verified". |
+| 🟡 | 4 | **What visitors see.** The certificate's brand, registration number, class, owner name and expiry date, with a tested link to the official DJKI register. Never the certificate file or the owner's address. A number the franchisor only typed in is not shown as theirs. |
 | ❌ | 5 | **Franchisor declarations.** "I own the brand or hold the owner's written authority" and "what I sent is true and I answer for it", saved with date, account and wording version. |
 | ❌ | 6 | **Franchise registration (STPW).** An optional field. With a number, it is shown as stated by the franchisor. Without one, the listing is presented as "kemitraan / peluang usaha", not "waralaba". |
-| ❌ | 7 | **Report and take down.** Every listing has a report link. A trademark owner who proves ownership hides a listing that uses their mark, without waiting for an admin. |
+| 🟡 | 7 | **Report and take down.** Every listing has a report link. A trademark owner who proves ownership hides a listing that uses their mark, without waiting for an admin. |
 | ❌ | 8 | **Buyer tip.** Every listing tells visitors to ask for the STPW and the prospectus at least 14 days before signing. |
 | ❌ | 9 | **Every label and requirement links to its justification** on `/peraturan-waralaba/`, which is brought up to date first. |
 | ❌ | 10 | **Notices link to their fix.** A notice about something missing names it, links to where it is fixed, and stays until resolved. A notice without a working link does not ship. |
 
 A mark cancelled or transferred after its certificate was issued can keep its check until someone reports it.
 
-### Tools for proof checking and e-signature (chosen 2026-12-26)
+### Tools for proof checking and e-signature (updated 2026-12-27)
 
 Free, open-source parts run the site's side. No open-source project can vouch for who a person is, so the trademark
 owner signs with a government-licensed e-signature provider (such as Privy or VIDA) and the site only checks the result.
 The owner downloads an authorization letter from the site, signs it in their own provider app and uploads it.
 
+Verification inside Cloudflare Pages Functions was ruled out after measurement (~31 ms CPU against the 10 ms Pages Free
+limit). Both document stages now run in a single protected scheduled GitHub Actions job using `pyHanko 0.38.2`
+(`.github/scripts/brand_proof_verifier.py` + `.github/workflows/brand-proof-verifier.yaml`). Pages Functions only
+authenticates, stores privately, queues, serves the private base letter, commits guarded decisions, and reads status.
+
 | Status | Job | Tool | Licence |
 |---|---|---|---|
-| ❌ | Check the signatures on the trademark certificate and the signed letter | [PKI.js](https://github.com/PeculiarVentures/PKI.js) with [ASN1.js](https://github.com/PeculiarVentures/ASN1.js) | BSD-3-Clause |
-| ❌ | Create the authorization letter | [pdf-lib](https://github.com/Hopding/pdf-lib) | MIT |
-| ❌ | Fallback checker, only if the first cannot run within the site's free hosting limits | [pyHanko](https://github.com/MatthiasValvekens/pyHanko) (needs a separate computer) | MIT |
-
-Before PKI.js is relied on, it must be shown on the live hosting to verify the older SHA-1 signature used on government
-certificates and to stay within the free per-request processing limit (10 milliseconds).
+| 🟡 | Check DJKI certificate & signed letter, generate 1-page Indonesian base authorization letter (scheduled, isolated runner) | [pyHanko](https://github.com/MatthiasValvekens/pyHanko) 0.38.2 | MIT |
+| ❌ | Automatic approval & takedown switches | Off by default pending **O1–O4** (real licensed-provider signed letter sample & live service checks) | — |
 
 Full signing platforms (DocuSeal, Documenso, LibreSign, OpenSign) were not chosen: they need their own server and do not
 confirm the signer's identity.
@@ -58,7 +59,7 @@ confirm the signer's identity.
 A full backend review found faults that are being repaired in six parts, released one at a time:
 1. 🔄 Publishing and the new-brand review queue
 2. 🔄 Automatic publishing with honest labels, declarations, report link and rules page (part 2a offline checks implemented and passing; awaiting engineering review and real-data acceptance)
-3. ❌ Brand proof upload and automatic check (designed)
+3. 🟡 Brand proof upload and automatic check (built, switched off until a real signed letter is tested)
 4. ❌ Private data handling
 5. ❌ Sign-in and roles
 6. ❌ Premium, payments, email, uploads and sync jobs

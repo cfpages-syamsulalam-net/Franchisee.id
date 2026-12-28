@@ -35,6 +35,7 @@
  */
 
 import { siteRebuildStatements } from "./_site-publish-queue.js";
+import { brandProofErasureStatements, drainBrandProofFileCleanup } from "./_brand-proof-core.js";
 
 /**
  * Rows that exist only because of this person, and that no financial or audit obligation needs.
@@ -363,6 +364,18 @@ export async function eraseAccount(db, userId, options = {}) {
   // unblocked rather than blocked-with-data-intact. That distinction is the whole point: a person who cannot sign
   // in *and* whose data is still present has no way to retry, because the block is exactly what stops them
   // reaching the screen. Blocked-and-erased, or neither, are the only two acceptable outcomes.
+  // Part 2b: scrub requester AND owner brand proofs (including complaint-only users) and queue private deletions.
+  let proofErasure = { statements: [], proofIds: [], pendingFileCount: 0, affectedPublicCount: 0 };
+  try {
+    proofErasure = await brandProofErasureStatements(db, userId);
+  } catch (err) {
+    // Only tolerate schemas that predate migration 0061; never swallow real errors!
+    if (!/no such table:\s*brand_proofs/i.test(String(err?.message || err))) {
+      throw err;
+    }
+  }
+  statements.push(...proofErasure.statements);
+
   statements.push(...(options.blockStatements || []));
 
   await db.batch(statements);
@@ -386,6 +399,21 @@ export async function eraseAccount(db, userId, options = {}) {
     }
   }
 
+  // Drain private brand proof bucket separately — NEVER pass the public bucket here!
+  let brandProofCleanupPending = proofErasure.pendingFileCount;
+  if (options.brandProofBucket && proofErasure.proofIds.length) {
+    const bpCleanup = await drainBrandProofFileCleanup(db, options.brandProofBucket, { limit: 100 });
+    const ph = proofErasure.proofIds.map(() => "?").join(", ");
+    const remainingRow = await db
+      .prepare(`SELECT COUNT(*) AS n FROM brand_proof_files WHERE proof_id IN (${ph}) AND state <> 'deleted'`)
+      .bind(...proofErasure.proofIds)
+      .first();
+    brandProofCleanupPending = Number(remainingRow?.n || 0);
+    cleanupPending += bpCleanup.failed;
+  } else if (proofErasure.pendingFileCount > 0) {
+    cleanupPending += proofErasure.pendingFileCount;
+  }
+
   return {
     userId,
     placeholderEmail,
@@ -396,6 +424,9 @@ export async function eraseAccount(db, userId, options = {}) {
     assetKeys,
     objectsDeleted,
     cleanupPending,
+    brandProofIdsErased: proofErasure.proofIds,
+    brandProofCleanupPending,
+    brandProofPublicRemovalPending: proofErasure.affectedPublicCount,
   };
 }
 

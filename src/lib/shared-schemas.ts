@@ -97,6 +97,14 @@ export const D1FranchiseRowSchema = z.object({
   updated_at: nullableString,
   listing_declared: nullableNumber,
   stpw_number: nullableString,
+  brand_proof_checked: nullableNumber,
+  brand_proof_grant_type: nullableString,
+  brand_proof_brand_name: nullableString,
+  brand_proof_registration_number: nullableString,
+  brand_proof_class: nullableString,
+  brand_proof_holder_name: nullableString,
+  brand_proof_expiry_date: nullableString,
+  brand_proof_checked_at: nullableString,
 });
 
 export type D1FranchiseRow = z.infer<typeof D1FranchiseRowSchema>;

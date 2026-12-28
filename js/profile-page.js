@@ -123,11 +123,16 @@
     return errorBox("Klaim brand belum bisa ditampilkan. Muat ulang halaman.");
   };
   const ApplicantRenderer = ApplicantClient.createRenderer
-    ? ApplicantClient.createRenderer(state, { attr, escapeHtml })
+    ? ApplicantClient.createRenderer(state, {
+      attr,
+      escapeHtml,
+      proofView: (purpose, slug) => proofSelection(resolveProofTarget(purpose, slug, null, state.data)),
+    })
     : {};
   const applicantNoticesPanel = ApplicantRenderer.noticesPanel || function () {
     return "";
   };
+  const applicantProofRow = ApplicantRenderer.proofRow || null;
 
   const TAB_DEFS = [
     ["summary", "fa-gauge-high", "Ringkasan"],
@@ -152,12 +157,20 @@
     try {
       const clerk = await Auth.init();
       state.clerk = clerk;
+      // Clears the page as soon as sign-in changes; the navbar's reload arrives later (F11).
+      // Once per Clerk instance: a retry runs init again.
+      if (clerk !== watchedClerk && typeof clerk?.addListener === "function") {
+        clerk.addListener(dropSignedOutProfile);
+        watchedClerk = clerk;
+      }
       if (!clerk?.session) {
-        const next = encodeURIComponent(window.location.pathname + window.location.search);
+        const next = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
         window.location.href = "/login/?next=" + next;
         return;
       }
       await loadProfile();
+      // The sign-in changed, or was incomplete, during the first load: say so rather than keep loading.
+      if (!state.data) root.innerHTML = errorBox(SIGN_IN_CHANGED);
       bindRootEvents();
     } catch (error) {
       root.innerHTML = errorBox(error.message || "Profil gagal dimuat.") + '<div class="fr-profile-actions"><button type="button" class="fr-profile-button" data-profile-retry>Coba lagi</button></div>';
@@ -166,23 +179,114 @@
     }
   }
 
+  // A refresh begins a new profile generation; older refreshes and lookups are stale from then on (F11).
+  let profileGeneration = 0;
+  let profileOwner = ""; // the sign-in whose profile is on the page
+  let profileRender = 0; // raised whenever the page's forms and controls are replaced
+  let watchedClerk = null;
+  let proofRecords = new Map(); // in-memory per-target proof lookup/start state, scoped to the loaded profile
+  const activeProofSubmits = new WeakMap(); // tracks the latest in-flight submit token per form DOM element
+
+  // The signed-in session and user, or "" when either is missing.
+  function currentSignIn() {
+    const session = state.clerk?.session?.id;
+    const user = state.clerk?.user?.id;
+    return session && user ? `${session} ${user}` : "";
+  }
+
+  const SIGN_IN_CHANGED = "Sesi masuk berubah. Muat ulang halaman.";
+
+  // A page read for a sign-in that has ended or changed is removed, with everything cached for it (F11).
+  function dropSignedOutProfile() {
+    if (!profileOwner || currentSignIn() === profileOwner) return;
+    profileOwner = "";
+    state.data = null;
+    state.takedownTarget = null;
+    state.selectedFranchiseId = "";
+    state.savedOpportunities = [];
+    proofRecords = new Map();
+    // A pending handler still holds the old form: empty the files chosen in it.
+    const form = root.querySelector("[data-brand-proof-form]");
+    for (const name of ["certificate_pdf", "signed_letter_pdf"]) {
+      const input = form?.querySelector(`input[name="${name}"]`);
+      if (input) input.value = "";
+    }
+    profileRender += 1;
+    root.innerHTML = errorBox(SIGN_IN_CHANGED);
+  }
+
+  // The one test for an asynchronous profile answer: no later refresh, and still the sign-in that asked (F11).
+  function isCurrentProfile(generation, asker) {
+    dropSignedOutProfile();
+    return generation === profileGeneration && asker !== "" && currentSignIn() === asker;
+  }
+
+  // A proof action belongs to the page it was started from (F11). To send or save anything: the sign-in that owns the
+  // page, no refresh since, the same rendered form and controls and, for a form, the same selected target.
+  function bindProofAction(form) {
+    const owner = profileOwner;
+    const generation = profileGeneration;
+    const rendered = profileRender;
+    const target = () => (form ? form.getAttribute("data-picker-seq") : "");
+    const picked = target();
+    return () => isCurrentProfile(generation, owner) && profileRender === rendered && target() === picked;
+  }
+
   async function loadProfile() {
+    const generation = ++profileGeneration;
+    const asker = currentSignIn();
     const headers = await Auth.getAuthHeaders();
+    if (!isCurrentProfile(generation, asker)) return;
     const response = await fetch("/profile-data", { headers });
     const payload = await readProfileJson(response, "Profil gagal dimuat.");
+    if (!isCurrentProfile(generation, asker)) return;
     if (!payload.success) throw new Error(payload.message || "Profil gagal dimuat.");
+    // Nothing reaches the page state until every read is done.
+    let takedownTarget = null;
+    const takedownSlug = (new URLSearchParams(window.location.search || "").get("takedown") || "").trim();
+    if (takedownSlug) {
+      try {
+        const tdRes = await fetch(`/get-franchises?slug=${encodeURIComponent(takedownSlug)}&limit=1`);
+        if (tdRes.ok) {
+          const tdJson = await tdRes.json();
+          const rows = Array.isArray(tdJson?.data) ? tdJson.data : [];
+          const row = rows.find((item) => item && item.slug === takedownSlug) || null;
+          takedownTarget = row ? {
+            slug: row.slug,
+            brand_name: row.brand_name || row.slug,
+            company_name: row.company_name || null,
+            category: row.category || null,
+          } : null;
+        }
+      } catch {
+        takedownTarget = null;
+      }
+      if (!isCurrentProfile(generation, asker)) return;
+    }
     state.data = payload;
+    profileOwner = asker;
+    proofRecords = new Map();
     if (!state.selectedFranchiseId && payload.owned_franchises?.length) {
       state.selectedFranchiseId = payload.owned_franchises[0].id;
     }
+    state.takedownTarget = takedownTarget;
     const localSaved = loadSavedOpportunities(payload.user?.id);
     state.savedOpportunities = mergeSavedOpportunities(payload.saved_opportunities || [], localSaved);
     render();
+    if (window.location.hash === "#bukti-merek") {
+      const target = root.querySelector("#bukti-merek");
+      if (target && typeof target.focus === "function") target.focus();
+    }
     syncLocalSavedOpportunities(payload.user?.id, localSaved);
   }
 
   function bindRootEvents() {
     root.addEventListener("click", async function (event) {
+      const bpBtn = event.target.closest("[data-proof-download], [data-proof-cancel], [data-proof-replace], [data-proof-inspect]");
+      if (bpBtn) {
+        await handleBrandProofActionClick(event);
+        return;
+      }
       const tab = event.target.closest("[data-profile-tab]");
       if (tab) {
         state.activeTab = tab.getAttribute("data-profile-tab");
@@ -261,6 +365,11 @@
         state.selectedFranchiseId = event.target.value;
         state.uploadMessage = null;
         render();
+        return;
+      }
+
+      if (event.target.matches("#bp-listing")) {
+        rebindBrandProofPicker(event.target);
       }
     });
 
@@ -279,6 +388,13 @@
         return;
       }
 
+      const proofForm = event.target.closest("[data-brand-proof-form]");
+      if (proofForm) {
+        event.preventDefault();
+        await submitBrandProofForm(proofForm);
+        return;
+      }
+
       const premiumForm = event.target.closest("[data-premium-confirm-form]");
       if (premiumForm) {
         event.preventDefault();
@@ -294,6 +410,8 @@
   }
 
   function render() {
+    dropSignedOutProfile();
+    if (!state.data) return;
     const data = state.data;
     ensureAllowedActiveTab();
     root.innerHTML = `
@@ -313,7 +431,678 @@
       </div>
       ${state.confirmRole ? roleConfirmModal(state.confirmRole) : ""}
     `;
+    profileRender += 1;
     scrollProfileHashTarget();
+    resumeBrandProofBinding();
+  }
+
+  function applyBrandProofBinding(form, purpose, slug, openProof) {
+    const resumeId = openProof ? String(openProof.id || "") : "";
+    const resumeState = openProof ? String(openProof.state || "") : "";
+    form.setAttribute("data-purpose", purpose);
+    form.setAttribute("data-selected-slug", slug);
+    form.setAttribute("data-resume-proof-id", resumeId);
+    form.setAttribute("data-resume-state", resumeState);
+    const regInput = form.querySelector('input[name="claimed_registration_number"]');
+    const clsInput = form.querySelector('input[name="claimed_class"]');
+    if (regInput) regInput.required = !resumeId;
+    if (clsInput) clsInput.required = !resumeId;
+    const btn = form.querySelector('button[type="submit"]');
+    if (btn) {
+      btn.textContent = resumeState === "awaiting_signature"
+        ? "Unggah surat bertanda tangan"
+        : (resumeState === "started"
+          ? "Unggah ulang sertifikat DJKI"
+          : (purpose === "takedown" ? "Ajukan penyembunyian penawaran" : "Mulai pemeriksaan bukti merek"));
+    }
+  }
+
+  const HISTORY_LIMIT = 50; // the profile read model's cap; at this size the history may be truncated
+
+  // The exact states of migration 0061, in the order a revision passes them. A closed one never reopens.
+  const CLOSED_STAGE = 4;
+  const PROOF_STAGES = new Map([
+    ["started", 0], ["certificate_check", 1], ["awaiting_signature", 2], ["letter_check", 3],
+    ...["granted", "hidden", "unverified", "cancelled", "superseded", "expired", "withdrawn", "invalidated", "erased"]
+      .map((name) => [name, CLOSED_STAGE]),
+  ]);
+  window.FranchiseProofStages = PROOF_STAGES; // the offline checks compare these with the schema
+  const isOpenProofRow = (row) => PROOF_STAGES.get(row.state) < CLOSED_STAGE;
+
+  // The only upload answers that prove nothing was stored: the server refusing the file itself, with that refusal's
+  // own status and nothing else in the answer. Capacity, policy, sign-in, deadline, daily-limit, unknown and
+  // contradictory answers leave the send unconfirmed until the revision has been read again.
+  const FILE_REFUSALS = new Map([
+    ["UNSUPPORTED_MEDIA_TYPE", 415], ["INVALID_EXTENSION", 400], ["PDF_EMPTY", 400], ["PDF_TOO_LARGE", 413],
+    ["PDF_BAD_MAGIC", 400],
+  ]);
+  const isFileRefusal = (response, json) => Boolean(response) && FILE_REFUSALS.get(json?.error) === response.status
+    && json.success === false && Object.keys(json).every((key) => ["success", "error", "message"].includes(key));
+
+  // How long each exchange may take, answer body included. An upload allows 5 MiB over a slow phone line.
+  const LOOKUP_DEADLINE_MS = 20000;
+  const START_DEADLINE_MS = 30000;
+  const UPLOAD_DEADLINE_MS = 180000;
+
+  // Stops waiting and cancels the request when the time is up. The server may still finish what it received, so a
+  // deadline proves nothing about what was stored.
+  async function withDeadline(ms, message, exchange) {
+    const controller = new AbortController();
+    let timer;
+    const expired = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(Object.assign(new Error(message), { deadline: true }));
+      }, ms);
+    });
+    try {
+      return await Promise.race([exchange(controller.signal), expired]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const UNCONFIRMED_MESSAGE = 'Status unggahan belum pasti. Tekan "Coba lagi" untuk memeriksa.';
+  const START_UNCONFIRMED_MESSAGE = 'Status permintaan belum pasti. Tekan "Coba lagi" untuk memeriksa.';
+  const CERTIFICATE_FIRST_MESSAGE = "Unggah sertifikat DJKI terlebih dahulu dan tunggu surat otorisasi tersedia sebelum mengunggah surat bertanda tangan.";
+
+  // What this page knows about one target beyond the profile snapshot. Revision details only, never files.
+  function newProofRecord(previous) {
+    return {
+      startPending: false,
+      answer: "unknown", // "unknown" | "empty" | "row"
+      rows: new Map(previous ? previous.rows : []), // revision ID → the latest confirmed row
+      op: null, // { id, prior, pending }: a file send whose outcome is not confirmed
+    };
+  }
+
+  // Resolve purpose, target identity and lookup query once from the same selection for reads and submits.
+  function resolveProofTarget(purpose, slug, selectEl, data) {
+    const p = String(purpose || "badge").trim();
+    const rawSlug = String(slug || "").trim();
+    const owned = Array.isArray(data?.owned_franchises) ? data.owned_franchises : [];
+    const selectedOpt = selectEl && selectEl.options && selectEl.selectedIndex >= 0
+      ? selectEl.options[selectEl.selectedIndex]
+      : null;
+    const optPubId = p === "badge" && selectedOpt && String(selectedOpt.value || "").trim() === rawSlug
+      ? String(selectedOpt.getAttribute("data-pub-id") || "").trim()
+      : "";
+    const ownedMatch = p === "badge"
+      ? (owned.find((item) => item && (item.slug === rawSlug || item.id === rawSlug)) || null)
+      : null;
+    const pubId = p === "badge" ? (optPubId || String(ownedMatch?.publication_id || "").trim()) : "";
+    const targetSlug = ownedMatch ? String(ownedMatch.slug || rawSlug).trim() : rawSlug;
+    const franchiseId = ownedMatch ? String(ownedMatch.id || "").trim() : "";
+    const targetId = p === "badge" && pubId ? pubId : targetSlug;
+    const key = `${p}:${targetId}`;
+    const query = pubId
+      ? `publication_id=${encodeURIComponent(pubId)}`
+      : (targetSlug ? `slug=${encodeURIComponent(targetSlug)}` : "");
+    return { purpose: p, slug: targetSlug, rawSlug, pubId, franchiseId, key, query };
+  }
+
+  function isProofFormEligible(form, data) {
+    const purpose = String(form?.getAttribute("data-purpose") || "badge");
+    const slug = String(form?.getAttribute("data-selected-slug") || "").trim();
+    const enabled = purpose === "takedown"
+      ? data?.brand_proof_hides_enabled === true
+      : data?.brand_proof_auto_enabled === true;
+    const targetReady = purpose !== "takedown" || Boolean(slug);
+    return Boolean(enabled && targetReady);
+  }
+
+  function isProofFormBusy(form) {
+    const active = form ? activeProofSubmits.get(form) : null;
+    return Boolean(active && active.pickerSeq === form.getAttribute("data-picker-seq"));
+  }
+
+  // One row of the profile history or of a lookup, for this target: null when it is clearly about something else,
+  // false when it contradicts itself or cannot be read, else the row with its slug named as the history names it.
+  function decodeProofRow(item, target) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+    if (item.purpose !== target.purpose && (item.purpose === "badge" || item.purpose === "takedown")) return null;
+    const ids = [[target.pubId, item.publication_id], [target.franchiseId, item.franchise_id]]
+      .filter(([want, got]) => want && got);
+    const agreeing = ids.filter(([want, got]) => want === got).length;
+    const slugs = [item.target_slug, item.slug].filter((value) => value !== undefined && value !== null && value !== "");
+    if (!agreeing && !slugs.includes(target.slug)) return null;
+    const stage = PROOF_STAGES.get(item.state);
+    // A rename retires the open revisions, so a closed one with the right IDs may still carry the former slug.
+    const renamed = stage === CLOSED_STAGE && agreeing > 0 && slugs.every((value) => value === slugs[0]);
+    if (agreeing !== ids.length || (!renamed && slugs.some((value) => value !== target.slug))) return false;
+    if (item.purpose !== target.purpose || stage === undefined) return false;
+    if (typeof item.id !== "string" || !item.id || item.id !== item.id.trim()) return false;
+    return { ...item, target_slug: slugs[0] || "" };
+  }
+
+  // A lookup answer as this target's rows by ID, or null when it proves nothing.
+  function decodeProofPage(json, target) {
+    if (!json || json.success !== true || !Array.isArray(json.items)) return null;
+    const versions = new Map();
+    const rows = new Map();
+    for (const item of json.items) {
+      const row = decodeProofRow(item, target);
+      if (row === false) return null;
+      if (typeof item.id === "string") {
+        const version = JSON.stringify(item);
+        if (versions.has(item.id) && versions.get(item.id) !== version) return null;
+        versions.set(item.id, version);
+      }
+      if (row) rows.set(row.id, row);
+    }
+    return [...rows.values()].filter(isOpenProofRow).length > 1 ? null : rows;
+  }
+
+  // The one projection of the loaded profile: the history to show, the selected target's open revision and what the
+  // form may do with it. An ID with an unconfirmed send keeps cancel and replace, and nothing of its earlier step.
+  function proofSelection(target) {
+    const snapshot = (Array.isArray(state.data?.brand_proofs) ? state.data.brand_proofs : []).filter(Boolean);
+    const selected = target.query ? proofRecords.get(target.key) : null;
+    const known = new Map();
+    for (const record of proofRecords.values()) {
+      for (const [id, row] of record.rows) known.set(id, row);
+      if (record.op) known.set(record.op.id, { ...record.op.prior, unconfirmed: true });
+    }
+    const listed = new Set(snapshot.map((item) => item.id));
+    const items = selected ? [...selected.rows.keys()].filter((id) => !listed.has(id)).map((id) => known.get(id)) : [];
+    for (const item of snapshot) items.push(known.get(item.id) || item);
+    if (!target.query) return { items, row: null, action: "start" };
+    if (selected?.op) return { items, row: null, action: "unresolved", pending: selected.op.pending };
+    const open = items.map((item) => decodeProofRow(item, target))
+      .filter((row) => row && !row.unconfirmed && isOpenProofRow(row));
+    const read = open.filter((row) => selected?.rows.has(row.id));
+    const pool = read.length ? read : open;
+    const row = new Set(pool.map((item) => item.id)).size === 1 ? pool[0] : null;
+    const action = !row ? "start"
+      : (row.state === "started" ? "certificate" : (row.state === "awaiting_signature" ? "letter" : "checking"));
+    return { items, row, action };
+  }
+
+  // The target the form's own controls name now.
+  function formTarget(form) {
+    const fd = new FormData(form);
+    return resolveProofTarget(
+      String(fd.get("purpose") || "badge"), String(fd.get("slug") || "").trim(), form.querySelector("#bp-listing"), state.data,
+    );
+  }
+
+  function syncProofSubmitAvailability(form) {
+    const btn = form?.querySelector('button[type="submit"]');
+    if (!btn) return;
+    const { action } = proofSelection(formTarget(form));
+    btn.disabled = isProofFormBusy(form) || !isProofFormEligible(form, state.data)
+      || action === "checking" || action === "unresolved";
+  }
+
+  // The one redraw: binding, history, retry links and the button all come from the same selection.
+  function paintProofForm(form, target) {
+    const view = proofSelection(target);
+    const resumable = view.action === "certificate" || view.action === "letter";
+    applyBrandProofBinding(form, target.purpose, target.rawSlug, resumable ? view.row : null);
+    const history = root.querySelector("[data-proof-history]");
+    if (history && applicantProofRow) history.innerHTML = view.items.map(applicantProofRow).join("");
+    // An unconfirmed send keeps retry and rules on screen, except while this form's own submit is still waiting.
+    if (view.action === "unresolved" && !(view.pending && isProofFormBusy(form))) {
+      form.setAttribute("data-proof-uncertain", "1");
+      showProofRefusal(form, target.purpose, target.rawSlug);
+    } else if (form.getAttribute("data-proof-uncertain") === "1") {
+      form.setAttribute("data-proof-uncertain", "");
+      const box = form.querySelector("[data-proof-refusal]");
+      if (box) box.hidden = true;
+    }
+    syncProofSubmitAvailability(form);
+    return view;
+  }
+
+  // Applies a read to the record it was sent for. `during` is the send still unanswered when it went out: only that
+  // revision moving on proves anything then. An unconfirmed send is settled by a later read that shows its revision.
+  // No revision moves back.
+  function applyProofPage(record, page, during) {
+    const waiting = during || record.op;
+    if (waiting) {
+      const seen = page.get(waiting.id);
+      const least = PROOF_STAGES.get(waiting.prior.state) + (during ? 1 : 0);
+      if (!seen || PROOF_STAGES.get(seen.state) < least) return false;
+      record.op = null;
+    }
+    const snapshot = Array.isArray(state.data?.brand_proofs) ? state.data.brand_proofs : [];
+    for (const [id, row] of page) {
+      const known = record.rows.get(id) || snapshot.find((item) => item?.id === id);
+      if (!known || !(PROOF_STAGES.get(row.state) < PROOF_STAGES.get(known.state))) record.rows.set(id, row);
+    }
+    return true;
+  }
+
+  // A refusal for unconfirmed capacity, an existing open revision, or a start quota limit shows retry and rules links.
+  function showProofRefusal(form, purpose, slug) {
+    const box = form.querySelector("[data-proof-refusal]");
+    const retry = form.querySelector("[data-proof-retry]");
+    if (!box || !retry) return;
+    const owned = Array.isArray(state.data?.owned_franchises) ? state.data.owned_franchises : [];
+    const listing = owned.find((item) => item && (item.slug === slug || item.id === slug));
+    const target = purpose === "takedown"
+      ? `takedown=${encodeURIComponent(slug)}`
+      : `listing=${encodeURIComponent(listing?.id || slug)}`;
+    // The same address with an anchor only scrolls, so a link to the current page gets one more parameter.
+    let query = `?tab=summary&${target}`;
+    if (query === window.location.search) query += "&muat=1";
+    retry.setAttribute("href", `/profil/${query}#bukti-merek`);
+    box.hidden = false;
+  }
+
+  async function rebindBrandProofPicker(selectEl) {
+    const form = selectEl.closest("[data-brand-proof-form]");
+    if (form) await bindOpenBrandProof(form, String(selectEl.value || "").trim(), selectEl);
+  }
+
+  // Initial load: bind the open revision of whatever target the rendered form already shows.
+  function resumeBrandProofBinding() {
+    const form = root.querySelector("[data-brand-proof-form]");
+    if (!form) return;
+    const select = form.querySelector("#bp-listing");
+    const slug = String((select ? select.value : form.getAttribute("data-selected-slug")) || "").trim();
+    if (slug) bindOpenBrandProof(form, slug, select);
+  }
+
+  async function bindOpenBrandProof(form, slug, selectEl) {
+    // Selected files are cleared only when the target really changes (F11), including clearing the picker.
+    const previousAttr = form.getAttribute("data-target-slug");
+    const previous = String(previousAttr !== null ? previousAttr : (form.getAttribute("data-selected-slug") || ""));
+    if (previous !== slug) {
+      const certInput = form.querySelector('input[name="certificate_pdf"]');
+      const letterInput = form.querySelector('input[name="signed_letter_pdf"]');
+      if (certInput) certInput.value = "";
+      if (letterInput) letterInput.value = "";
+      const status = form.querySelector("[data-proof-status]");
+      if (status) status.textContent = "";
+      const refusal = form.querySelector("[data-proof-refusal]");
+      if (refusal) refusal.hidden = true;
+    }
+    form.setAttribute("data-target-slug", slug);
+
+    const purpose = String(form.getAttribute("data-purpose") || "badge");
+    const pickerSeq = String((Number(form.getAttribute("data-picker-seq") || "0") || 0) + 1);
+    form.setAttribute("data-picker-seq", pickerSeq);
+
+    const data = state.data || {};
+    const records = proofRecords;
+    const target = resolveProofTarget(purpose, slug, selectEl, data);
+    const view = paintProofForm(form, target);
+
+    // The profile carries a bounded history, so ask for this target's own revisions when none is in it (F11), and
+    // again while a send is unconfirmed (F11-A). A disabled form has nothing to resume unless the history is too long
+    // to hold every revision (F13).
+    const enabled = target.purpose === "takedown" ? data.brand_proof_hides_enabled === true : data.brand_proof_auto_enabled === true;
+    const actionable = enabled || (Array.isArray(data.brand_proofs) && data.brand_proofs.length >= HISTORY_LIMIT);
+    const existing = records.get(target.key) || null;
+    const resumable = view.action === "certificate" || view.action === "letter";
+    const needsLookup = Boolean(existing?.op) || ((!existing || existing.answer === "unknown") && !resumable);
+    if (!actionable || !target.query || !needsLookup || typeof Auth?.getAuthHeaders !== "function") return;
+
+    // Capture the record reference and whether a start was pending at this instant (F11).
+    const record = existing || newProofRecord();
+    if (!existing) records.set(target.key, record);
+    const startWasPending = record.startPending;
+    const generation = profileGeneration;
+    const asker = currentSignIn();
+    const lookupViewCurrent = () => (
+      isCurrentProfile(generation, asker)
+      && records === proofRecords
+      && root.querySelector("[data-brand-proof-form]") === form // no re-render
+      && form.getAttribute("data-picker-seq") === pickerSeq // same target
+    );
+    const sameRecord = () => records.get(target.key) === record; // no newer start or send replaced this record
+    try {
+      const headers = await Auth.getAuthHeaders();
+      if (!lookupViewCurrent() || !sameRecord()) return;
+      const during = record.op?.pending ? record.op : null;
+      // Invalid answers, errors and a passed deadline never establish absence.
+      const page = await withDeadline(LOOKUP_DEADLINE_MS, "", async (signal) => {
+        const res = await fetch(`/trademark-proof?${target.query}&limit=10`, { headers, signal });
+        return res.ok ? decodeProofPage(await res.json(), target) : null;
+      });
+      if (!lookupViewCurrent() || !sameRecord()) return;
+      if (!page || !applyProofPage(record, page, during)) return;
+      const shown = paintProofForm(form, target);
+      // A matching open row wins whether a start is still pending or finished. Empty is remembered only for the same
+      // uninterrupted idle read with no known open revision.
+      if ([...page.values()].some(isOpenProofRow)) record.answer = "row";
+      else if (!during && !startWasPending && !record.startPending && shown.action === "start" && record.answer === "unknown") {
+        record.answer = "empty";
+      }
+    } catch {
+      // Errors never establish absence; leave the record unchanged.
+    }
+  }
+
+  // The one way a file is sent. A fresh record takes the earlier step out of circulation before dispatch. Only this
+  // operation settles it: a current answer that names the revision and its checking stage confirms it, a refusal
+  // before storage releases it, and anything else leaves it to be read again (F11-A).
+  async function sendProofFile({ form, records, target, prior, file, headers, current }) {
+    const letter = prior.state === "awaiting_signature";
+    const expected = letter ? "letter_check" : "certificate_check";
+    const op = { id: prior.id, prior, pending: true };
+    const record = newProofRecord(records.get(target.key));
+    record.answer = "row";
+    record.rows.set(prior.id, prior);
+    record.op = op;
+    records.set(target.key, record);
+    paintProofForm(form, target);
+    const mine = () => current() && records === proofRecords && records.get(target.key) === record;
+    let response = null;
+    let json = null;
+    try {
+      const action = letter ? "upload_signed_letter" : "upload_certificate";
+      [response, json] = await withDeadline(UPLOAD_DEADLINE_MS, UNCONFIRMED_MESSAGE, async (signal) => {
+        const answer = await fetch(`/trademark-proof?action=${action}&proof_id=${encodeURIComponent(prior.id)}`, {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/pdf", "X-Proof-Filename": file.name || (letter ? "letter.pdf" : "cert.pdf") },
+          body: file,
+          signal,
+        });
+        return [answer, await readProfileJson(answer, "Unggahan belum bisa diterima.")];
+      });
+    } finally {
+      op.pending = false;
+      if (mine()) {
+        if (record.op === op) {
+          if (response?.status === 202 && json?.success === true && json.queued === true
+            && json.proof_id === op.id && json.state === expected) {
+            record.rows.set(op.id, { ...prior, state: expected });
+            record.op = null;
+          } else if (isFileRefusal(response, json)) {
+            record.op = null;
+          }
+        }
+        paintProofForm(form, target);
+      }
+    }
+    // A later stage than the one sent from means the file arrived, whether this answer or a read said so.
+    const now = record.rows.get(prior.id);
+    return { response, json, mine, row: !record.op && now.state !== prior.state ? now : null };
+  }
+
+  async function submitBrandProofForm(form) {
+    // Checked at entry, after authentication and after every answer, before the next request or page change (F11).
+    const stillBound = bindProofAction(form);
+    if (!stillBound()) return;
+    if (isProofFormBusy(form)) return;
+    const statusEl = form.querySelector("[data-proof-status]");
+    // The status line belongs to the page and target the action started on: one form serves every listing.
+    // A changed sign-in clears that page here (F11).
+    const picked = form.getAttribute("data-picker-seq");
+    const submitToken = { pickerSeq: picked };
+    const decision = (target, view) => `${target.key} ${view.action} ${view.row?.id || ""}`;
+    // What the form offered at the click. It must still hold after authentication.
+    const clicked = formTarget(form);
+    const offered = decision(clicked, proofSelection(clicked));
+    activeProofSubmits.set(form, submitToken);
+    syncProofSubmitAvailability(form);
+    // Only the still-current submit may render, upload, refresh or write status (a newer submit supersedes it).
+    const submissionCurrent = () => stillBound() && activeProofSubmits.get(form) === submitToken;
+    const setStatus = (msg) => {
+      dropSignedOutProfile();
+      if (!submissionCurrent()) return;
+      if (statusEl && form.getAttribute("data-picker-seq") === picked) statusEl.textContent = msg;
+    };
+    try {
+      const headers = await Auth.getAuthHeaders();
+      if (!submissionCurrent()) return;
+      const fd = new FormData(form);
+      const certInput = form.querySelector('input[name="certificate_pdf"]');
+      const certFile = certInput && certInput.files && certInput.files[0];
+      const letterInput = form.querySelector('input[name="signed_letter_pdf"]');
+      const letterFile = letterInput && letterInput.files && letterInput.files[0];
+
+      // Read CURRENT target from form controls FIRST — never trust a stale saved ID (F11)!
+      const purpose = String(fd.get("purpose") || "badge");
+      const slug = String(fd.get("slug") || "").trim();
+      const records = proofRecords;
+      const target = formTarget(form);
+      const refusalBox = form.querySelector("[data-proof-refusal]");
+      if (refusalBox) refusalBox.hidden = true;
+      const refuse = (json, fallback, opts = {}) => {
+        if (!submissionCurrent()) return;
+        const msg = json?.message || fallback;
+        if (json?.error === "OPEN_REVISION_EXISTS") {
+          setStatus(`${msg} Tekan "Coba lagi" untuk memuat ulang penawaran ini dan melanjutkan pemeriksaan tersebut.`);
+          showProofRefusal(form, purpose, slug);
+          return;
+        }
+        setStatus(msg);
+        if (json?.error === "CAPACITY_UNCONFIRMED" || (opts.isStart && opts.status === 429 && json?.error === "QUOTA_EXCEEDED")) {
+          showProofRefusal(form, purpose, slug);
+        }
+      };
+
+      if (purpose === "takedown" && !slug) {
+        setStatus("Target keberatan publik tidak ditemukan.");
+        return;
+      }
+      if (purpose === "badge" && !slug) {
+        setStatus("Pilih penawaran terlebih dahulu.");
+        return;
+      }
+
+      // The final decision before anything is sent: the same target, revision and action as at the click.
+      const view = paintProofForm(form, target);
+      if (decision(target, view) !== offered) {
+        setStatus("Status pemeriksaan berubah. Periksa lalu kirim lagi.");
+        return;
+      }
+      if (view.action === "checking") {
+        setStatus("Dokumen sedang diperiksa.");
+        return;
+      }
+      if (view.action === "unresolved") {
+        setStatus(UNCONFIRMED_MESSAGE);
+        showProofRefusal(form, purpose, slug);
+        return;
+      }
+      if (view.action === "letter" && !letterFile) {
+        setStatus("Pilih surat otorisasi bertanda tangan.");
+        return;
+      }
+      if (view.action !== "letter" && letterFile && !certFile) {
+        setStatus(CERTIFICATE_FIRST_MESSAGE);
+        return;
+      }
+      if (view.action === "certificate" && !certFile) {
+        setStatus("Pilih PDF asli sertifikat DJKI.");
+        return;
+      }
+
+      let row = view.row;
+      if (view.action === "start") {
+        const grantType = purpose === "takedown" ? "takedown_owner" : String(fd.get("grant_type") || "owner");
+        const payload = {
+          action: "start",
+          purpose,
+          grant_type: grantType,
+          slug,
+          claimed_registration_number: String(fd.get("claimed_registration_number") || "").trim(),
+          claimed_class: String(fd.get("claimed_class") || "").trim(),
+        };
+        if (grantType === "licensee") {
+          payload.licensee_name = String(fd.get("licensee_name") || "").trim();
+          payload.permitted_operation = String(fd.get("permitted_operation") || "").trim();
+          payload.territory = String(fd.get("territory") || "Indonesia").trim();
+          payload.permission_end = String(fd.get("permission_end") || "").trim();
+        }
+        setStatus("Memulai pemeriksaan bukti merek...");
+        // Immediately before POST, replace only this target's record with a fresh pending one. Earlier reads holding
+        // the older reference are obsolete even if they finish after the POST. Finishing this start only clears its
+        // own pending flag and never replaces the record or erases a row.
+        const startRecord = newProofRecord(records.get(target.key));
+        startRecord.startPending = true;
+        if (records === proofRecords) records.set(target.key, startRecord);
+        let startRes;
+        let startJson;
+        // A start whose outcome is unknown: offer the reload that reads it back. Nothing is replayed.
+        const offerRecovery = () => {
+          form.setAttribute("data-proof-uncertain", "1");
+          showProofRefusal(form, purpose, slug);
+        };
+        try {
+          [startRes, startJson] = await withDeadline(START_DEADLINE_MS, START_UNCONFIRMED_MESSAGE, async (signal) => {
+            const answer = await fetch("/trademark-proof", {
+              method: "POST",
+              headers: { ...headers, "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+              signal,
+            });
+            return [answer, await readProfileJson(answer, "Pemeriksaan belum bisa dimulai.")];
+          });
+        } catch (error) {
+          if (error?.deadline && submissionCurrent() && records.get(target.key) === startRecord) offerRecovery();
+          throw error;
+        } finally {
+          startRecord.startPending = false;
+        }
+        // Only the still-current submit may use its matching 201 to bind and continue its upload.
+        // A superseded or stale submit stops without rendering, uploading, refreshing or replaying.
+        if (!submissionCurrent() || records !== proofRecords || records.get(target.key) !== startRecord) return;
+        const accepted = startRes.status === 201 && startJson?.success === true ? decodeProofRow(startJson.proof, target) : null;
+        if (!accepted || accepted.state !== "started") {
+          // A success answer that is not the exact acknowledgement may still have created the revision.
+          if (startRes.ok) {
+            setStatus(START_UNCONFIRMED_MESSAGE);
+            offerRecovery();
+          } else {
+            refuse(startJson, "Pemeriksaan belum bisa dimulai.", { isStart: true, status: startRes.status });
+          }
+          return;
+        }
+        startRecord.answer = "row";
+        startRecord.rows.set(accepted.id, accepted);
+        // Bind at once, so a failed upload preserves the ID (F11).
+        paintProofForm(form, target);
+        if (!certFile) {
+          setStatus("Revisi bukti merek dibuat. Silakan unggah PDF asli sertifikat DJKI.");
+          await loadProfile();
+          return;
+        }
+        row = accepted;
+      }
+
+      // Sends the file the revision's stage asks for. A row back means the server has it.
+      const send = async (prior) => {
+        const letter = prior.state === "awaiting_signature";
+        setStatus(letter ? "Mengunggah surat otorisasi bertanda tangan..."
+          : (view.action === "certificate" ? "Mengunggah ulang sertifikat DJKI..." : "Mengunggah sertifikat DJKI..."));
+        const sent = await sendProofFile({
+          form, records, target, prior, headers, file: letter ? letterFile : certFile, current: submissionCurrent,
+        });
+        if (!sent.mine()) return null;
+        if (!sent.row) {
+          if (sent.response.ok) setStatus(UNCONFIRMED_MESSAGE);
+          else refuse(sent.json, letter ? "Surat bertanda tangan belum bisa diterima." : "Sertifikat belum bisa diterima.");
+        }
+        return sent.row;
+      };
+      const arrived = await send(row);
+      if (!arrived) return;
+      if (row.state === "started" && letterFile) {
+        if (arrived.state !== "awaiting_signature") {
+          setStatus("Sertifikat sudah diterima dan antre diperiksa. Surat bertanda tangan hanya dapat diunggah setelah surat otorisasi terbit.");
+          await loadProfile();
+          return;
+        }
+        if (!(await send(arrived))) return;
+      }
+      setStatus(row.state === "awaiting_signature"
+        ? "Surat bertanda tangan diterima dan antre diperiksa."
+        : "Dokumen diterima dan antre diperiksa oleh verifier terjadwal.");
+      await loadProfile();
+    } catch (err) {
+      setStatus(err?.message || "Terjadi kendala saat mengirim bukti merek.");
+    } finally {
+      if (activeProofSubmits.get(form) === submitToken) activeProofSubmits.delete(form);
+      if (root.querySelector("[data-brand-proof-form]") === form) {
+        syncProofSubmitAvailability(form);
+      }
+    }
+  }
+
+  async function handleBrandProofActionClick(event) {
+    const dlBtn = event.target.closest("[data-proof-download]");
+    const cancelBtn = event.target.closest("[data-proof-cancel]");
+    const replaceBtn = event.target.closest("[data-proof-replace]");
+    const inspectBtn = event.target.closest("[data-proof-inspect]");
+    if (!dlBtn && !cancelBtn && !replaceBtn && !inspectBtn) return;
+    const stillBound = bindProofAction(null);
+    if (!stillBound()) return;
+    // A history redrawn under the same page removes the control that was clicked.
+    const control = dlBtn || cancelBtn || replaceBtn || inspectBtn;
+    const form = root.querySelector("[data-brand-proof-form]");
+    const capturedPicker = form ? form.getAttribute("data-picker-seq") : "";
+    const sameSelection = () => {
+      const currentForm = root.querySelector("[data-brand-proof-form]");
+      return currentForm === form && (currentForm ? currentForm.getAttribute("data-picker-seq") : "") === capturedPicker;
+    };
+    const stillOffered = () => stillBound() && sameSelection() && control.isConnected !== false;
+    const statusEl = root.querySelector("[data-proof-status]");
+    // One guarded status writer for success, HTTP failure and exceptions (F11).
+    // Requires the original view, selection and connected control; still clears a changed sign-in.
+    const setStatus = (msg) => {
+      dropSignedOutProfile();
+      if (!stillOffered() || !statusEl || statusEl.isConnected === false) return;
+      statusEl.textContent = msg;
+    };
+    try {
+      const headers = await Auth.getAuthHeaders();
+      if (!stillOffered()) return;
+      if (dlBtn) {
+        const id = dlBtn.getAttribute("data-proof-download");
+        const res = await fetch(`/trademark-proof?action=letter&proof_id=${encodeURIComponent(id)}`, {
+          method: "GET",
+          headers,
+        });
+        if (!res.ok) {
+          setStatus("Surat otorisasi belum bisa diunduh.");
+          return;
+        }
+        const blob = await res.blob();
+        // A letter asked for from a page or control that is gone is not saved.
+        if (!stillOffered()) return;
+        const url = URL.createObjectURL(blob);
+        try {
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `surat-otorisasi-${id}.pdf`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } finally {
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+        setStatus("Surat otorisasi berhasil diunduh.");
+        return;
+      }
+      const action = cancelBtn ? "cancel" : (replaceBtn ? "replace" : "request_inspection");
+      const proofId = (cancelBtn || replaceBtn || inspectBtn).getAttribute(
+        cancelBtn ? "data-proof-cancel" : (replaceBtn ? "data-proof-replace" : "data-proof-inspect"),
+      );
+      const res = await fetch("/trademark-proof", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ action, proof_id: proofId }),
+      });
+      const json = await readProfileJson(res, "Aksi bukti merek gagal.");
+      if (!stillBound()) return;
+      if (!res.ok || !json.success) {
+        setStatus(json.message || "Aksi bukti merek gagal.");
+        return;
+      }
+      const offered = stillOffered();
+      setStatus(json.message || "Status bukti merek diperbarui.");
+      // A confirmed cancellation (including replace, which is a cancellation) refreshes authoritative history
+      // on the same profile/render even if a redraw detached its button; other accepted actions need the
+      // original picker and control.
+      if (stillBound() && (offered || action === "cancel" || action === "replace")) await loadProfile();
+    } catch (err) {
+      setStatus(err?.message || "Aksi bukti merek gagal.");
+    }
   }
 
   function scrollProfileHashTarget() {

@@ -29,11 +29,20 @@ export function normalizeTrademarkNotice(value) {
   return notice;
 }
 
-export function applicantNotice(_storedNotice) {
+export function trademarkProofFixLink(franchiseId = null) {
+  const id = typeof franchiseId === "string" ? franchiseId.trim() : "";
+  if (!id) return TRADEMARK_NOTICE_FIX_LINK;
+  return {
+    href: `/profil/?tab=summary&listing=${encodeURIComponent(id)}#${TRADEMARK_NOTICE_SECTION_ID}`,
+    label: "Lihat cara melengkapi bukti",
+  };
+}
+
+export function applicantNotice(_storedNotice, options = {}) {
   return {
     message: DEFAULT_TRADEMARK_NOTICE,
     link: TRADEMARK_NOTICE_GUIDE_LINK,
-    fix_link: TRADEMARK_NOTICE_FIX_LINK,
+    fix_link: trademarkProofFixLink(options && options.franchiseId ? options.franchiseId : null),
     contact_channel: TRADEMARK_NOTICE_CONTACT_CHANNEL,
   };
 }

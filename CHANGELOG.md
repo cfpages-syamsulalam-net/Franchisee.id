@@ -1,3 +1,9 @@
+## 2026-12-28 — Brand ownership proof added, switched off
+
+- The certificate and signed-letter check for brand ownership is in the code, with new database tables (`0061_brand_proofs.sql`). Automatic approval and takedown stay off; listings publish as before.
+- The profile page says the check is not open yet. Opening it needs a test with a real signed letter and checks on the live services first.
+- The scheduled checker does not run until the repository variable `BRAND_PROOF_ENABLED` is set to `1`.
+
 ## 2026-12-27 — Local working files left out of the repository
 
 - A maintenance export under `.context/` and `SYAMSULALAM.md` are no longer tracked. Both stay on the maintainer's computer.

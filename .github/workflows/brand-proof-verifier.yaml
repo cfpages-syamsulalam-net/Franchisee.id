@@ -1,0 +1,71 @@
+name: Brand proof verifier
+
+on:
+  schedule:
+    - cron: '19,49 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: brand-proof-verifier-franchisee-id
+  cancel-in-progress: false
+
+jobs:
+  verify-and-maintain:
+    # Off until brand proof checking is opened: set the repository variable BRAND_PROOF_ENABLED to 1.
+    if: vars.BRAND_PROOF_ENABLED == '1' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SITE_URL: ${{ vars.FRANCHISEE_SITE_URL || 'https://franchisee.id' }}
+      BRAND_PROOF_OIDC_AUDIENCE: https://franchisee.id/trademark-proof
+      PYTHONDONTWRITEBYTECODE: '1'
+      BRAND_PROOF_REQUIRE_NET_ISOLATE: '1'
+    steps:
+      - name: Checkout trusted revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install pinned pyHanko verifier dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --no-cache-dir --quiet \
+            "pyHanko==0.38.2" \
+            "pyhanko-certvalidator==0.33.2" \
+            "asn1crypto==1.5.1" \
+            "cryptography==51.0.1" \
+            "tzdata==2026.6"
+      - name: Check runner isolation capability and run verifier
+        shell: bash
+        env:
+          # Marks only the cleanup call for the edge rule's reserve; empty until that rule exists.
+          BRAND_PROOF_CLEANUP_KEY: ${{ secrets.BRAND_PROOF_CLEANUP_KEY }}
+        run: |
+          set -euo pipefail
+          expected='https://franchisee.id'
+          if [[ "${SITE_URL}" != "${expected}" ]]; then
+            echo '{"ok":false,"error":"site_url_mismatch"}'
+            exit 2
+          fi
+          # Parser isolation is mandatory: export the flag only when the runner proves it works.
+          # The verifier fails closed (maintenance only, exit nonzero) when it is absent or "0".
+          if command -v unshare >/dev/null 2>&1 && unshare -r -n true >/dev/null 2>&1; then
+            export BRAND_PROOF_NET_ISOLATE=1
+          else
+            export BRAND_PROOF_NET_ISOLATE=0
+          fi
+          # Prints ONLY aggregate integer counts; never logs documents, names, IDs, or traces.
+          # Isolated child receives empty credential env and fails closed on missing rlimits.
+          python .github/scripts/brand_proof_verifier.py \
+            --mode worker \
+            --site-url "${SITE_URL}" \
+            --audience "${BRAND_PROOF_OIDC_AUDIENCE}" \
+            --max-items 2

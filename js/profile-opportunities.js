@@ -15,6 +15,8 @@
     }
 
     function persistSavedOpportunities() {
+      // No profile on the page (sign-in ended): a late save must not land in the shared anonymous entry.
+      if (!state.data) return;
       try {
         window.localStorage.setItem(savedStorageKey(state.data?.user?.id), JSON.stringify(state.savedOpportunities.slice(0, 24)));
       } catch (_error) {

@@ -11,10 +11,41 @@ export const DISCLOSURE_ITEMS = [
 export const DECLARED_LABEL = "Dinyatakan oleh franchisor";
 export const UNVERIFIED_LABEL = "Belum diverifikasi";
 export const CHECKED_LABEL = "Sudah diperiksa";
+export const PARTIALLY_VERIFIED_LABEL = "Terverifikasi sebagian";
+export const DJKI_REGISTER_SEARCH_URL = "https://pdki-indonesia.dgip.go.id/search";
 
 export function isDeclaredListing(row) {
   if (!row || typeof row !== "object") return false;
   return row.listing_declared === 1 || row.listing_declared === true || row.listing_declared === "1";
+}
+
+export function extractCheckedBrandProof(row) {
+  if (!row || typeof row !== "object") return null;
+  const flag = row.brand_proof_checked === 1 || row.brand_proof_checked === true || row.brand_proof_checked === "1";
+  if (!flag) return null;
+  const reg = String(row.brand_proof_registration_number ?? "").trim();
+  const brand = String(row.brand_proof_brand_name ?? "").trim();
+  const cls = String(row.brand_proof_class ?? "").trim();
+  const holder = String(row.brand_proof_holder_name ?? "").trim();
+  const expiry = String(row.brand_proof_expiry_date ?? "").trim();
+  const checkedAtRaw = String(row.brand_proof_checked_at ?? "").trim();
+  const checkedAt = /^\d{4}-\d{2}-\d{2}$/.test(checkedAtRaw) ? checkedAtRaw : null;
+  if (!reg || !/^IDM\d{6,12}$/i.test(reg) || !brand || !cls || !holder || !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) {
+    return null;
+  }
+  const grantType = row.brand_proof_grant_type === "licensee" ? "licensee" : "owner";
+  return {
+    grant_type: grantType,
+    grant_label: grantType === "licensee" ? "Digunakan dengan izin pemilik merek terdaftar" : "Pemilik merek terdaftar",
+    brand_name: brand,
+    registration_number: reg,
+    trademark_class: cls,
+    holder_name: holder,
+    expiry_date: expiry,
+    checked_at: checkedAt,
+    register_url: `${DJKI_REGISTER_SEARCH_URL}?type=trademark&keyword=${encodeURIComponent(reg)}`,
+    register_note: "Cari nomor registrasi persis termasuk angka nol di depan di halaman resmi DJKI.",
+  };
 }
 
 export function normalizeStpwNumber(value) {
@@ -50,12 +81,16 @@ export function listingOfferType(row) {
 
 export function listingDisclosure(row) {
   const declared = isDeclaredListing(row);
+  const brandProof = extractCheckedBrandProof(row);
   const items = DISCLOSURE_ITEMS.map((item) => {
     let status = "unverified";
     let label = UNVERIFIED_LABEL;
     if (item.key === "informasi_usaha" && declared) {
       status = "declared";
       label = DECLARED_LABEL;
+    } else if (item.key === "kepemilikan_merek" && brandProof) {
+      status = "checked";
+      label = CHECKED_LABEL;
     }
     return { key: item.key, label: item.label, status, status_label: label, anchor: item.anchor };
   });
@@ -63,6 +98,8 @@ export function listingDisclosure(row) {
   const tier = String((row && row.verification_tier) || "").toLowerCase();
   return {
     declared,
+    brand_proof: brandProof,
+    overall_summary: brandProof ? PARTIALLY_VERIFIED_LABEL : UNVERIFIED_LABEL,
     items,
     offer_type: offer.type,
     offer_type_label: offer.type_label,
@@ -109,10 +146,14 @@ export function renderDisclosureList(row, options = {}) {
   const compact = options && options.compact === true;
   const data = disclosureAnchors(row);
   const reviewHref = ruleLink("yang-kami-periksa");
+  const bp = data.brand_proof;
   const items = data.items
     .map((item) => {
       const href = ruleLink(item.anchor);
-      return `<li class="listing-disclosure-item"><span class="listing-disclosure-label">${escapeHtml(item.label)}</span>: <a href="${href}">${escapeHtml(item.status_label)}</a> <a class="listing-disclosure-more" href="${reviewHref}">Pelajari</a></li>`;
+      const extraLink = compact && item.key === "kepemilikan_merek" && bp && row && row.slug
+        ? ` <a class="listing-disclosure-more" href="/peluang-usaha/${encodeURIComponent(String(row.slug))}#bukti-merek-terperiksa">Lihat rincian merek</a>`
+        : "";
+      return `<li class="listing-disclosure-item"><span class="listing-disclosure-label">${escapeHtml(item.label)}</span>: <a href="${href}">${escapeHtml(item.status_label)}</a> <a class="listing-disclosure-more" href="${reviewHref}">Pelajari</a>${extraLink}</li>`;
     })
     .join("");
   const offerHref = ruleLink("waralaba-dan-stpw");
@@ -122,14 +163,37 @@ export function renderDisclosureList(row, options = {}) {
   const premiumHtml = data.premium_placement
     ? ` <span class="listing-placement-label" title="Penempatan berbayar, bukan bukti pemeriksaan">Premium: penempatan berbayar</span>`
     : "";
+  const summaryHtml = bp
+    ? ` <span class="listing-overall-summary">${escapeHtml(PARTIALLY_VERIFIED_LABEL)}</span>`
+    : "";
+  let brandProofDetailHtml = "";
+  if (!compact && bp) {
+    const datedLine = bp.checked_at
+      ? ` · Diperiksa ${escapeHtml(bp.checked_at)}`
+      : "";
+    brandProofDetailHtml = `<div class="listing-brand-proof-detail" id="bukti-merek-terperiksa" data-brand-proof-checked="TRUE" data-brand-proof-expiry="${escapeHtml(bp.expiry_date)}">` +
+      `<p class="listing-brand-proof-title"><strong>Rincian merek yang sudah diperiksa</strong> (${escapeHtml(bp.grant_label)}${datedLine})</p>` +
+      `<dl class="listing-brand-proof-facts">` +
+      `<dt>Merek</dt><dd>${escapeHtml(bp.brand_name)}</dd>` +
+      `<dt>Nomor registrasi</dt><dd>${escapeHtml(bp.registration_number)}</dd>` +
+      `<dt>Kelas</dt><dd>${escapeHtml(bp.trademark_class)}</dd>` +
+      `<dt>Pemegang merek</dt><dd>${escapeHtml(bp.holder_name)}</dd>` +
+      `<dt>Berlaku hingga</dt><dd>${escapeHtml(bp.expiry_date)}</dd>` +
+      `</dl>` +
+      `<p class="listing-brand-proof-register"><a href="${escapeHtml(bp.register_url)}" target="_blank" rel="noopener noreferrer">Cek di register resmi DJKI</a> · ${escapeHtml(bp.register_note)}</p>` +
+      `<p class="listing-brand-proof-limit">Catatan: Pembatalan atau pengalihan merek setelah tanggal pemeriksaan dapat belum tercermin sampai dilaporkan. <a href="/laporkan/">Laporkan perubahan</a>.</p>` +
+      `</div>`;
+  }
   const cls = compact ? "listing-disclosure listing-disclosure-compact" : "listing-disclosure";
-  return `<div class="${cls}" data-listing-disclosure="TRUE"><p class="listing-offer-type">${offerHtml}${premiumHtml}</p><ul class="listing-disclosure-list">${items}</ul></div>`;
+  return `<div class="${cls}" data-listing-disclosure="TRUE"><p class="listing-offer-type">${offerHtml}${premiumHtml}${summaryHtml}</p><ul class="listing-disclosure-list">${items}</ul>${brandProofDetailHtml}</div>`;
 }
 
 export function renderDisclosureJson(row) {
   const data = disclosureAnchors(row);
   return {
     declared: data.declared,
+    overall_summary: data.overall_summary,
+    brand_proof: data.brand_proof,
     offer_type: data.offer_type,
     offer_type_label: data.offer_type_label,
     stpw_number: data.stpw_number,

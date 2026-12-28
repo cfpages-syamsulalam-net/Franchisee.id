@@ -2,6 +2,7 @@
 import { GetFranchisesQuerySchema } from "./_shared-schemas.js";
 import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-listing.js";
 import { listingDescriptionForDisplay, renderDisclosureJson } from "../src/lib/listing-disclosure.js";
+import { effectiveBrandProofJoinSql, effectiveBrandProofSelectColsSql } from "../src/lib/listing-projection-sql.mjs";
 
 export async function onRequestGet({ request, env }) {
   try {
@@ -9,6 +10,7 @@ export async function onRequestGet({ request, env }) {
     const parsedQuery = GetFranchisesQuerySchema.safeParse({
       tab: searchParams.get("tab") || undefined,
       purpose: searchParams.get("purpose") || undefined,
+      slug: searchParams.get("slug") || undefined,
       q: searchParams.get("q") || undefined,
       category: searchParams.get("category") || undefined,
       limit: searchParams.get("limit") || undefined,
@@ -93,6 +95,11 @@ async function getFranchiseRowsFromD1(db, query) {
   ];
   const params = ["site_franchisee_id", query.tab];
 
+  if (query.slug) {
+    where.push("p.slug = ?");
+    params.push(query.slug);
+  }
+
   if (query.category) {
     where.push("LOWER(COALESCE(f.category, '')) = LOWER(?)");
     params.push(query.category);
@@ -119,6 +126,7 @@ async function getFranchiseRowsFromD1(db, query) {
       p.publication_status,
       CASE WHEN ld.attempt_id IS NOT NULL AND lda.id IS NOT NULL AND ld.authority = 1 AND ld.truth = 1 THEN 1 ELSE 0 END AS listing_declared,
       CASE WHEN ld.attempt_id IS NOT NULL AND lda.id IS NOT NULL AND ld.authority = 1 AND ld.truth = 1 THEN ld.stpw_number ELSE NULL END AS stpw_number,
+      ${effectiveBrandProofSelectColsSql("bp", "p")},
       (
         SELECT MIN(COALESCE(fp.min_capital_idr, fp.price_idr))
         FROM franchise_packages fp
@@ -130,6 +138,7 @@ async function getFranchiseRowsFromD1(db, query) {
     JOIN franchises f ON f.id = p.franchise_id
     LEFT JOIN listing_declarations ld ON ld.franchise_id = f.id AND ld.site_id = p.site_id AND ld.user_id = f.owner_user_id
     LEFT JOIN franchisor_submission_attempts lda ON lda.id = ld.attempt_id AND lda.kind = 'brand' AND lda.status = 'approved' AND lda.franchise_id = f.id AND lda.user_id = ld.user_id
+    ${effectiveBrandProofJoinSql("bp", "f", "p")}
     WHERE ${where.join(" AND ")}
     ORDER BY
       CASE f.verification_tier
@@ -165,12 +174,21 @@ function mapD1FranchiseRow(row) {
     is_verified: "FALSE",
     listing_declared: Number(row.listing_declared || 0) === 1,
     stpw_number: row.stpw_number ?? null,
+    brand_proof_checked: Number(row.brand_proof_checked || 0) === 1 ? 1 : 0,
     disclosure: renderDisclosureJson({
       listing_declared: row.listing_declared,
       stpw_number: row.stpw_number,
       verification_tier: row.verification_tier,
       source_sheet: row.source_sheet,
       status: row.status,
+      brand_proof_checked: row.brand_proof_checked,
+      brand_proof_grant_type: row.brand_proof_grant_type,
+      brand_proof_brand_name: row.brand_proof_brand_name,
+      brand_proof_registration_number: row.brand_proof_registration_number,
+      brand_proof_class: row.brand_proof_class,
+      brand_proof_holder_name: row.brand_proof_holder_name,
+      brand_proof_expiry_date: row.brand_proof_expiry_date,
+      brand_proof_checked_at: row.brand_proof_checked_at,
     }),
     min_capital: formatIdr(minCapital),
     min_investment_idr: row.min_investment_idr,

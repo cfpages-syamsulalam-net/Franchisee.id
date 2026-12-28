@@ -49,7 +49,32 @@ function normalizeValues(values: unknown[]) {
   return values.map((value) => (value === undefined ? null : value));
 }
 
+// D1 refuses LIKE / GLOB patterns longer than 50 bytes.
+function assertD1PatternLimits(sql: string, values: unknown[]) {
+  const byteLen = (v: unknown) => (typeof v === "string" ? Buffer.byteLength(v, "utf8") : 0);
+  const literalRe = /\b(?:LIKE|GLOB)\s+(?:LOWER\s*\(\s*)?'((?:''|[^'])*)'/gi;
+  let m: RegExpExecArray | null;
+  while ((m = literalRe.exec(sql)) !== null) {
+    const pattern = m[1].replace(/''/g, "'");
+    if (byteLen(pattern) > 50) {
+      throw new Error(`D1_ERROR: LIKE or GLOB pattern too complex (exceeds 50 bytes: ${byteLen(pattern)})`);
+    }
+  }
+  const paramRe = /\b(?:LIKE|GLOB)\s+(?:LOWER\s*\(\s*)?\?/gi;
+  let idx = 0;
+  const sqlUpTo = (pos: number) => sql.slice(0, pos);
+  while ((m = paramRe.exec(sql)) !== null) {
+    const qIndex = (sqlUpTo(m.index + m[0].length - 1).match(/\?/g) || []).length;
+    if (qIndex >= 0 && qIndex < values.length && byteLen(values[qIndex]) > 50) {
+      throw new Error(`D1_ERROR: LIKE or GLOB pattern too complex (exceeds 50 bytes: ${byteLen(values[qIndex])})`);
+    }
+    idx += 1;
+  }
+  void idx;
+}
+
 export function makeD1(db: any) {
+  let txChain: Promise<unknown> = Promise.resolve();
   return {
     prepare(sql: string) {
       let values: unknown[] = [];
@@ -60,31 +85,42 @@ export function makeD1(db: any) {
           return api;
         },
         async first() {
-          return db.prepare(sql).get(...normalizeValues(values)) ?? null;
+          const norm = normalizeValues(values);
+          assertD1PatternLimits(sql, norm);
+          return db.prepare(sql).get(...norm) ?? null;
         },
         async all() {
-          return { results: db.prepare(sql).all(...normalizeValues(values)) };
+          const norm = normalizeValues(values);
+          assertD1PatternLimits(sql, norm);
+          return { results: db.prepare(sql).all(...norm) };
         },
         async run() {
+          const norm = normalizeValues(values);
+          assertD1PatternLimits(sql, norm);
           // D1 reports rows changed by triggers too; node:sqlite's own `changes` does not.
           const before = Number(db.prepare("SELECT total_changes() AS n").get().n);
-          db.prepare(sql).run(...normalizeValues(values));
+          db.prepare(sql).run(...norm);
           return { meta: { changes: Number(db.prepare("SELECT total_changes() AS n").get().n) - before } };
         },
       };
       return api;
     },
     async batch(statements: any[]) {
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        const results = [];
-        for (const statement of statements) results.push(await statement.run());
-        db.exec("COMMIT");
-        return results;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
+      const runBatch = async () => {
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          const results = [];
+          for (const statement of statements) results.push(await statement.run());
+          db.exec("COMMIT");
+          return results;
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      };
+      const result = txChain.then(runBatch, runBatch);
+      txChain = result.catch(() => {});
+      return result;
     },
   };
 }

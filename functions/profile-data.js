@@ -35,7 +35,7 @@ export async function onRequestGet({ request, env }) {
   try {
     const db = getDb(env);
     const actor = await requireD1User(request, env, db);
-    const data = await loadProfileData(db, actor);
+    const data = await loadProfileData(db, actor, { env });
     return jsonResponse({ success: true, ...data });
   } catch (error) {
     const authResponse = authErrorResponse(error);

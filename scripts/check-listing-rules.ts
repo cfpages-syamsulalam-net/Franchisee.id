@@ -118,7 +118,8 @@ function windowRun() {
   assert(html.includes('id="bukti-merek"'), "profile proof destination exists");
   assert(html.includes('href="/profil/#bukti-merek"'), "profile notice points to the working fix target");
   assert(html.includes('href="/peraturan-waralaba/#data-merek"'), "profile notice links why proof is needed");
-  assert(html.includes("Fitur unggah bukti merek belum tersedia"), "profile destination shows honest proof instructions");
+  assert(html.includes('id="brand-proof-form"'), "profile destination renders the brand proof form");
+  assert(html.includes("certificate_pdf") && html.includes("signed_letter_pdf"), "profile proof form includes both PDF upload inputs");
   assert(html.includes("Jangan kirim sertifikat lewat kolom foto atau brosur"), "profile destination warns about photo/brochure fields");
   assert(html.includes("email@franchisee.id"), "profile destination names the current contact option");
   assert(html.includes("Lengkapi pernyataan") || html.includes("Kirim pernyataan"), "profile offers the declaration completion action");

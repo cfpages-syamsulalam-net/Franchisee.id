@@ -176,6 +176,7 @@ export const GetFranchisesQuerySchema = z.object({
     )
     .default("FRANCHISOR"),
   purpose: z.string().trim().max(50).optional().default(""),
+  slug: z.string().trim().max(200).optional().default(""),
   q: z.string().trim().max(120).optional().default(""),
   category: z.string().trim().max(120).optional().default(""),
   limit: z.coerce.number().int().min(1).max(500).optional().default(500),

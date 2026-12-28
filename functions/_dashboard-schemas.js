@@ -137,6 +137,34 @@ const RestoreModeratedListingSchema = z.object({
   expected_report_id: z.string().trim().min(1).max(120),
 }).strict();
 
+const WithdrawBrandProofSchema = z.object({
+  action: z.literal("withdraw_brand_proof"),
+  proof_id: z.string().trim().min(1).max(120),
+  expected_version: z.string().trim().min(1).max(64),
+  reason_code: z.enum([
+    "mark_cancelled_or_transferred",
+    "forged_or_invalid_evidence",
+    "authorization_revoked",
+    "policy_compromised",
+    "dispute_pending",
+    "admin_error",
+  ]),
+}).strict();
+
+const SuspendBrandProofPolicySchema = z.object({
+  action: z.literal("suspend_brand_proof_policy"),
+  policy_version: z.string().trim().min(1).max(80),
+  reason: z.string().trim().min(3).max(200),
+}).strict();
+
+const ListBrandProofsSchema = z.object({
+  action: z.literal("list_brand_proofs"),
+  query: z.string().trim().max(80).optional().default(""),
+  state: z.string().trim().max(40).optional().default(""),
+  limit: z.coerce.number().int().min(1).max(50).optional().default(20),
+  offset: z.coerce.number().int().min(0).max(5000).optional().default(0),
+}).strict();
+
 const UpdateListingLocationsSchema = z.object({
   action: z.literal("update_listing_locations"),
   franchise_id: z.string().trim().min(1),
@@ -206,6 +234,9 @@ export const DashboardActionSchema = z.discriminatedUnion("action", [
   UpdatePublicationSchema,
   ResolveListingReportSchema,
   RestoreModeratedListingSchema,
+  WithdrawBrandProofSchema,
+  SuspendBrandProofPolicySchema,
+  ListBrandProofsSchema,
   UpdateListingLocationsSchema,
   ReviewPremiumPaymentSchema,
   UpdatePaymentMethodSchema,

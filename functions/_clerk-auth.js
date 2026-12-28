@@ -153,6 +153,7 @@ export async function markD1UserDeleted(db, clerkUserId) {
  * migrate from one person to another.
  */
 export async function linkIdentity(db, input) {
+  const identityId = `ident_${randomId()}`;
   const result = await db
     .prepare(
       `INSERT INTO user_identities
@@ -164,7 +165,7 @@ export async function linkIdentity(db, input) {
          email_at_link = COALESCE(excluded.email_at_link, user_identities.email_at_link)`
     )
     .bind(
-      `ident_${randomId()}`,
+      identityId,
       input.userId,
       normalizeAppKey(input.appKey),
       input.clerkUserId,
@@ -173,7 +174,13 @@ export async function linkIdentity(db, input) {
       input.verifiedEmail ? 1 : 0
     )
     .run();
-  return (result?.meta?.changes ?? 1) > 0;
+  const row = await db
+    .prepare(
+      `SELECT id FROM user_identities WHERE provider = 'clerk' AND clerk_user_id = ? AND revoked_at IS NULL LIMIT 1`
+    )
+    .bind(input.clerkUserId)
+    .first();
+  return row?.id || ((result?.meta?.changes ?? 0) > 0 ? identityId : null);
 }
 
 export async function revokeIdentity(db, identityId, note = null) {
@@ -551,7 +558,7 @@ export async function getD1UserByClerkId(db, clerkUserId) {
   // not "simplify" this to a hash check.)
   const viaIdentity = await db
     .prepare(
-      `SELECT u.id, u.clerk_user_id, u.primary_email, u.display_name,
+      `SELECT i.id AS identity_id, u.id, u.clerk_user_id, u.primary_email, u.display_name,
               CASE WHEN EXISTS (SELECT 1 FROM user_blocks b WHERE b.user_id = u.id AND b.revoked_at IS NULL)
                    THEN 'blocked' ELSE u.status END AS status
        FROM user_identities i
@@ -735,6 +742,7 @@ export async function upsertD1User(db, clerkUser, options = {}) {
 
     const user = {
       id: existing.id,
+      identity_id: existing.identity_id,
       clerk_user_id: clerkUser.id,
       primary_email: primaryEmail,
       display_name: displayName,
@@ -799,7 +807,7 @@ export async function upsertD1User(db, clerkUser, options = {}) {
     // Link rather than rebind. `users.clerk_user_id` stays the home identity, so a second application cannot
     // take the row over from the first; every additional identity is a row of its own, matched by verified
     // email and recorded with how and when it was linked.
-    await linkIdentity(db, {
+    const linkedIdentityId = await linkIdentity(db, {
       userId: existingByEmail.id,
       appKey,
       clerkUserId: clerkUser.id,
@@ -812,6 +820,7 @@ export async function upsertD1User(db, clerkUser, options = {}) {
 
     const user = {
       id: existingByEmail.id,
+      identity_id: linkedIdentityId || null,
       clerk_user_id: clerkUser.id,
       primary_email: primaryEmail,
       display_name: displayName,
@@ -830,7 +839,7 @@ export async function upsertD1User(db, clerkUser, options = {}) {
     .bind(userId, clerkUser.id, primaryEmail, displayName)
     .run();
 
-  await linkIdentity(db, {
+  const firstIdentityId = await linkIdentity(db, {
     userId,
     appKey,
     clerkUserId: clerkUser.id,
@@ -842,6 +851,7 @@ export async function upsertD1User(db, clerkUser, options = {}) {
 
   const user = {
     id: userId,
+    identity_id: firstIdentityId || null,
     clerk_user_id: clerkUser.id,
     primary_email: primaryEmail,
     display_name: displayName,

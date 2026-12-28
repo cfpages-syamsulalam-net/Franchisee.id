@@ -14,6 +14,17 @@ export function siteRebuildStatements(db, options) {
   const metadataJson = JSON.stringify(metadata);
   const guardSql = typeof options.guardSql === "string" && options.guardSql.trim() ? ` AND (${options.guardSql})` : "";
   const guardParams = Array.isArray(options.guardParams) ? options.guardParams : [];
+  const exactCoalesce = options.exactCoalesce === true;
+  const insertId = normalize(options.rebuildId) || `rebuild_${randomId()}`;
+  const matchPredicate = exactCoalesce
+    ? `franchise_id IS ?
+           AND reason = ?
+           AND entity_type IS ?
+           AND entity_id IS ?`
+    : `COALESCE(franchise_id, '') = COALESCE(?, '')
+           AND reason = ?
+           AND COALESCE(entity_type, '') = COALESCE(?, '')
+           AND COALESCE(entity_id, '') = COALESCE(?, '')`;
 
   return [
     db
@@ -25,10 +36,7 @@ export function siteRebuildStatements(db, options) {
              updated_at = CURRENT_TIMESTAMP
          WHERE site_id = ?
            AND status IN ('pending', 'failed_retryable')
-           AND COALESCE(franchise_id, '') = COALESCE(?, '')
-           AND reason = ?
-           AND COALESCE(entity_type, '') = COALESCE(?, '')
-           AND COALESCE(entity_id, '') = COALESCE(?, '')${guardSql}`
+           AND ${matchPredicate}${guardSql}`
       )
       .bind(actorUserId, metadataJson, siteId, franchiseId, reason, entityType, entityId, ...guardParams),
     db
@@ -43,14 +51,11 @@ export function siteRebuildStatements(db, options) {
           FROM site_rebuild_requests
           WHERE site_id = ?
             AND status IN ('pending', 'failed_retryable')
-            AND COALESCE(franchise_id, '') = COALESCE(?, '')
-            AND reason = ?
-            AND COALESCE(entity_type, '') = COALESCE(?, '')
-            AND COALESCE(entity_id, '') = COALESCE(?, '')
+            AND ${matchPredicate}
         )${guardSql}`
       )
       .bind(
-        `rebuild_${randomId()}`,
+        insertId,
         siteId,
         franchiseId,
         reason,

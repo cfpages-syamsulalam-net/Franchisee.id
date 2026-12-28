@@ -1,0 +1,304 @@
+// Shared offline test harness for the Part 2b brand-proof suites: live schema + 0061 in memory with D1-like
+// limits, a private R2 double, local RS256 worker identity and the workspace pyHanko interpreter.
+import { execFileSync } from "node:child_process";
+import { generateKeyPairSync, createSign } from "node:crypto";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+
+import { sha256Bytes } from "./brand-proof-fixtures";
+
+const req = createRequire(__filename);
+const { DatabaseSync } = req("node:sqlite") as { DatabaseSync: any };
+
+export const ROOT_DIR = path.resolve(__dirname, "..", "..");
+export const PY_BIN = path.join(ROOT_DIR, ".venv-proof", "Scripts", "python.exe");
+export const PY_VERIFIER = path.resolve(__dirname, "..", ".github", "scripts", "brand_proof_verifier.py");
+export const LIVE_SCHEMA = path.join(ROOT_DIR, "jobs", "part2-proof", "real", "live-schema.sql");
+export const MIGRATION_0061 = path.resolve(__dirname, "..", "migrations", "0061_brand_proofs.sql");
+
+export function runPyVerifier(payload: Record<string, unknown>): any {
+  const dir = mkdtempSync(path.join(tmpdir(), "bp-test-py-"));
+  const reqPath = path.join(dir, "req.json");
+  const outPath = path.join(dir, "out.json");
+  try {
+    writeFileSync(reqPath, JSON.stringify(payload), "utf8");
+    try {
+      execFileSync(PY_BIN, [PY_VERIFIER, "--mode", "offline-json", "--req", reqPath, "--out", outPath], {
+        timeout: 60000,
+        windowsHide: true,
+        stdio: "ignore",
+      });
+    } catch {
+      // Non-zero exit expected on negative verification cases; inspect out.json.
+    }
+    return JSON.parse(readFileSync(outPath, "utf8"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// Fast single-process batch runner executing the exact same _handle_isolated_request
+// handler in .venv-proof pyHanko 0.38.2 so 25+ document checks avoid 25x Windows cold imports.
+export function runPyVerifierBatch(cases: Record<string, unknown>[]): any[] {
+  const dir = mkdtempSync(path.join(tmpdir(), "bp-test-pyb-"));
+  const reqPath = path.join(dir, "reqs.json");
+  const outPath = path.join(dir, "outs.json");
+  const driver = [
+    "import importlib.util, json, sys",
+    `spec = importlib.util.spec_from_file_location('bpv', r'${PY_VERIFIER}')`,
+    "m = importlib.util.module_from_spec(spec); sys.modules['bpv'] = m; spec.loader.exec_module(m)",
+    `reqs = json.load(open(r'${reqPath}', 'r', encoding='utf-8'))`,
+    "outs = []",
+    "for req in reqs:",
+    "    try:",
+    "        outs.append(m._handle_isolated_request(req))",
+    "    except m.ProofError as err:",
+    "        outs.append({'ok': False, 'error_kind': 'document' if err.code not in m.INFRA_ERROR_CODES else 'infrastructure', 'reason_code': err.code})",
+    "    except Exception:",
+    "        outs.append({'ok': False, 'error_kind': 'infrastructure', 'reason_code': 'verifier_error'})",
+    `json.dump(outs, open(r'${outPath}', 'w', encoding='utf-8'))`,
+  ].join("\n");
+  try {
+    writeFileSync(reqPath, JSON.stringify(cases), "utf8");
+    execFileSync(PY_BIN, ["-c", driver], { timeout: 90000, windowsHide: true, stdio: "ignore" });
+    return JSON.parse(readFileSync(outPath, "utf8"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export function createD1LikeDb() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec("PRAGMA foreign_keys = ON;");
+  sqlite.exec(readFileSync(LIVE_SCHEMA, "utf8"));
+  sqlite.exec(readFileSync(MIGRATION_0061, "utf8"));
+
+  const counters = { singleCalls: 0, batches: 0 };
+  const faults: { current: null | { match: RegExp; index: number; fired?: boolean } } = { current: null };
+  const totalChanges = () => Number((sqlite.prepare("SELECT total_changes() AS tc").get() as any).tc || 0);
+
+  function checkD1LikeLimit(sql: string, params: unknown[]) {
+    if (/\b(?:LIKE|GLOB)\b/i.test(sql)) {
+      for (const p of params) {
+        if (typeof p === "string" && Buffer.byteLength(p, "utf8") > 50) {
+          throw new Error(`D1_LIKE_PATTERN_TOO_LONG (${Buffer.byteLength(p, "utf8")} > 50)`);
+        }
+      }
+    }
+  }
+
+  function makeStmt(sql: string, bound: unknown[] = []) {
+    return {
+      sql,
+      bound,
+      bind(...args: unknown[]) { return makeStmt(sql, args); },
+      async first() {
+        counters.singleCalls += 1;
+        checkD1LikeLimit(sql, bound);
+        const s = sqlite.prepare(sql);
+        const row = s.get(...(bound as any[]));
+        return row === undefined ? null : row;
+      },
+      async all() {
+        counters.singleCalls += 1;
+        checkD1LikeLimit(sql, bound);
+        const s = sqlite.prepare(sql);
+        const rows = s.all(...(bound as any[]));
+        return { results: rows };
+      },
+      async run() {
+        counters.singleCalls += 1;
+        checkD1LikeLimit(sql, bound);
+        const before = totalChanges();
+        const s = sqlite.prepare(sql);
+        s.run(...(bound as any[]));
+        const after = totalChanges();
+        // Trigger-inclusive row count matching Cloudflare D1 semantics!
+        return { meta: { changes: after - before } };
+      },
+    };
+  }
+
+  return {
+    raw: sqlite,
+    counters,
+    faults,
+    resetCounters() { counters.singleCalls = 0; counters.batches = 0; },
+    prepare: (sql: string) => makeStmt(sql),
+    async batch(stmts: ReturnType<typeof makeStmt>[]) {
+      counters.batches += 1;
+      // Optional fault: fail statement N of the first batch that contains a matching statement.
+      const armed = faults.current && stmts.some((st) => faults.current!.match.test(st.sql)) ? faults.current : null;
+      if (armed) faults.current = null;
+      sqlite.exec("BEGIN");
+      try {
+        const results = [];
+        for (const [position, st] of stmts.entries()) {
+          if (armed && position === armed.index) { armed.fired = true; throw new Error("INJECTED_STATEMENT_FAILURE"); }
+          checkD1LikeLimit(st.sql, st.bound);
+          const s = sqlite.prepare(st.sql);
+          if (/^\s*SELECT\b/i.test(st.sql)) {
+            results.push({ results: s.all(...(st.bound as any[])), meta: { changes: 0 } });
+          } else {
+            const before = totalChanges();
+            s.run(...(st.bound as any[]));
+            const after = totalChanges();
+            results.push({ meta: { changes: after - before } });
+          }
+        }
+        sqlite.exec("COMMIT");
+        return results;
+      } catch (err) {
+        try { sqlite.exec("ROLLBACK"); } catch { /* ignore */ }
+        throw err;
+      }
+    },
+  };
+}
+
+export function createFakeR2Bucket() {
+  const store = new Map<string, { bytes: Uint8Array; version: string }>();
+  let failDelete = false;
+  let failPut = false;
+  let putHook: ((key: string, bytes: Uint8Array) => Promise<void>) | null = null;
+  let seq = 0;
+  const counters = { puts: 0, gets: 0, deletes: 0 };
+  return {
+    store,
+    counters,
+    resetCounters() { counters.puts = 0; counters.gets = 0; counters.deletes = 0; },
+    setFailDelete(v: boolean) { failDelete = v; },
+    setFailPut(v: boolean) { failPut = v; },
+    setPutHook(fn: ((key: string, bytes: Uint8Array) => Promise<void>) | null) { putHook = fn; },
+    async put(key: string, value: Uint8Array) {
+      counters.puts += 1;
+      const bytes = value instanceof Uint8Array ? new Uint8Array(value) : new Uint8Array(value);
+      if (putHook) await putHook(key, bytes);
+      if (failPut) throw new Error("PUT_INTERNAL_ERROR");
+      seq += 1;
+      const version = `v${seq}-${Buffer.from(sha256Bytes(bytes)).toString("hex").slice(0, 8)}`;
+      store.set(key, { bytes, version });
+      return { key, version, etag: version };
+    },
+    async get(key: string) {
+      counters.gets += 1;
+      const entry = store.get(key);
+      if (!entry) return null;
+      return {
+        key,
+        version: entry.version,
+        async arrayBuffer() { return entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength); },
+      };
+    },
+    async delete(key: string) {
+      counters.deletes += 1;
+      if (failDelete) throw new Error("SENSITIVE_R2_INTERNAL_ENDPOINT_ERROR");
+      store.delete(key);
+    },
+  };
+}
+
+export function buildOidcEnv() {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = publicKey.export({ format: "jwk" }) as any;
+  jwk.kid = "test-oidc-kid-1";
+  jwk.alg = "RS256";
+  jwk.use = "sig";
+  const env = {
+    BRAND_PROOF_OIDC_ISSUER: "https://token.actions.githubusercontent.com",
+    BRAND_PROOF_OIDC_AUDIENCE: "https://franchisee.id/trademark-proof",
+    BRAND_PROOF_OIDC_REPOSITORY: "cfpages-syamsulalam-net/Franchisee.id",
+    BRAND_PROOF_OIDC_REF: "refs/heads/main",
+    BRAND_PROOF_OIDC_WORKFLOW_REF: "cfpages-syamsulalam-net/Franchisee.id/.github/workflows/brand-proof-verifier.yaml@refs/heads/main",
+    BRAND_PROOF_OIDC_JWKS_JSON: JSON.stringify({ keys: [jwk] }),
+  };
+  function signJwt(overrides: Record<string, unknown> = {}) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const header = { alg: "RS256", typ: "JWT", kid: "test-oidc-kid-1" };
+    const claims = {
+      iss: env.BRAND_PROOF_OIDC_ISSUER,
+      aud: env.BRAND_PROOF_OIDC_AUDIENCE,
+      repository: env.BRAND_PROOF_OIDC_REPOSITORY,
+      ref: env.BRAND_PROOF_OIDC_REF,
+      job_workflow_ref: env.BRAND_PROOF_OIDC_WORKFLOW_REF,
+      iat: nowSec - 5,
+      nbf: nowSec - 5,
+      exp: nowSec + 300,
+      ...overrides,
+    };
+    const b64u = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+    const unsigned = `${b64u(header)}.${b64u(claims)}`;
+    const sig = createSign("RSA-SHA256").update(unsigned).sign(privateKey).toString("base64url");
+    return `${unsigned}.${sig}`;
+  }
+  return { env, signJwt };
+}
+
+export function b64(bytes: Uint8Array): string { return Buffer.from(bytes).toString("base64"); }
+export function hexSha(bytes: Uint8Array): string { return Buffer.from(sha256Bytes(bytes)).toString("hex"); }
+
+export async function seedFixtures(db: ReturnType<typeof createD1LikeDb>, djkiPinHex: string, providerCaDer: Uint8Array) {
+  const s = db.raw;
+  s.prepare(`INSERT OR IGNORE INTO network_sites (id, domain, name, site_type) VALUES ('site_franchisee_id', 'franchisee.id', 'Franchisee.id', 'franchisee')`).run();
+  s.prepare(`INSERT OR IGNORE INTO network_sites (id, domain, name, site_type) VALUES ('site_sibling', 'sibling.id', 'Sibling', 'directory')`).run();
+
+  s.prepare(`INSERT INTO users (id, clerk_user_id, primary_email, display_name, status) VALUES ('user_owner', 'clerk_owner', 'owner@example.test', 'Budi Sintetis', 'active')`).run();
+  s.prepare(`INSERT INTO users (id, clerk_user_id, primary_email, display_name, status) VALUES ('user_owner2', 'clerk_owner2', 'owner2@example.test', 'Pemilik Dua', 'active')`).run();
+  s.prepare(`INSERT INTO users (id, clerk_user_id, primary_email, display_name, status) VALUES ('user_sib', 'clerk_sib', 'sib@example.test', 'Sibling Only', 'active')`).run();
+  s.prepare(`INSERT INTO users (id, clerk_user_id, primary_email, display_name, status) VALUES ('user_admin', 'clerk_admin', 'admin@example.test', 'Admin Home', 'active')`).run();
+  s.prepare(`INSERT INTO users (id, clerk_user_id, primary_email, display_name, status) VALUES ('user_admin2', 'clerk_admin2', 'admin2@example.test', 'Admin Home 2', 'active')`).run();
+  s.prepare(`INSERT INTO users (id, clerk_user_id, primary_email, display_name, status) VALUES ('user_sib_admin', 'clerk_sa', 'sa@example.test', 'Admin Sib', 'active')`).run();
+  s.prepare(`INSERT INTO users (id, clerk_user_id, primary_email, display_name, status) VALUES ('user_complainant', 'clerk_comp', 'comp@example.test', 'Pemegang Asli', 'active')`).run();
+
+  s.prepare(`INSERT INTO user_identities (id, user_id, provider, app_key, clerk_user_id, link_basis) VALUES ('ident_owner', 'user_owner', 'clerk', 'franchisee', 'clerk_owner', 'first_identity')`).run();
+  s.prepare(`INSERT INTO user_identities (id, user_id, provider, app_key, clerk_user_id, link_basis) VALUES ('ident_owner2', 'user_owner2', 'clerk', 'franchisee', 'clerk_owner2', 'first_identity')`).run();
+  s.prepare(`INSERT INTO user_identities (id, user_id, provider, app_key, clerk_user_id, link_basis) VALUES ('ident_comp', 'user_complainant', 'clerk', 'franchisee', 'clerk_comp', 'first_identity')`).run();
+
+  // Owner holds BOTH network AND site franchisor roles (tests F10 duplicate-row regression!)
+  s.prepare(`INSERT INTO user_roles (id, user_id, role, scope_type, scope_id, site_id) VALUES ('r_own_net', 'user_owner', 'franchisor', 'network', 'network', 'site_franchisee_id')`).run();
+  s.prepare(`INSERT INTO user_roles (id, user_id, role, scope_type, scope_id, site_id) VALUES ('r_own_site', 'user_owner', 'franchisor', 'site', 'site_franchisee_id', 'site_franchisee_id')`).run();
+  s.prepare(`INSERT INTO user_roles (id, user_id, role, scope_type, scope_id, site_id) VALUES ('r_own2', 'user_owner2', 'franchisor', 'site', 'site_franchisee_id', 'site_franchisee_id')`).run();
+  s.prepare(`INSERT INTO user_roles (id, user_id, role, scope_type, scope_id, site_id) VALUES ('r_sib_only', 'user_sib', 'franchisor', 'site', 'site_sibling', 'site_sibling')`).run();
+  s.prepare(`INSERT INTO user_roles (id, user_id, role, scope_type, scope_id, site_id) VALUES ('r_adm', 'user_admin', 'admin', 'site', 'site_franchisee_id', 'site_franchisee_id')`).run();
+  s.prepare(`INSERT INTO user_roles (id, user_id, role, scope_type, scope_id, site_id) VALUES ('r_adm2', 'user_admin2', 'admin', 'site', 'site_franchisee_id', 'site_franchisee_id')`).run();
+  s.prepare(`INSERT INTO user_roles (id, user_id, role, scope_type, scope_id, site_id) VALUES ('r_sadm', 'user_sib_admin', 'admin', 'site', 'site_sibling', 'site_sibling')`).run();
+
+  s.prepare(`INSERT INTO franchises (id, brand_name, slug, category, subcategory, source_sheet, status, owner_user_id, phone) VALUES ('fr_1', 'Kopi Sintetis', 'kopi-sintetis', 'Makanan & Minuman', 'Kafe', 'FRANCHISOR', 'free', 'user_owner', '08111111111')`).run();
+  s.prepare(`INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status) VALUES ('pub_1', 'fr_1', 'site_franchisee_id', 'kopi-sintetis', 'published')`).run();
+  s.prepare(`INSERT INTO franchises (id, brand_name, slug, category, subcategory, source_sheet, status, owner_user_id, phone) VALUES ('fr_2', 'Kopi Sintetis Dua', 'kopi-sintetis-dua', 'Makanan & Minuman', 'Kafe', 'FRANCHISOR', 'free', 'user_owner2', '08222222222')`).run();
+  s.prepare(`INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status) VALUES ('pub_2', 'fr_2', 'site_franchisee_id', 'kopi-sintetis-dua', 'published')`).run();
+  s.prepare(`INSERT INTO franchises (id, brand_name, slug, category, subcategory, source_sheet, status, owner_user_id, phone) VALUES ('fr_imp', 'Merek Impostor', 'merek-impostor', 'Makanan & Minuman', 'Kafe', 'FRANCHISOR', 'free', 'user_owner2', '08333333333')`).run();
+  s.prepare(`INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status) VALUES ('pub_imp', 'fr_imp', 'site_franchisee_id', 'merek-impostor', 'published')`).run();
+  s.prepare(`INSERT INTO franchises (id, brand_name, slug, category, subcategory, source_sheet, status, owner_user_id, phone) VALUES ('fr_hold', 'Merek Ditahan', 'merek-ditahan', 'Makanan & Minuman', 'Kafe', 'FRANCHISOR', 'free', 'user_owner', '08444444444')`).run();
+  s.prepare(`INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status) VALUES ('pub_hold', 'fr_hold', 'site_franchisee_id', 'merek-ditahan', 'published')`).run();
+  s.prepare(`INSERT INTO legacy_declaration_holds (franchise_id, review_id, site_id) VALUES ('fr_hold', 'rev_hold_1', 'site_franchisee_id')`).run();
+
+  // Production-shaped attested holder link (F06 — no env callback required!)
+  s.prepare(`INSERT INTO brand_proof_holder_attestations (
+    id, site_id, jurisdiction, registration_canonical, holder_display_name,
+    attested_holder_id, attestation_source, attestation_version, valid_from, valid_until
+  ) VALUES (
+    'att_budi_1', 'site_franchisee_id', 'ID', 'IDM000123456', 'Budi Sintetis',
+    'HOLDER-ID-BUDI-001', 'synthetic_registry_adapter', 'v1', '2020-01-01', '2035-12-31'
+  )`).run();
+  s.prepare(`INSERT INTO brand_proof_holder_attestations (
+    id, site_id, jurisdiction, registration_canonical, holder_display_name,
+    attested_holder_id, attestation_source, attestation_version, valid_from, valid_until
+  ) VALUES (
+    'att_asli_1', 'site_franchisee_id', 'ID', 'IDM000999888', 'Pemegang Asli',
+    'HOLDER-ID-ASLI-001', 'synthetic_registry_adapter', 'v1', '2020-01-01', '2035-12-31'
+  )`).run();
+
+  // Qualified pyHanko policy (is_test_policy = 1 so production requires BRAND_PROOF_ALLOW_TEST_PINS=1)
+  s.prepare(`INSERT INTO brand_proof_policies (
+    policy_version, enabled, template_version, wording_version, field_map_version,
+    verifier_route, verifier_version, signer_pins_json, provider_policy_json, is_test_policy
+  ) VALUES (
+    'pol-test-v1', 1, 'bp-letter-1.0', 'bp-id-2026-12-27-v1', 'djki-jasper-2p-v1',
+    'actions_pyhanko', 'pyhanko-0.38.2-v1', ?, ?, 1
+  )`).run(JSON.stringify([djkiPinHex]), JSON.stringify({ trust_anchors_b64: [b64(providerCaDer)] }));
+  s.prepare(`UPDATE brand_proof_control SET active_policy_version = 'pol-test-v1', activation_version = 1, auto_enabled = 1, hides_enabled = 1 WHERE control_key = 'site_franchisee_id'`).run();
+  s.prepare(`UPDATE brand_proof_control SET capacity_confirmed_until = '2099-01-01 00:00:00' WHERE control_key = 'site_franchisee_id'`).run();
+}

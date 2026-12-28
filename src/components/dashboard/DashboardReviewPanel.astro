@@ -125,6 +125,60 @@
       </div>
     </section>
 
+    <section class="dash-panel dash-panel-wide" id="dash-brand-proofs">
+      <div class="dash-panel-header">
+        <div class="dash-panel-title">
+          <i class="fas fa-certificate dash-section-icon" aria-hidden="true"></i>
+          <div>
+            <h2>Bukti Merek Terperiksa</h2>
+            <p>Admin dapat mencari dan mencabut tanda kepemilikan merek tanpa menghapus penawaran.</p>
+          </div>
+        </div>
+        <span class="dash-badge" data-bp-page-info>-</span>
+      </div>
+      <div class="dash-actions dash-toolbar" role="toolbar" aria-label="Pencarian bukti merek">
+        <input type="search" data-bp-search maxlength="40" placeholder="Cari slug atau nomor IDM..." aria-label="Cari bukti merek" />
+        <select data-bp-state-filter aria-label="Filter status bukti merek">
+          <option value="">Semua status</option>
+          <option value="granted">granted</option>
+          <option value="withdrawn">withdrawn</option>
+          <option value="expired">expired</option>
+          <option value="invalidated">invalidated</option>
+          <option value="unverified">unverified</option>
+          <option value="hidden">hidden</option>
+        </select>
+        <button type="button" class="dash-btn" data-bp-search-btn>Cari</button>
+        <select data-bp-reason-select aria-label="Alasan pencabutan">
+          <option value="mark_cancelled_or_transferred">Merek dibatalkan / dialihkan</option>
+          <option value="forged_or_invalid_evidence">Bukti tidak sah / palsu</option>
+          <option value="authorization_revoked">Izin pemilik dicabut</option>
+          <option value="policy_compromised">Kebijakan verifier dibekukan</option>
+          <option value="dispute_pending">Sengketa sedang berjalan</option>
+          <option value="admin_error">Kesalahan administrasi</option>
+        </select>
+      </div>
+      <div class="dash-table-wrap dash-review-table-wrap">
+        <table class="dash-table dash-review-table">
+          <thead>
+            <tr>
+              <th>Merek / Slug</th>
+              <th>Nomor Registrasi</th>
+              <th>Status</th>
+              <th>Tanggal</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody data-brand-proof-rows>
+            <tr><td colspan="5" class="dash-loading">Memuat bukti merek...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="dash-actions" aria-label="Navigasi halaman bukti merek">
+        <button type="button" class="dash-btn" data-bp-prev disabled>Sebelumnya</button>
+        <button type="button" class="dash-btn" data-bp-next disabled>Berikutnya</button>
+      </div>
+    </section>
+
     <section class="dash-panel dash-panel-wide">
       <div class="dash-panel-header">
         <div class="dash-panel-title">

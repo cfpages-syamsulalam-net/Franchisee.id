@@ -1167,7 +1167,9 @@ export async function handleResolveListingReport(db, auth, data) {
   ];
   try {
     const result = await db.batch(statements);
-    if (result[0]?.meta?.changes !== 1 || result[1]?.meta?.changes !== 1) {
+    // D1's reported row count includes rows modified by brand_proof_generations triggers,
+    // while commitGuardStatements verifies the exact publication_status + operation_token.
+    if (Number(result[0]?.meta?.changes || 0) < 1 || Number(result[1]?.meta?.changes || 0) < 1) {
       return jsonResponse({ success: false, error: "REPORT_CONFLICT", message: "Penawaran atau laporan berubah. Muat ulang antrean." }, { status: 409 });
     }
   } catch (error) {
@@ -1274,7 +1276,9 @@ export async function handleRestoreModeratedListing(db, auth, data) {
   ];
   try {
     const result = await db.batch(statements);
-    if (result[0]?.meta?.changes !== 1 || result[1]?.meta?.changes !== 1) {
+    // D1's reported row count includes rows modified by brand_proof_generations triggers,
+    // while commitGuardStatements verifies the exact publication_status + operation_token.
+    if (Number(result[0]?.meta?.changes || 0) < 1 || Number(result[1]?.meta?.changes || 0) < 1) {
       return jsonResponse({ success: false, error: "HOLD_CONFLICT", message: HOLD_CHANGED_MESSAGE }, { status: 409 });
     }
   } catch (error) {
@@ -1631,6 +1635,229 @@ export async function handleReviewPremiumPayment(db, auth, data) {
     }),
   ]);
   return jsonResponse({ success: true, status });
+}
+
+function assertSiteOrNetworkAdmin(auth) {
+  const ok = (auth?.roles || []).some(
+    (r) => r && r.role === "admin" && (r.scope_type === "network" || r.site_id === SITE_ID || (!r.scope_type && !r.site_id)),
+  );
+  if (!ok) throw new AuthError("Aksi ini hanya boleh dilakukan admin situs ini atau jaringan.", 403, "ADMIN_REQUIRED");
+}
+
+export async function handleListBrandProofs(db, auth, data) {
+  assertSiteOrNetworkAdmin(auth);
+  const limit = Number.isInteger(data.limit) ? Math.min(Math.max(data.limit, 1), 50) : 20;
+  const offset = Number.isInteger(data.offset) ? Math.max(data.offset, 0) : 0;
+  const where = ["site_id = ?"];
+  const params = [SITE_ID];
+  if (data.state) {
+    where.push("state = ?");
+    params.push(data.state);
+  }
+  const q = String(data.query || "").trim();
+  if (q && new TextEncoder().encode(q).length <= 40) {
+    // Keep LIKE pattern well under D1's 50-byte UTF-8 limit!
+    where.push("(target_slug LIKE ? OR registration_canonical LIKE ?)");
+    const pat = `%${q}%`;
+    params.push(pat, pat);
+  }
+  const countRow = await db
+    .prepare(`SELECT COUNT(*) AS n FROM brand_proofs WHERE ${where.join(" AND ")}`)
+    .bind(...params)
+    .first();
+  const rows = await db
+    .prepare(
+      `SELECT id, purpose, grant_type, publication_id, franchise_id, target_slug, state, reason_code,
+              registration_number, cert_brand_name, cert_class, holder_display_name,
+              protection_start, protection_end, permission_end, decision_at, withdrawal_reason,
+              withdrawn_at, operation_token, material_generation, activation_version, updated_at
+       FROM brand_proofs
+       WHERE ${where.join(" AND ")}
+       ORDER BY updated_at DESC, id DESC
+       LIMIT ? OFFSET ?`,
+    )
+    .bind(...params, limit, offset)
+    .all();
+  const { proofVersionToken } = await import("./_brand-proof-core.js");
+  const items = [];
+  for (const row of rows.results || []) {
+    items.push({ ...row, version: await proofVersionToken(row) });
+  }
+  return jsonResponse({
+    success: true,
+    items,
+    total: Number(countRow?.n || items.length),
+    limit,
+    offset,
+  });
+}
+
+export async function handleWithdrawBrandProof(db, auth, data) {
+  assertSiteOrNetworkAdmin(auth);
+  const { withdrawBrandProof } = await import("./_brand-proof-core.js");
+  const res = await withdrawBrandProof(db, {
+    proofId: data.proof_id,
+    adminUserId: auth.id,
+    adminRoles: auth.roles || [],
+    expectedVersion: data.expected_version,
+    reasonCode: data.reason_code,
+  });
+  if (!res.ok) {
+    return jsonResponse({ success: false, error: res.error }, { status: res.status || 409 });
+  }
+  return jsonResponse({ success: true, proof_id: res.proofId, state: res.state, reason_code: res.reasonCode });
+}
+
+export async function handleSuspendBrandProofPolicy(db, auth, data) {
+  assertSiteOrNetworkAdmin(auth);
+  const existingPolicy = await db
+    .prepare("SELECT policy_version FROM brand_proof_policies WHERE policy_version = ? LIMIT 1")
+    .bind(data.policy_version)
+    .first();
+  if (!existingPolicy) {
+    return jsonResponse({ success: false, error: "POLICY_NOT_FOUND" }, { status: 404 });
+  }
+  const control = await db.prepare("SELECT suspended_policy_versions_json, activation_version FROM brand_proof_control WHERE control_key = ? LIMIT 1").bind(SITE_ID).first();
+  let list = [];
+  try {
+    const parsed = JSON.parse(control?.suspended_policy_versions_json || "[]");
+    if (Array.isArray(parsed)) list = parsed.map(String);
+  } catch { list = []; }
+  if (!list.includes(data.policy_version)) list.push(data.policy_version);
+  const { siteRebuildStatements } = await import("./_site-publish-queue.js");
+  const { addDaysIso, BUDGET, sqlNowIso } = await import("./_brand-proof-core.js");
+  const { decisionToken, guardedAuditStatement } = await import("./_review-guards.js");
+  const now = new Date();
+  const nowIso = sqlNowIso(now);
+  const purgeAt = addDaysIso(now, BUDGET.RETENTION_SUMMARY_DAYS);
+  const opToken = decisionToken();
+  const rebuildId = `rebuild_${opToken.slice(0, 24)}`;
+
+  // Retire grants AND cancel open revisions bound to the suspended policy while
+  // preserving explicit dispute/registration blocks and moderation holds (F08).
+  const affectedGrants = await db
+    .prepare(`SELECT id, franchise_id FROM brand_proofs WHERE site_id = ? AND policy_version = ? AND state = 'granted'`)
+    .bind(SITE_ID, data.policy_version)
+    .all();
+  const affectedOpen = await db
+    .prepare(`SELECT id FROM brand_proofs WHERE site_id = ? AND policy_version = ? AND state IN ('started','certificate_check','awaiting_signature','letter_check')`)
+    .bind(SITE_ID, data.policy_version)
+    .all();
+  const allAffectedIds = [
+    ...(affectedGrants.results || []).map((r) => r.id),
+    ...(affectedOpen.results || []).map((r) => r.id),
+  ];
+
+  const batchStmts = [
+    db.prepare(
+      `UPDATE brand_proof_policies SET enabled = 0, suspended_at = ?, suspended_reason = ?, updated_by_user_id = ?, updated_at = ? WHERE policy_version = ?`,
+    ).bind(nowIso, data.reason, auth.id, nowIso, data.policy_version),
+    db.prepare(
+      `UPDATE brand_proof_control SET auto_enabled = 0, hides_enabled = 0, activation_version = activation_version + 1, suspended_policy_versions_json = ?, updated_by_user_id = ?, updated_at = ? WHERE control_key = ?`,
+    ).bind(JSON.stringify(list), auth.id, nowIso, SITE_ID),
+    db.prepare(
+      `UPDATE brand_proofs
+       SET state = 'withdrawn',
+           withdrawal_reason = 'policy_compromised',
+           withdrawn_at = ?,
+           withdrawn_by_user_id = ?,
+           operation_token = ?,
+           lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL, next_eligible_at = NULL,
+           summary_purge_due_at = COALESCE(summary_purge_due_at, ?),
+           updated_at = ?
+       WHERE site_id = ? AND policy_version = ? AND state = 'granted'`,
+    ).bind(nowIso, auth.id, opToken, purgeAt, nowIso, SITE_ID, data.policy_version),
+    db.prepare(
+      `UPDATE brand_proofs
+       SET state = 'cancelled',
+           reason_code = 'policy_compromised',
+           operation_token = ?,
+           lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL, next_eligible_at = NULL,
+           summary_purge_due_at = COALESCE(summary_purge_due_at, ?),
+           updated_at = ?
+       WHERE site_id = ? AND policy_version = ? AND state IN ('started','certificate_check','awaiting_signature','letter_check')`,
+    ).bind(opToken, purgeAt, nowIso, SITE_ID, data.policy_version),
+  ];
+
+  if (allAffectedIds.length > 0) {
+    const ph = allAffectedIds.map(() => "?").join(", ");
+    batchStmts.push(
+      db.prepare(
+        `UPDATE brand_proof_files
+         SET state = 'delete_pending', purge_due_at = ?, updated_at = ?
+         WHERE proof_id IN (${ph}) AND state IN ('reserved', 'stored')`,
+      ).bind(nowIso, nowIso, ...allAffectedIds),
+      db.prepare(
+        `UPDATE brand_proof_files
+         SET cancel_requested_at = COALESCE(cancel_requested_at, ?), updated_at = ?
+         WHERE proof_id IN (${ph}) AND state = 'put_in_flight'`,
+      ).bind(nowIso, nowIso, ...allAffectedIds),
+    );
+  }
+
+  batchStmts.push(
+    guardedAuditStatement(
+      db,
+      `EXISTS (SELECT 1 FROM brand_proof_policies WHERE policy_version = ? AND suspended_at IS NOT NULL)`,
+      [data.policy_version],
+      "brand_proof.policy_suspended",
+      "brand_proof_policies",
+      data.policy_version,
+      {
+        policy_version: data.policy_version,
+        reason: data.reason,
+        retired_grants: (affectedGrants.results || []).length,
+        cancelled_open: (affectedOpen.results || []).length,
+        operation_token: opToken,
+      },
+      auth.id,
+    ),
+    db.prepare(
+      `INSERT INTO site_rebuild_requests (id, site_id, franchise_id, reason, entity_type, entity_id, requested_by_user_id, metadata)
+       VALUES (?, ?, NULL, 'brand_proof_policy_suspended', 'brand_proof_policies', ?, ?, ?)`,
+    ).bind(
+      rebuildId,
+      SITE_ID,
+      data.policy_version,
+      auth.id,
+      JSON.stringify({ policy_version: data.policy_version, reason: data.reason, operation_token: opToken, source: "dashboard" }),
+    ),
+    db.prepare(
+      `INSERT INTO site_publish_state (site_id, dirty_since, last_change_at, pending_count, queued_count, updated_at)
+       VALUES (?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+               (SELECT COUNT(*) FROM site_rebuild_requests WHERE site_id = ? AND status IN ('pending', 'failed_retryable')),
+               (SELECT COUNT(*) FROM site_rebuild_requests WHERE site_id = ? AND status = 'queued'),
+               CURRENT_TIMESTAMP)
+       ON CONFLICT(site_id) DO UPDATE SET
+         dirty_since = COALESCE(site_publish_state.dirty_since, excluded.dirty_since),
+         last_change_at = CURRENT_TIMESTAMP,
+         pending_count = (SELECT COUNT(*) FROM site_rebuild_requests WHERE site_id = excluded.site_id AND status IN ('pending', 'failed_retryable')),
+         queued_count = (SELECT COUNT(*) FROM site_rebuild_requests WHERE site_id = excluded.site_id AND status = 'queued'),
+         updated_at = CURRENT_TIMESTAMP`,
+    ).bind(SITE_ID, SITE_ID, SITE_ID),
+  );
+
+  if ((affectedGrants.results || []).length > 0) {
+    const gIds = (affectedGrants.results || []).map((r) => r.id);
+    const gPh = gIds.map(() => "?").join(", ");
+    batchStmts.push(
+      db.prepare(
+        `INSERT OR REPLACE INTO brand_proof_rebuild_receipts (proof_id, operation_token, site_id, rebuild_request_id, effect, created_at)
+         SELECT bp.id, ?, ?, ?, 'policy_suspended', CURRENT_TIMESTAMP
+         FROM brand_proofs bp
+         WHERE bp.id IN (${gPh}) AND bp.state = 'withdrawn' AND bp.operation_token = ?`,
+      ).bind(opToken, SITE_ID, rebuildId, ...gIds, opToken),
+    );
+  }
+
+  const res = await db.batch(batchStmts);
+  return jsonResponse({
+    success: true,
+    policy_version: data.policy_version,
+    suspended: true,
+    retired_grants: Number(res[2]?.meta?.changes || 0),
+    cancelled_open: Number(res[3]?.meta?.changes || 0),
+  });
 }
 
 export { AuthError };

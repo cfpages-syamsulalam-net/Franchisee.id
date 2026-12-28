@@ -155,7 +155,7 @@ async function main() {
     assert.equal(publishedProfile.applicant_notices.length, 1, "self-published unproved listing carries the guidance");
     assert.equal(publishedProfile.applicant_notices[0].message, CANONICAL_NOTICE);
     assert.equal(publishedProfile.applicant_notices[0].link.href, "/peraturan-waralaba/#data-merek");
-    assert.equal(publishedProfile.applicant_notices[0].fix_link.href, "/profil/#bukti-merek");
+    assert.equal(publishedProfile.applicant_notices[0].fix_link.href, `/profil/?tab=summary&listing=${encodeURIComponent(first.body.franchise_id)}#bukti-merek`);
 
     await seedLegacyPending(sqlite, { id: "review-legacy", franchiseId: "listing-legacy", slug: "legacy-brand", brand: "Legacy Brand", applicant: "applicant-b", profileId: "profile-b" });
     sqlite.prepare("UPDATE franchise_submission_reviews SET trademark_notice = ?, trademark_notice_set_at = CURRENT_TIMESTAMP, trademark_notice_set_by = 'admin-1' WHERE id = 'review-legacy'").run(customStored);
@@ -187,10 +187,10 @@ async function main() {
 
     const panelHtml = renderApplicantPanel(profileB as never);
     assert.match(panelHtml, /id="bukti-merek"/);
-    assert.match(panelHtml, /href="\/profil\/#bukti-merek"/);
+    assert.match(panelHtml, /href="\/profil\/\?tab=summary&amp;listing=[^"]+#bukti-merek"/);
     assert.match(panelHtml, /href="\/peraturan-waralaba\/#data-merek"/);
     assert.match(panelHtml, /Penawaran Anda bisa tayang tanpa bukti merek/);
-    assert.match(panelHtml, /Fitur unggah bukti merek belum tersedia/);
+    assert.match(panelHtml, /id="brand-proof-form"/);
     assert.match(panelHtml, /Menunggu pernyataan pemohon|lengkapi|Lengkapi/i);
     assert.match(readFileSync("src/pages/profil/index.astro", "utf8"), /profile-applicant\.js/);
     assert.match(readFileSync("js/profile-page.js", "utf8"), /applicantNoticesPanel\(\)/);
