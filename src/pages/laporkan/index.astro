@@ -54,10 +54,6 @@ export const prerender = true;
         <fieldset>
           <legend>Alasan</legend>
           <label class="rp-reason"><input type="radio" name="reason" value="merek_tanpa_izin" required> Merek digunakan tanpa izin</label>
-          <div class="rp-hint" id="owner-takedown-callout" data-owner-takedown style="margin:4px 0 10px 24px; padding:10px 12px; border:1px solid #e4e6ec; border-radius:8px; background:#f6f7f9;">
-            <strong>Pemilik merek terdaftar?</strong> Anda dapat meminta penyembunyian penawaran ini secara otomatis dengan masuk ke akun dan mengunggah sertifikat DJKI asli serta surat pernyataan keberatan bertanda tangan tersertifikasi (tidak memerlukan akun tergugat).
-            <a id="owner-takedown-link" href="/profil/#bukti-merek">Ajukan keberatan pemilik merek</a>.
-          </div>
           <label class="rp-reason"><input type="radio" name="reason" value="informasi_menyesatkan"> Informasi menyesatkan</label>
           <label class="rp-reason"><input type="radio" name="reason" value="lainnya"> Lainnya</label>
         </fieldset>
@@ -94,9 +90,6 @@ export const prerender = true;
         if (!slug) {
           show("Alamat penawaran tidak ditemukan. Buka halaman penawaran lalu pilih Laporkan penawaran ini.", "error");
           submit.disabled = true;
-        } else {
-          var tdLink = document.getElementById("owner-takedown-link");
-          if (tdLink) tdLink.setAttribute("href", "/profil/?tab=summary&takedown=" + encodeURIComponent(slug) + "#bukti-merek");
         }
         form.addEventListener("submit", async function (event) {
           event.preventDefault();

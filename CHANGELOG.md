@@ -1,3 +1,7 @@
+## 2026-12-28 — Rules and report pages say the brand check is not open yet
+
+- The rules page no longer reads as if brand proof and automatic hiding work today. The report page no longer offers the owner shortcut until they do.
+
 ## 2026-12-28 — Brand ownership proof added, switched off
 
 - The certificate and signed-letter check for brand ownership is in the code, with new database tables (`0061_brand_proofs.sql`). Automatic approval and takedown stay off; listings publish as before.

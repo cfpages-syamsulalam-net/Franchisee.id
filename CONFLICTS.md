@@ -14,7 +14,7 @@ Checked 26 December 2026 against the code and the public pages. ✅ resolved · 
 | ✅ | 11 | Sign-up page shows internal wording and technical field names | Field names and hints rewritten in plain Indonesian (27 December 2026) |
 | ✅ | 12 | Some public pages still use the old name "Franchise.id" | Old pages show the current name (27 December 2026) |
 | ✅ | 13 | Homepage and article pages do not show the signed-in menu | They do since 27 December 2026; the sign-in scripts load only when someone is signed in |
-| 🔄 | 22 | The publishing and labelling rules are written but not built | Being built in stages; see PRD.md |
+| ✅ | 22 | The publishing and labelling rules are written but not built | Built and live, except the brand proof check, which is switched off and the site says so; see PRD.md |
 | ✅ | 23 | Deletion page promises an admin restore that does not exist | Promise removed from the deletion page and agreement (27 December 2026) |
 | ✅ | 25 | Every listing page declared the empty template as its own address | Templates restored; the automated index fix now skips them |
 | ✅ | 26 | A newly approved listing never gets a public page: pages are built from a saved copy that nothing refreshes | Rebuilds now refresh the pages from live data; confirmed on 27 December 2026 |
