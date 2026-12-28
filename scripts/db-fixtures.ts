@@ -6,8 +6,15 @@ const requireHelper = createRequire(__filename);
 const { DatabaseSync } = requireHelper("node:sqlite");
 const root = path.resolve(__dirname, "..");
 
+// The hosted database refuses what a default SQLite accepts, so the tests use its limits.
+function applyHostedLimits(db: any) {
+  db.limits.column = 100;
+  db.limits.variableNumber = 100;
+}
+
 export function createTestDb() {
   const db = new DatabaseSync(":memory:");
+  applyHostedLimits(db);
   db.exec("PRAGMA foreign_keys=ON");
   for (const name of fs.readdirSync(path.join(root, "migrations")).filter((entry) => entry.endsWith(".sql")).sort()) {
     db.exec(fs.readFileSync(path.join(root, "migrations", name), "utf8"));
@@ -27,6 +34,7 @@ export function createRealSchemaDb() {
   const liveSchema = liveSchemaCandidates().find((candidate) => fs.existsSync(candidate));
   if (!liveSchema) throw new Error("the supplied live schema fixture (live-schema.sql) is required for this test");
   const db = new DatabaseSync(":memory:");
+  applyHostedLimits(db);
   db.exec("PRAGMA foreign_keys=ON");
   db.exec(fs.readFileSync(liveSchema, "utf8"));
   const additive = fs.readdirSync(path.join(root, "migrations"))

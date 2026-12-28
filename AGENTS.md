@@ -13,6 +13,7 @@ Franchisee.id runs on free plans. Going over a limit can stop publishing or take
 | Functions requests | 100,000 a day, whole account | Public pages stay static. Bake data in at build time; never add a per-visitor request just to show it. |
 | Function CPU | 10 ms per request, 50 subrequests | Measure heavy work (PDF reading, signature checks, image work) before shipping; if it does not fit, do it in the build or a GitHub Action. |
 | D1 rows | 5,000,000 read and 100,000 written a day, whole account | Check every new or changed query with `EXPLAIN QUERY PLAN`; no per-row scan of a table. The build query reads about 3,000 rows with `idx_franchise_packages_listing`. |
+| D1 query shape | 100 columns per result, 100 bound values | Test with these limits (`scripts/db-fixtures.ts` sets them); a default SQLite accepts more. |
 | D1 storage | 500 MB per database, 5 GB account | Keep files and long text out of D1. |
 | R2 | 10 GB, 1,000,000 writes and 10,000,000 reads a month | Delete what is no longer used. |
 | Email (Resend) | 100 a day, 3,000 a month, sent and received together | Batch or skip messages that are not needed. |

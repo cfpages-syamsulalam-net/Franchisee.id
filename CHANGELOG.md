@@ -1,3 +1,8 @@
+## 2026-12-29 — A submission waiting for confirmation loads again
+
+- The live database allows at most 100 columns in one result. The read for a submission waiting for review asked for 101, so the owner could not confirm it and the staff list could not show it. It now asks for 87 (`functions/_pending-declaration.js`, `functions/_dashboard-queries.js`).
+- Tests now run with the live database limits (`scripts/db-fixtures.ts`), and the limits are listed in `AGENTS.md`.
+
 ## 2026-12-28 — Rules and report pages say the brand check is not open yet
 
 - The rules page no longer reads as if brand proof and automatic hiding work today. The report page no longer offers the owner shortcut until they do.

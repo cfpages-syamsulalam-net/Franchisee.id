@@ -236,6 +236,38 @@ export async function pendingSnapshotVersion(row) {
   return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// Cloudflare D1 refuses a result with more than 100 columns. 15 pairs also stay within its documented 32 arguments.
+// The applicant's profile values therefore travel as one JSON column and are unpacked by expandPendingRow().
+const APPLICANT_PROFILE_FIELDS = [
+  ["profile_updated_at", "updated_at"],
+  ["company_name", "company_name"],
+  ["pic_name", "pic_name"],
+  ["email_contact", "email_contact"],
+  ["country_code", "country_code"],
+  ["whatsapp", "whatsapp"],
+  ["website_url", "website_url"],
+  ["instagram_url", "instagram_url"],
+  ["facebook_url", "facebook_url"],
+  ["tiktok_url", "tiktok_url"],
+  ["youtube_url", "youtube_url"],
+  ["linkedin_url", "linkedin_url"],
+  ["nib_number", "nib_number"],
+  ["haki_status", "haki_status"],
+  ["haki_number", "haki_number"],
+];
+
+const APPLICANT_PROFILE_SQL = `CASE WHEN fp.user_id = r.applicant_user_id THEN json_object(${APPLICANT_PROFILE_FIELDS
+  .map(([key, column]) => `'${key}', fp.${column}`)
+  .join(", ")}) ELSE NULL END AS applicant_profile_json`;
+
+export function expandPendingRow(row) {
+  if (!row) return row;
+  const { applicant_profile_json: raw, ...rest } = row;
+  const profile = raw ? JSON.parse(raw) : {};
+  for (const [key] of APPLICANT_PROFILE_FIELDS) rest[key] = profile[key] ?? null;
+  return rest;
+}
+
 export const PENDING_PROJECTION_COLUMNS_SQL = `r.id AS review_id, r.franchise_id, r.applicant_user_id, r.status AS review_status,
               r.review_notes, r.reviewed_by_user_id, r.reviewed_at,
               r.created_at AS review_created_at, r.updated_at AS review_updated_at,
@@ -261,21 +293,7 @@ export const PENDING_PROJECTION_COLUMNS_SQL = `r.id AS review_id, r.franchise_id
               p.canonical_url AS publication_canonical_url,
               p.first_published_at AS publication_first_published_at,
               fp.id AS profile_id, fp.user_id AS profile_user_id,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.updated_at ELSE NULL END AS profile_updated_at,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.company_name ELSE NULL END AS company_name,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.pic_name ELSE NULL END AS pic_name,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.email_contact ELSE NULL END AS email_contact,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.country_code ELSE NULL END AS country_code,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.whatsapp ELSE NULL END AS whatsapp,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.website_url ELSE NULL END AS website_url,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.instagram_url ELSE NULL END AS instagram_url,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.facebook_url ELSE NULL END AS facebook_url,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.tiktok_url ELSE NULL END AS tiktok_url,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.youtube_url ELSE NULL END AS youtube_url,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.linkedin_url ELSE NULL END AS linkedin_url,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.nib_number ELSE NULL END AS nib_number,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.haki_status ELSE NULL END AS haki_status,
-              CASE WHEN fp.user_id = r.applicant_user_id THEN fp.haki_number ELSE NULL END AS haki_number,
+              ${APPLICANT_PROFILE_SQL},
               pkg.id AS package_id, pkg.package_name, pkg.price_idr AS package_price_idr,
               pkg.min_capital_idr AS package_min_capital_idr, pkg.max_capital_idr AS package_max_capital_idr,
               pkg.description AS package_description, pkg.updated_at AS package_updated_at,
@@ -293,7 +311,7 @@ export async function readPendingReview(db, reviewId, actorId, options = {}) {
        AND NOT ${unexpectedListingContactExistsSql("f")}`
     : "";
   const activePkgSql = activePackageIdSubquerySql("f", "pkg2");
-  return db
+  const row = await db
     .prepare(
       `SELECT ${PENDING_PROJECTION_COLUMNS_SQL},
               ${PENDING_SNAPSHOT_EXPR_SQL} AS snapshot_json
@@ -308,6 +326,7 @@ export async function readPendingReview(db, reviewId, actorId, options = {}) {
     )
     .bind(SITE_FRANCHISEE_ID, reviewId, actorId, SITE_FRANCHISEE_ID)
     .first();
+  return expandPendingRow(row);
 }
 
 export async function readEligiblePendingReview(db, reviewId, actorId) {

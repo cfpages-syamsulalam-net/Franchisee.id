@@ -1,6 +1,6 @@
 import { SITE_ID } from "./_dashboard-schemas.js";
 import { attachDocumentSuggestionEvidence } from "./_dashboard-review-evidence.js";
-import { PENDING_PROJECTION_COLUMNS_SQL, PROFILE_MISMATCH_MESSAGE, UNEXPECTED_CONTACT_MESSAGE, buildListingInput, fieldLabelId } from "./_pending-declaration.js";
+import { PENDING_PROJECTION_COLUMNS_SQL, PROFILE_MISMATCH_MESSAGE, UNEXPECTED_CONTACT_MESSAGE, buildListingInput, expandPendingRow, fieldLabelId } from "./_pending-declaration.js";
 import { activePackageIdSubquerySql } from "../src/lib/listing-projection-sql.mjs";
 import { isTypedFormError, validateBrandSubmission } from "./_listing-declarations.js";
 import { brandReviewVersion, claimReviewVersion, editReviewVersion } from "./_review-guards.js";
@@ -524,7 +524,7 @@ export async function getPendingBrandSubmissions(db, options = {}) {
       )
       .bind(...params)
       .all();
-    return result.results || [];
+    return (result.results || []).map(expandPendingRow);
   }
 
   async function loadHoldChunk(afterCursor) {
@@ -552,7 +552,7 @@ export async function getPendingBrandSubmissions(db, options = {}) {
       )
       .bind(...params)
       .all();
-    return result.results || [];
+    return (result.results || []).map(expandPendingRow);
   }
 
   const compareRowKey = (a, b) => {
