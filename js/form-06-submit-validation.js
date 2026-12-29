@@ -260,6 +260,15 @@
                     actionLabel: nextTarget === '/profil/' ? 'Buka Profil' : 'Kembali ke peluang',
                     actionUrl: nextTarget
                 });
+                // Clear the saved copies now: the person may close the tab without pressing the button.
+                FF.submissionDone = true;
+                localStorage.removeItem('franchise_form_step');
+                localStorage.removeItem('franchise_form_autosave');
+                localStorage.removeItem('franchisee_form_step'); // Reset franchisee to Step 1
+                localStorage.removeItem('franchisee_form_draft');
+                if (typeof FF.clearFranchiseeDraft === 'function') FF.clearFranchiseeDraft();
+                FF.clearClaimModeState();
+                FF.clearFranchisorDraft();
                 Swal.fire({
                     title: 'Berhasil!',
                     text: result.status === 'pending'
@@ -268,14 +277,6 @@
                     icon: 'success',
                     confirmButtonText: nextTarget === '/profil/' ? 'Buka Profil' : 'Kembali ke peluang'
                 }).then(() => {
-                    // Clear ALL form data including franchisee step
-                    localStorage.removeItem('franchise_form_step');
-                    localStorage.removeItem('franchise_form_autosave');
-                    localStorage.removeItem('franchisee_form_step'); // Reset franchisee to Step 1
-                    localStorage.removeItem('franchisee_form_draft');
-                    if (typeof FF.clearFranchiseeDraft === 'function') FF.clearFranchiseeDraft();
-                    FF.clearClaimModeState();
-                    FF.clearFranchisorDraft();
                     window.location.href = nextTarget;
                 });
             } else {

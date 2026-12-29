@@ -1,3 +1,8 @@
+## 2026-12-29 — The sign-up form starts empty after a successful submit
+
+- The saved draft was written again while leaving the page, so the next visit showed the already-submitted listing on the last step. Drafts are cleared on success and stay cleared.
+- New check: `scripts/check-draft-cleanup.mjs`.
+
 ## 2026-12-29 — Less text, forms higher up, readable rules links
 
 - Login, register, sign-up, profile and signed-in account messages are much shorter; longer explanations moved into tooltips. Errors, warnings, declarations and rules links are unchanged.

@@ -212,7 +212,8 @@
     };
 
     FF.saveFranchisorDraft = function (form) {
-        if (!form) return;
+        // Once the server has the data, leaving the page must not save the draft again.
+        if (!form || FF.submissionDone) return;
         try {
             const claimInput = form.querySelector('[name="unclaimed_id"]');
             const payload = {
@@ -336,7 +337,7 @@
         }
     };
     FF.saveFranchiseeDraft = function (form) {
-        if (!form) return;
+        if (!form || FF.submissionDone) return;
         try {
             const payload = {
                 fields: {},
