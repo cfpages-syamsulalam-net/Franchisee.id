@@ -1,3 +1,7 @@
+## 2026-12-29 — Publish time in the submit message
+
+- After submitting, franchisors are told the page usually appears within 24 hours.
+
 ## 2026-12-29 — Claim and Premium receipt fixes
 
 - Claim links open the right listing, including listings that share a brand name; a new claim link clears the saved state of another brand, and an older draft no longer changes the claimed brand name.

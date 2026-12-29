@@ -252,7 +252,7 @@
             if (result.success) {
                 if (btn) btn.innerHTML = '<i class="fas fa-check"></i> Berhasil!';
                 const nextTarget = FF.formSuccessNextUrl();
-                const publishedText = result.message || 'Data tersimpan. Halaman usaha Anda akan tayang otomatis. Lihat perkembangannya di Profil.';
+                const publishedText = result.message || 'Data tersimpan. Halaman usaha Anda akan tayang otomatis, biasanya dalam 24 jam. Lihat perkembangannya di Profil.';
                 const successText = result.status === 'pending'
                     ? (data.form_type === 'claim' ? 'Klaim diterima untuk ditinjau admin. Listing tetap belum diklaim sampai kepemilikan diverifikasi.' : 'Pendaftaran brand tersimpan dan menunggu verifikasi admin. Kontak serta listing belum ditampilkan publik.')
                     : (result.status === 'published' ? publishedText : 'Data tersimpan. Anda bisa lanjut dari Profil atau kembali ke halaman sebelumnya.');

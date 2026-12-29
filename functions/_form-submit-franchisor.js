@@ -50,7 +50,7 @@ const PROFILE_UPDATE_COLUMNS = [
 ];
 
 const SELF_PUBLISH_RECEIPT_MESSAGE =
-  "Data tersimpan. Halaman usaha Anda akan tayang otomatis. Lihat perkembangannya di Profil.";
+  "Data tersimpan. Halaman usaha Anda akan tayang otomatis, biasanya dalam 24 jam. Lihat perkembangannya di Profil.";
 
 function profileFieldValue(data, column) {
   switch (column) {

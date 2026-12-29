@@ -19,7 +19,7 @@ import {
 } from "./_form-submit-utils.js";
 
 export const AUTO_PUBLISH_NOTE = "Diterbitkan otomatis setelah pernyataan pemohon";
-const AUTO_MESSAGE = "Data tersimpan. Halaman usaha Anda akan tayang otomatis. Lihat perkembangannya di Profil.";
+const AUTO_MESSAGE = "Data tersimpan. Halaman usaha Anda akan tayang otomatis, biasanya dalam 24 jam. Lihat perkembangannya di Profil.";
 
 async function replayDeclared(db, reviewId, actorId, row) {
   if (!row || row.review_status !== "approved" || row.review_notes !== AUTO_PUBLISH_NOTE || row.reviewed_by_user_id !== actorId) {

@@ -1400,7 +1400,7 @@
         const missing = payload.fields && typeof payload.fields === "object" ? Object.keys(payload.fields) : [];
         throw new Error((payload.message || "Pernyataan belum bisa dikirim.") + (missing.length ? " Kolom belum lengkap: " + missing.join(", ") + "." : ""));
       }
-      if (message) { message.textContent = payload.message || "Data tersimpan. Halaman usaha Anda akan tayang otomatis. Lihat perkembangannya di Profil."; message.setAttribute("data-tone", "success"); }
+      if (message) { message.textContent = payload.message || "Data tersimpan. Halaman usaha Anda akan tayang otomatis, biasanya dalam 24 jam. Lihat perkembangannya di Profil."; message.setAttribute("data-tone", "success"); }
       await loadProfile();
     } catch (error) {
       if (message) { message.textContent = error.message || "Pernyataan belum bisa dikirim."; message.setAttribute("data-tone", "error"); }
