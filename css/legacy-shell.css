@@ -38,3 +38,19 @@
     flex-shrink: 0;
   }
 }
+
+/* Listing warnings: the theme paints links white, so these need their own readable colour. */
+.listing-disclosure a,
+.listing-buyer-tip a,
+.listing-report-actions a {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
+.listing-disclosure a:hover,
+.listing-disclosure a:focus-visible,
+.listing-buyer-tip a:hover,
+.listing-buyer-tip a:focus-visible,
+.listing-report-actions a:hover,
+.listing-report-actions a:focus-visible {
+  color: #0f2f8a;
+}

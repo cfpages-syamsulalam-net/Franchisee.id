@@ -1,3 +1,7 @@
+## 2026-12-29 — Listing warnings are readable again
+
+- The warning values and links ("Belum diverifikasi", "Pelajari", "Laporkan penawaran ini") were drawn white on a light background on listing pages and directory cards. They are blue and underlined now (`css/legacy-shell.css`).
+
 ## 2026-12-29 — Brands without a registered trademark can submit again
 
 - Step 1 of the franchisor form refused "Masih Proses" and "Belum Daftar" with "Pilih salah satu status HAKI", so only brands with a registered trademark could go on. All three choices pass now.
