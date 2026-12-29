@@ -27,6 +27,7 @@
     "auth:outage:check": "tsx scripts/check-auth-outage.ts",
     "resolver:parity:check": "node scripts/check-clerk-resolver-parity.mjs",
     "functions:methods:check": "tsx scripts/check-pages-functions-methods.ts",
+    "profile:roles": "node scripts/check-profile-roles.mjs",
     "profile:check": "node scripts/check-profile-client.mjs",
     "contact:check": "node scripts/check-contact-parser.mjs",
     "proposal:check": "tsx scripts/check-proposal-knowledge.ts",

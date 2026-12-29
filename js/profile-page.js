@@ -153,7 +153,11 @@
   function initialProfileTab() {
     // Every link to the brand proof section lands on the tab that holds it.
     if (window.location.hash === "#bukti-merek") return "listing";
-    return new URLSearchParams(window.location.search || "").get("tab") || "summary";
+    const params = new URLSearchParams(window.location.search || "");
+    const tab = params.get("tab");
+    // A link that names a listing is about its proof, also when the anchor got lost on the way.
+    if (params.get("listing") && (!tab || tab === "summary")) return "listing";
+    return tab || "summary";
   }
 
   function awaitsDeclaration(data) {
@@ -164,12 +168,12 @@
   function applicantSlot(place) {
     const data = state.data || {};
     // An objection to somebody else's listing is an explicit request from any signed-in account.
-    const objection = new URLSearchParams(window.location.search || "").get("takedown");
+    const objection = (new URLSearchParams(window.location.search || "").get("takedown") || "").trim();
     if (objection) return place === "top" ? applicantNoticesPanel() : "";
     if (canSeeFranchisor()) return place === "tab" && state.activeTab === "listing" ? applicantNoticesPanel() : "";
     const hasOwnRecords = [data.applicant_notices, data.application_history, data.brand_proofs]
       .some((items) => items && items.length);
-    return place === "top" && hasOwnRecords ? applicantNoticesPanel() : "";
+    return place === "tab" && state.activeTab === "summary" && hasOwnRecords ? applicantNoticesPanel() : "";
   }
 
   async function init() {

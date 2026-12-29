@@ -66,6 +66,14 @@ for (const tab of ["account", "franchisor", "leads", "claims", "membership", "an
 assert.match(await render(franchisor, { search: "?tab=listing" }), PROOF);
 assert.match(await render(franchisor, { search: "?tab=summary", hash: "#bukti-merek" }), PROOF, "old links must still land on it");
 
+// Own records stay reachable without the franchisor role, on the summary only.
+const own = { application_history: [{ review_id: "r2", brand_name: "Lama" }] };
+assert.match(await render(franchisee, { data: own }), PROOF);
+assert.doesNotMatch(await render(franchisee, { data: own, search: "?tab=account" }), PROOF);
+assert.doesNotMatch(await render(franchisee, { search: "?takedown=%20" }), PROOF);
+assert.match(await render(franchisor, { search: "?listing=fr_1" }), PROOF, "a listing link lands on the Listing tab");
+assert.match(await render(franchisor, { search: "?tab=summary&listing=fr_1" }), PROOF, "also without the anchor");
+
 // A waiting declaration is the next step the franchisor is sent to.
 html = await render(franchisor, { data: { application_history: [{ review_id: "r1", awaiting_declaration: true, brand_name: "Uji" }] } });
 assert.match(html, /href="\/profil\/\?tab=listing#bukti-merek"/);

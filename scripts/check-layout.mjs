@@ -32,6 +32,7 @@ const PAGES = [
 const VIEWPORTS = [
   { name: "laptop", width: 1366, height: 700 },
   { name: "tablet", width: 600, height: 900 },
+  { name: "tablet-wide", width: 820, height: 1100 },
   { name: "phone", width: 390, height: 800 },
 ];
 const BLOCKS = ".elementor-section, .elementor-column, .elementor-widget-wrap, .e-con, .tab-content, " +

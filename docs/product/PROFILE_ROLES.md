@@ -52,7 +52,7 @@ Only the account name, role badges and **one** next-step card. Nothing else is p
 
 - 🔒 It lives at the bottom of the **Listing** tab. A franchisee never sees it.
 - 🔒 Exception: `?takedown=<brand>` is an objection to somebody else's page, so any signed-in account gets the form for it.
-- An account with no franchisor role but with its own proof or submission records keeps access to them.
+- 🔒 An account with no franchisor role but with its own proof or submission records finds them under Ringkasan.
 - 🔒 Old links ending in `#bukti-merek` open the Listing tab.
 
 ## Adding something new

@@ -3,14 +3,14 @@ name: Layout check
 on:
   push:
     branches: [main]
-    paths: ["**.html", "**.css", "scripts/check-layout.mjs", "tests/layout-baseline.json", ".github/workflows/layout-check.yaml"]
+    paths: ["**.html", "**.css", "scripts/check-layout.mjs", "tests/layout-baseline.json", ".github/workflows/layout-check.yaml", "js/profile-*.js", "src/pages/profil/**", "scripts/check-profile-roles.mjs"]
   pull_request:
-    paths: ["**.html", "**.css", "scripts/check-layout.mjs", "tests/layout-baseline.json", ".github/workflows/layout-check.yaml"]
+    paths: ["**.html", "**.css", "scripts/check-layout.mjs", "tests/layout-baseline.json", ".github/workflows/layout-check.yaml", "js/profile-*.js", "src/pages/profil/**", "scripts/check-profile-roles.mjs"]
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -25,3 +25,4 @@ jobs:
         with:
           node-version: 24
       - run: node scripts/check-layout.mjs
+      - run: node scripts/check-profile-roles.mjs

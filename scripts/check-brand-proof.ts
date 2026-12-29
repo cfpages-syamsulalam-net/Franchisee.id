@@ -1089,6 +1089,7 @@ print('F01_ISOLATION_GATE_OK')
   // ── 9. F11: the page binds by purpose & uses complaint repair link! ──
   // The shipped page and renderer together: the form the first render shows for this address and profile.
   const renderProfile = async (search: string, profile: Record<string, unknown>) => {
+    if (!/[?&](tab|takedown)=/.test(search)) search = (search ? search + "&" : "?") + "tab=listing";
     const root: any = { innerHTML: "", querySelector: () => null, addEventListener() {} };
     const text = (value: unknown) => String(value ?? "");
     const ctx: any = {

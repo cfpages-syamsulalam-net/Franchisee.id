@@ -868,6 +868,8 @@ export async function openProfile(
   w: World, userId: string, search: string, patch: (payload: any) => void = () => {},
   preset: Partial<ProfileGate> & { withoutUser?: boolean; withoutForm?: boolean } = {},
 ) {
+  // The proof section lives on the Listing tab (docs/product/PROFILE_ROLES.md).
+  if (!/[?&](tab|takedown)=/.test(search)) search = (search ? search + "&" : "?") + "tab=listing";
   const calls: string[] = [];
   let currentUser = userId;
   let form: any = null;
