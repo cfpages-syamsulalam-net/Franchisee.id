@@ -204,7 +204,7 @@ A plan for a new feature says what it costs against this table. If it cannot fit
 
 ## Layout guard
 
-`node scripts/check-layout.mjs` compares the spacing, backgrounds, widths and centring of the public pages with `tests/layout-baseline.json`, at laptop and phone size.
+`node scripts/check-layout.mjs` compares the spacing, backgrounds, widths and centring of the sign-up, login and main public pages, and of the signed-in `/profil`, with `tests/layout-baseline.json`, at phone, tablet and laptop size. A new page or profile view that matters goes into `PAGES` in that script.
 
 - Run it before every push that touches HTML or CSS. It must pass.
 - A worker that changes a page must run it; a job that forbids rendering pages is not accepted until someone has run it and looked.

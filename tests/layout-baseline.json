@@ -1294,6 +1294,248 @@
    "sideScroll": 0
   }
  },
+ "profil-franchisee @ laptop": {
+  "header.fr-profile-header": {
+   "padding": "12px 64px",
+   "margin": "0px 0px",
+   "background": "none rgba(17, 24, 39, 0.96)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "main.fr-profile-main": {
+   "padding": "32px 64px 56px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-hero": {
+   "padding": "42px",
+   "margin": "0px 22px",
+   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "h1.fr-profile-title": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true,
+   "fontSize": "42px"
+  },
+  "section.fr-profile-next-action.is-warm": {
+   "padding": "26px",
+   "margin": "-4px 24px",
+   "background": "none rgb(255, 192, 61)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-layout": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "aside.fr-profile-tabs": {
+   "padding": "8px",
+   "margin": "0px 0px",
+   "background": "none rgba(255, 253, 246, 0.94)",
+   "widthPercent": 21,
+   "centred": false
+  },
+  "section.fr-profile-panel": {
+   "padding": "34px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 253, 246)",
+   "widthPercent": 77,
+   "centred": false
+  },
+  "div.fr-profile-stat": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 49,
+   "centred": false
+  },
+  "div.fr-profile-stat #2": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 49,
+   "centred": false
+  },
+  "page": {
+   "sideScroll": 0
+  }
+ },
+ "profil-franchisor @ laptop": {
+  "header.fr-profile-header": {
+   "padding": "12px 64px",
+   "margin": "0px 0px",
+   "background": "none rgba(17, 24, 39, 0.96)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "main.fr-profile-main": {
+   "padding": "32px 64px 56px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-hero": {
+   "padding": "42px",
+   "margin": "0px 22px",
+   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "h1.fr-profile-title": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true,
+   "fontSize": "42px"
+  },
+  "section.fr-profile-next-action.is-premium": {
+   "padding": "26px",
+   "margin": "-4px 24px",
+   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-layout": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "aside.fr-profile-tabs": {
+   "padding": "8px",
+   "margin": "0px 0px",
+   "background": "none rgba(255, 253, 246, 0.94)",
+   "widthPercent": 21,
+   "centred": false
+  },
+  "section.fr-profile-panel": {
+   "padding": "34px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 253, 246)",
+   "widthPercent": 77,
+   "centred": false
+  },
+  "div.fr-profile-stat": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 32,
+   "centred": false
+  },
+  "div.fr-profile-stat #2": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 32,
+   "centred": true
+  },
+  "div.fr-profile-stat #3": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 32,
+   "centred": false
+  },
+  "div.fr-profile-notice": {
+   "padding": "12px 14px",
+   "margin": "0px 18px",
+   "background": "none rgba(255, 192, 61, 0.18)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "page": {
+   "sideScroll": 0
+  }
+ },
+ "profil-franchisor-listing @ laptop": {
+  "header.fr-profile-header": {
+   "padding": "12px 64px",
+   "margin": "0px 0px",
+   "background": "none rgba(17, 24, 39, 0.96)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "main.fr-profile-main": {
+   "padding": "32px 64px 56px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-hero": {
+   "padding": "42px",
+   "margin": "0px 22px",
+   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "h1.fr-profile-title": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true,
+   "fontSize": "42px"
+  },
+  "section.fr-profile-next-action.is-premium": {
+   "padding": "26px",
+   "margin": "-4px 24px",
+   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-layout": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "aside.fr-profile-tabs": {
+   "padding": "8px",
+   "margin": "0px 0px",
+   "background": "none rgba(255, 253, 246, 0.94)",
+   "widthPercent": 21,
+   "centred": false
+  },
+  "section.fr-profile-panel": {
+   "padding": "34px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 253, 246)",
+   "widthPercent": 77,
+   "centred": false
+  },
+  "section#bukti-merek.fr-profile-applicant": {
+   "padding": "24px 0px 0px",
+   "margin": "32px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-notice": {
+   "padding": "12px 14px",
+   "margin": "0px 18px",
+   "background": "none rgba(255, 192, 61, 0.18)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "page": {
+   "sideScroll": 0
+  }
+ },
  "daftar-franchisee @ tablet": {
   "header#masthead.": {
    "padding": "0px",
@@ -2545,6 +2787,248 @@
   },
   "page": {
    "sideScroll": 2168
+  }
+ },
+ "profil-franchisee @ tablet": {
+  "header.fr-profile-header": {
+   "padding": "12px 30px",
+   "margin": "0px 0px",
+   "background": "none rgba(17, 24, 39, 0.96)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "main.fr-profile-main": {
+   "padding": "32px 30px 56px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-hero": {
+   "padding": "24px",
+   "margin": "0px 22px",
+   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "h1.fr-profile-title": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true,
+   "fontSize": "28px"
+  },
+  "section.fr-profile-next-action.is-warm": {
+   "padding": "18px",
+   "margin": "-4px 24px",
+   "background": "none rgb(255, 192, 61)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-layout": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "aside.fr-profile-tabs": {
+   "padding": "8px",
+   "margin": "0px 0px",
+   "background": "none rgba(255, 253, 246, 0.94)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "section.fr-profile-panel": {
+   "padding": "24px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 253, 246)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat #2": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "page": {
+   "sideScroll": 0
+  }
+ },
+ "profil-franchisor @ tablet": {
+  "header.fr-profile-header": {
+   "padding": "12px 30px",
+   "margin": "0px 0px",
+   "background": "none rgba(17, 24, 39, 0.96)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "main.fr-profile-main": {
+   "padding": "32px 30px 56px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-hero": {
+   "padding": "24px",
+   "margin": "0px 22px",
+   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "h1.fr-profile-title": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true,
+   "fontSize": "28px"
+  },
+  "section.fr-profile-next-action.is-premium": {
+   "padding": "18px",
+   "margin": "-4px 24px",
+   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-layout": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "aside.fr-profile-tabs": {
+   "padding": "8px",
+   "margin": "0px 0px",
+   "background": "none rgba(255, 253, 246, 0.94)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "section.fr-profile-panel": {
+   "padding": "24px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 253, 246)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat #2": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat #3": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-notice": {
+   "padding": "12px 14px",
+   "margin": "0px 18px",
+   "background": "none rgba(255, 192, 61, 0.18)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "page": {
+   "sideScroll": 0
+  }
+ },
+ "profil-franchisor-listing @ tablet": {
+  "header.fr-profile-header": {
+   "padding": "12px 30px",
+   "margin": "0px 0px",
+   "background": "none rgba(17, 24, 39, 0.96)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "main.fr-profile-main": {
+   "padding": "32px 30px 56px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-hero": {
+   "padding": "24px",
+   "margin": "0px 22px",
+   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "h1.fr-profile-title": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true,
+   "fontSize": "28px"
+  },
+  "section.fr-profile-next-action.is-premium": {
+   "padding": "18px",
+   "margin": "-4px 24px",
+   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-layout": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "aside.fr-profile-tabs": {
+   "padding": "8px",
+   "margin": "0px 0px",
+   "background": "none rgba(255, 253, 246, 0.94)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "section.fr-profile-panel": {
+   "padding": "24px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 253, 246)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "section#bukti-merek.fr-profile-applicant": {
+   "padding": "24px 0px 0px",
+   "margin": "32px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-notice": {
+   "padding": "12px 14px",
+   "margin": "0px 18px",
+   "background": "none rgba(255, 192, 61, 0.18)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "page": {
+   "sideScroll": 0
   }
  },
  "daftar-franchisee @ tablet-wide": {
@@ -3842,6 +4326,248 @@
    "sideScroll": 2499
   }
  },
+ "profil-franchisee @ tablet-wide": {
+  "header.fr-profile-header": {
+   "padding": "12px 41px",
+   "margin": "0px 0px",
+   "background": "none rgba(17, 24, 39, 0.96)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "main.fr-profile-main": {
+   "padding": "32px 41px 56px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-hero": {
+   "padding": "32.8px",
+   "margin": "0px 22px",
+   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "h1.fr-profile-title": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true,
+   "fontSize": "32.8px"
+  },
+  "section.fr-profile-next-action.is-warm": {
+   "padding": "24.6px",
+   "margin": "-4px 24px",
+   "background": "none rgb(255, 192, 61)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-layout": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "aside.fr-profile-tabs": {
+   "padding": "8px",
+   "margin": "0px 0px",
+   "background": "none rgba(255, 253, 246, 0.94)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "section.fr-profile-panel": {
+   "padding": "32.8px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 253, 246)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat #2": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "page": {
+   "sideScroll": 0
+  }
+ },
+ "profil-franchisor @ tablet-wide": {
+  "header.fr-profile-header": {
+   "padding": "12px 41px",
+   "margin": "0px 0px",
+   "background": "none rgba(17, 24, 39, 0.96)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "main.fr-profile-main": {
+   "padding": "32px 41px 56px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-hero": {
+   "padding": "32.8px",
+   "margin": "0px 22px",
+   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "h1.fr-profile-title": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true,
+   "fontSize": "32.8px"
+  },
+  "section.fr-profile-next-action.is-premium": {
+   "padding": "24.6px",
+   "margin": "-4px 24px",
+   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-layout": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "aside.fr-profile-tabs": {
+   "padding": "8px",
+   "margin": "0px 0px",
+   "background": "none rgba(255, 253, 246, 0.94)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "section.fr-profile-panel": {
+   "padding": "32.8px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 253, 246)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat #2": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat #3": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-notice": {
+   "padding": "12px 14px",
+   "margin": "0px 18px",
+   "background": "none rgba(255, 192, 61, 0.18)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "page": {
+   "sideScroll": 0
+  }
+ },
+ "profil-franchisor-listing @ tablet-wide": {
+  "header.fr-profile-header": {
+   "padding": "12px 41px",
+   "margin": "0px 0px",
+   "background": "none rgba(17, 24, 39, 0.96)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "main.fr-profile-main": {
+   "padding": "32px 41px 56px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-hero": {
+   "padding": "32.8px",
+   "margin": "0px 22px",
+   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "h1.fr-profile-title": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true,
+   "fontSize": "32.8px"
+  },
+  "section.fr-profile-next-action.is-premium": {
+   "padding": "24.6px",
+   "margin": "-4px 24px",
+   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-layout": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "aside.fr-profile-tabs": {
+   "padding": "8px",
+   "margin": "0px 0px",
+   "background": "none rgba(255, 253, 246, 0.94)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "section.fr-profile-panel": {
+   "padding": "32.8px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 253, 246)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "section#bukti-merek.fr-profile-applicant": {
+   "padding": "24px 0px 0px",
+   "margin": "32px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-notice": {
+   "padding": "12px 14px",
+   "margin": "0px 18px",
+   "background": "none rgba(255, 192, 61, 0.18)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "page": {
+   "sideScroll": 0
+  }
+ },
  "daftar-franchisee @ phone": {
   "header#masthead.": {
    "padding": "0px",
@@ -5093,6 +5819,248 @@
   },
   "page": {
    "sideScroll": 1669
+  }
+ },
+ "profil-franchisee @ phone": {
+  "header.fr-profile-header": {
+   "padding": "12px 19.5px",
+   "margin": "0px 0px",
+   "background": "none rgba(17, 24, 39, 0.96)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "main.fr-profile-main": {
+   "padding": "32px 19.5px 56px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-hero": {
+   "padding": "24px",
+   "margin": "0px 22px",
+   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "h1.fr-profile-title": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true,
+   "fontSize": "28px"
+  },
+  "section.fr-profile-next-action.is-warm": {
+   "padding": "18px",
+   "margin": "-4px 24px",
+   "background": "none rgb(255, 192, 61)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-layout": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "aside.fr-profile-tabs": {
+   "padding": "8px",
+   "margin": "0px 0px",
+   "background": "none rgba(255, 253, 246, 0.94)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "section.fr-profile-panel": {
+   "padding": "20px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 253, 246)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat #2": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "page": {
+   "sideScroll": 0
+  }
+ },
+ "profil-franchisor @ phone": {
+  "header.fr-profile-header": {
+   "padding": "12px 19.5px",
+   "margin": "0px 0px",
+   "background": "none rgba(17, 24, 39, 0.96)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "main.fr-profile-main": {
+   "padding": "32px 19.5px 56px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-hero": {
+   "padding": "24px",
+   "margin": "0px 22px",
+   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "h1.fr-profile-title": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true,
+   "fontSize": "28px"
+  },
+  "section.fr-profile-next-action.is-premium": {
+   "padding": "18px",
+   "margin": "-4px 24px",
+   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-layout": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "aside.fr-profile-tabs": {
+   "padding": "8px",
+   "margin": "0px 0px",
+   "background": "none rgba(255, 253, 246, 0.94)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "section.fr-profile-panel": {
+   "padding": "20px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 253, 246)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat #2": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-stat #3": {
+   "padding": "16px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 255, 255)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-notice": {
+   "padding": "12px 14px",
+   "margin": "0px 18px",
+   "background": "none rgba(255, 192, 61, 0.18)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "page": {
+   "sideScroll": 0
+  }
+ },
+ "profil-franchisor-listing @ phone": {
+  "header.fr-profile-header": {
+   "padding": "12px 19.5px",
+   "margin": "0px 0px",
+   "background": "none rgba(17, 24, 39, 0.96)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "main.fr-profile-main": {
+   "padding": "32px 19.5px 56px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-hero": {
+   "padding": "24px",
+   "margin": "0px 22px",
+   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "h1.fr-profile-title": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true,
+   "fontSize": "28px"
+  },
+  "section.fr-profile-next-action.is-premium": {
+   "padding": "18px",
+   "margin": "-4px 24px",
+   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-layout": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "aside.fr-profile-tabs": {
+   "padding": "8px",
+   "margin": "0px 0px",
+   "background": "none rgba(255, 253, 246, 0.94)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "section.fr-profile-panel": {
+   "padding": "20px",
+   "margin": "0px 0px",
+   "background": "none rgb(255, 253, 246)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "section#bukti-merek.fr-profile-applicant": {
+   "padding": "24px 0px 0px",
+   "margin": "32px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div.fr-profile-notice": {
+   "padding": "12px 14px",
+   "margin": "0px 18px",
+   "background": "none rgba(255, 192, 61, 0.18)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "page": {
+   "sideScroll": 0
   }
  }
 }

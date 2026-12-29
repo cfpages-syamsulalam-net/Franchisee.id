@@ -18,6 +18,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { renderProfile } from "./lib/render-profile.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE = path.join(ROOT, "tests", "layout-baseline.json");
 const PAGES = [
@@ -28,6 +30,11 @@ const PAGES = [
   { name: "home", url: "/" },
   { name: "peraturan-waralaba", url: "/peraturan-waralaba/" },
   { name: "daftar-outlet", url: "/daftar-outlet/" },
+  // Signed-in pages: the real profile scripts draw them from made-up data (scripts/lib/render-profile.mjs).
+  { name: "profil-franchisee", url: "/__profil/franchisee", profile: { roles: ["franchisee"] } },
+  { name: "profil-franchisor", url: "/__profil/franchisor", profile: { roles: ["franchisor"] } },
+  { name: "profil-franchisor-listing", url: "/__profil/listing", profile: { roles: ["franchisor"] }, search: "?tab=listing",
+    data: { application_history: [{ review_id: "r1", brand_name: "Uji", awaiting_declaration: true }] }, need: "section#bukti-merek" },
 ];
 const VIEWPORTS = [
   { name: "laptop", width: 1366, height: 700 },
@@ -36,7 +43,8 @@ const VIEWPORTS = [
   { name: "phone", width: 390, height: 800 },
 ];
 const BLOCKS = ".elementor-section, .elementor-column, .elementor-widget-wrap, .e-con, .tab-content, " +
-  ".registration-tabs-wrapper, .form-section-card, header, footer, h1";
+  ".registration-tabs-wrapper, .form-section-card, header, footer, h1, " +
+  ".fr-profile-main, .fr-profile-hero, .fr-profile-layout, .fr-profile-tabs, .fr-profile-panel, .fr-profile-next-action, .fr-profile-stat, .fr-profile-notice, .fr-profile-applicant";
 const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".json": "application/json",
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".svg": "image/svg+xml",
   ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf" };
@@ -91,6 +99,7 @@ function brokenRules(result, page) {
     if (!tab) problems.push(page.show + " is not on the page");
     else if (tab.widthPercent < 95 || !tab.centred) problems.push(page.show + " does not fill its column (" + tab.widthPercent + "%)");
   }
+  if (page.need && !Object.keys(result.blocks).some((k) => k.startsWith(page.need))) problems.push(page.need + " is not on the page");
   return problems;
 }
 
@@ -118,8 +127,23 @@ function findChrome() {
   return found;
 }
 
-function serve() {
+/** The /profil page as a signed-in user sees it, with its scripts already run. */
+async function profilePages() {
+  const astro = fs.readFileSync(path.join(ROOT, "src", "pages", "profil", "index.astro"), "utf8");
+  const shell = astro.slice(astro.indexOf("<!doctype html>")).replace("{title}", "Profil").replace(/<script[^>]*><\/script>\s*/g, "");
+  const slot = /(data-profile-root>)[\s\S]*?(<\/section>\s*<\/main>)/;
+  if (!slot.test(shell)) throw new Error("the profile page shell changed: update profilePages()");
+  const pages = new Map();
+  for (const page of PAGES.filter((p) => p.profile)) {
+    const inner = await renderProfile(page.profile, { search: page.search || "", data: page.data });
+    pages.set(page.url, shell.replace(slot, (_, open, close) => open + inner + close));
+  }
+  return pages;
+}
+
+function serve(virtual) {
   const server = createServer((req, res) => {
+    if (virtual.has(req.url)) { res.writeHead(200, { "Content-Type": MIME[".html"] }).end(virtual.get(req.url)); return; }
     let file;
     try { file = path.join(ROOT, decodeURIComponent(new URL(req.url, "http://x").pathname)); } catch { file = null; }
     if (!file || (file !== ROOT && !file.startsWith(ROOT + path.sep))) { res.writeHead(403).end(); return; }
@@ -172,7 +196,7 @@ async function run() {
   const update = args.includes("--update");
   const shots = args.includes("--shots") ? path.resolve(args[args.indexOf("--shots") + 1]) : null;
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const server = await serve();
+  const server = await serve(await profilePages());
   const origin = "http://127.0.0.1:" + server.address().port;
   const chrome = await startChrome();
   const results = {};
