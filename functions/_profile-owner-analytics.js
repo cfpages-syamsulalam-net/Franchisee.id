@@ -3,7 +3,7 @@ import { SITE_FRANCHISEE_ID } from "./_site-publish-queue.js";
 const METRIC_KEYS = ["listing_view", "save", "inquiry", "contact_click"];
 
 export async function loadOwnerAnalytics(db, ownedRows) {
-  const ids = Array.from(new Set((ownedRows || []).map((row) => row.id).filter(Boolean))).slice(0, 100);
+  const ids = Array.from(new Set((ownedRows || []).map((row) => row.id).filter(Boolean))).slice(0, 90); // D1: 100 bound values per statement
   if (!ids.length) {
     return { generated_at: new Date().toISOString(), summary: emptyMetrics(), listings: [] };
   }

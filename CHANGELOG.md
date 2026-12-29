@@ -1,3 +1,8 @@
+## 2026-12-29 — Franchisee profiles open again
+
+- A signed-in franchisee could not open Profil ("Layanan data akun sedang tidak tersedia"): the suggestions list asked about every listing in one database query, above its limit. It asks in batches now.
+- New check: `scripts/check-bound-values.ts`.
+
 ## 2026-12-29 — The sign-up form starts empty after a successful submit
 
 - The saved draft was written again while leaving the page, so the next visit showed the already-submitted listing on the last step. Drafts are cleared on success and stay cleared.

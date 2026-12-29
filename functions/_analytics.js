@@ -42,26 +42,30 @@ export async function recordProductEvent(db, input, options = {}) {
 export async function loadProductEventCounts(db, franchiseIds, options = {}) {
   const ids = Array.from(new Set((franchiseIds || []).filter(Boolean))).slice(0, 250);
   if (!ids.length) return new Map();
-  const placeholders = ids.map(() => "?").join(",");
   const days = Number(options.days || 90);
+  const byFranchise = new Map();
   try {
-    const result = await db
-      .prepare(
-        `SELECT franchise_id, event_type, COUNT(*) AS count
-         FROM franchise_product_events
-         WHERE site_id = ?
-           AND franchise_id IN (${placeholders})
-           AND created_at >= datetime('now', ?)
-         GROUP BY franchise_id, event_type`
-      )
-      .bind(options.siteId || SITE_FRANCHISEE_ID, ...ids, `-${days} days`)
-      .all();
+    // D1 accepts at most 100 bound values per statement, and the list can hold every listing.
+    for (let start = 0; start < ids.length; start += 90) {
+      const chunk = ids.slice(start, start + 90);
+      const placeholders = chunk.map(() => "?").join(",");
+      const result = await db
+        .prepare(
+          `SELECT franchise_id, event_type, COUNT(*) AS count
+           FROM franchise_product_events
+           WHERE site_id = ?
+             AND franchise_id IN (${placeholders})
+             AND created_at >= datetime('now', ?)
+           GROUP BY franchise_id, event_type`
+        )
+        .bind(options.siteId || SITE_FRANCHISEE_ID, ...chunk, `-${days} days`)
+        .all();
 
-    const byFranchise = new Map();
-    for (const row of result.results || []) {
-      const current = byFranchise.get(row.franchise_id) || {};
-      current[row.event_type] = Number(row.count || 0);
-      byFranchise.set(row.franchise_id, current);
+      for (const row of result.results || []) {
+        const current = byFranchise.get(row.franchise_id) || {};
+        current[row.event_type] = Number(row.count || 0);
+        byFranchise.set(row.franchise_id, current);
+      }
     }
     return byFranchise;
   } catch (error) {
