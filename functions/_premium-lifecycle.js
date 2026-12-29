@@ -384,6 +384,7 @@ export async function expirePremiumAfterGrace(db, settings = null) {
           .prepare(
             `UPDATE franchise_site_publications
              SET publication_status = 'hidden',
+                 first_published_at = CASE WHEN publication_status = 'published' THEN COALESCE(first_published_at, CURRENT_TIMESTAMP) ELSE first_published_at END,
                  updated_at = CURRENT_TIMESTAMP
              WHERE franchise_id = ?
                AND site_id IN (${placeholders})

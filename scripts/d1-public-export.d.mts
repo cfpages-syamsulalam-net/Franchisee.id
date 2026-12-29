@@ -2,6 +2,9 @@ export declare const ORDINARY_D1_MAX_BYTES: number;
 export declare const PUBLIC_EXPORT_MAX_BYTES: number;
 export declare const PUBLIC_EXPORT_MAX_ROWS: number;
 export declare const PUBLIC_EXPORT_PROBE_LIMIT: number;
+export declare const REMOVED_LISTING_SLUGS_MAX_ROWS: number;
+export declare const REMOVED_LISTING_SLUGS_STAGING_NAME: string;
+export declare function stagedRemovedListingSlugsPath(exportFile: string): string;
 
 export declare function readStreamBytesBounded(
   response: Response,
@@ -43,6 +46,23 @@ export declare function fetchPublicExportBounded(options: {
   errorFactory?: (message: string) => Error;
 }): Promise<{
   rows: unknown[];
+  changes: number;
+  meta: Record<string, unknown>;
+  payload: unknown;
+  bytesRead: number;
+}>;
+
+export declare function fetchRemovedListingSlugsBounded(options: {
+  env: Record<string, unknown>;
+  sql: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  maxBytes?: number;
+  maxRows?: number;
+  errorFactory?: (message: string) => Error;
+}): Promise<{
+  rows: unknown[];
+  slugs: string[];
   changes: number;
   meta: Record<string, unknown>;
   payload: unknown;

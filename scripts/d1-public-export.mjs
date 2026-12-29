@@ -1,7 +1,17 @@
+import path from 'node:path';
+import { parseRemovedListingSlugRows } from '../src/lib/listing-removed-stub.mjs';
+
 export const ORDINARY_D1_MAX_BYTES = 2 * 1024 * 1024;
 export const PUBLIC_EXPORT_MAX_BYTES = 50 * 1024 * 1024;
 export const PUBLIC_EXPORT_MAX_ROWS = 5000;
 export const PUBLIC_EXPORT_PROBE_LIMIT = PUBLIC_EXPORT_MAX_ROWS + 1;
+export const REMOVED_LISTING_SLUGS_MAX_ROWS = PUBLIC_EXPORT_MAX_ROWS;
+export const REMOVED_LISTING_SLUGS_STAGING_NAME = 'removed-listing-slugs.json';
+
+export function stagedRemovedListingSlugsPath(exportFile) {
+  if (typeof exportFile !== 'string' || !exportFile.trim()) throw new Error('staged export path is required');
+  return path.join(path.dirname(path.resolve(exportFile)), REMOVED_LISTING_SLUGS_STAGING_NAME);
+}
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -171,4 +181,36 @@ export async function fetchPublicExportBounded({
     throw errorFactory('public listing set exceeds the verification bound');
   }
   return result;
+}
+
+export async function fetchRemovedListingSlugsBounded({
+  env,
+  sql,
+  fetchImpl = fetch,
+  timeoutMs = 15000,
+  maxBytes = ORDINARY_D1_MAX_BYTES,
+  maxRows = REMOVED_LISTING_SLUGS_MAX_ROWS,
+  errorFactory = (message) => new Error(message),
+}) {
+  const probedSql = withExportProbeLimit(sql, maxRows);
+  const result = await fetchD1QueryBounded({
+    env,
+    sql: probedSql,
+    params: [],
+    fetchImpl,
+    timeoutMs,
+    maxBytes,
+    label: 'D1 removed listing slugs',
+    errorFactory,
+  });
+  if (result.rows.length > maxRows) {
+    throw errorFactory('removed listing slug set exceeds the verification bound');
+  }
+  let slugs;
+  try {
+    slugs = parseRemovedListingSlugRows(result.rows, 'D1 removed listing slugs');
+  } catch (error) {
+    throw errorFactory(error instanceof Error ? error.message : 'D1 removed listing slugs are invalid');
+  }
+  return { ...result, slugs };
 }

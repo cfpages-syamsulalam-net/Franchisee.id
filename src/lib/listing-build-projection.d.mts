@@ -5,5 +5,7 @@ export declare function activePackageIdSubquerySql(franchiseAlias?: string, alia
 export declare function structuredLocationsSubquerySql(franchiseAlias?: string): string;
 export declare function buildListingSql(siteId?: string): string;
 export declare const BUILD_LISTING_SQL: string;
+export declare function buildRemovedListingSlugsSql(siteId?: string): string;
+export declare const REMOVED_LISTING_SLUGS_SQL: string;
 export declare function canonicalProjectionJson(value: unknown): string;
 export declare function listingProjectionDigest(row: unknown): string;

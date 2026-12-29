@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { isPublicLegacyFile } from "./static-export-policy.mjs";
 
-for (const path of ["json/d1-franchise-static-data.json", "json/d1-generated-pages-manifest.json", "json/future-private.json", "css/.env", "js/notes.md", "wp-content/config.php"]) {
+for (const path of ["json/d1-franchise-static-data.json", "json/d1-generated-pages-manifest.json", "json/d1-removed-listing-slugs.json", "json/future-private.json", "css/.env", "js/notes.md", "wp-content/config.php"]) {
   assert.equal(isPublicLegacyFile(path), false, path);
 }
 for (const path of ["json/unclaimed-brands.json", "json/country-metadata.json", "json/data-kota-id.json", "css/legacy-shell.css", "js/auth-clerk.js"]) {

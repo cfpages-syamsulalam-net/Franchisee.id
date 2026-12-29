@@ -1,20 +1,18 @@
 ---
 import {
-  loadFranchiseStaticRows,
+  loadListingDetailRoutes,
   renderDetailPage,
-  type FranchiseStaticRow,
+  renderRemovedListingPage,
+  type ListingDetailRouteProps,
 } from "../../lib/franchise-static";
 
 export const prerender = true;
 
 export function getStaticPaths() {
-  return loadFranchiseStaticRows().map((row) => ({
-    params: { slug: row.slug },
-    props: { row },
-  }));
+  return loadListingDetailRoutes();
 }
 
-const { row } = Astro.props as { row: FranchiseStaticRow };
-const html = renderDetailPage(row);
+const props = Astro.props as ListingDetailRouteProps;
+const html = props.kind === "stub" ? renderRemovedListingPage() : renderDetailPage(props.row);
 ---
 <Fragment set:html={html} />

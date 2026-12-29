@@ -2,14 +2,16 @@ import {
   PUBLIC_LISTING_STATUSES,
   PUBLIC_LISTING_STATUS_SQL,
   PUBLIC_LISTING_PREDICATE,
-  RESERVED_LISTING_SLUGS,
 } from "./public-predicate.mjs";
+import { RESERVED_LISTING_SLUGS, isReservedListingSlug, isValidListingSlug } from "./listing-slug-rules.mjs";
 
 export {
   PUBLIC_LISTING_STATUSES,
   PUBLIC_LISTING_STATUS_SQL,
   PUBLIC_LISTING_PREDICATE,
   RESERVED_LISTING_SLUGS,
+  isReservedListingSlug,
+  isValidListingSlug,
 };
 
 export function isPublicListingRow(row) {
@@ -18,15 +20,6 @@ export function isPublicListingRow(row) {
   if (!PUBLIC_LISTING_STATUSES.includes(String(row.status || "").toLowerCase())) return false;
   if (typeof row.slug !== "string" || !row.slug) return false;
   return true;
-}
-
-export function isReservedListingSlug(slug) {
-  const value = String(slug || "").toLowerCase();
-  return RESERVED_LISTING_SLUGS.includes(value);
-}
-
-export function isValidListingSlug(slug) {
-  return typeof slug === "string" && /^[a-z0-9][a-z0-9_-]{0,199}$/.test(slug) && !isReservedListingSlug(slug);
 }
 
 export function escapeScriptJson(value) {

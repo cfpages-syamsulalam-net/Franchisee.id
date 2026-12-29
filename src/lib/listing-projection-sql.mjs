@@ -158,6 +158,13 @@ export function buildListingSql(siteId = BUILD_SITE_ID, options = {}) {
 
 export const BUILD_LISTING_SQL = buildListingSql();
 
+export function buildRemovedListingSlugsSql(siteId = BUILD_SITE_ID) {
+  if (typeof siteId !== "string" || !/^[a-z0-9_]{1,80}$/.test(siteId)) throw new Error("invalid build site id");
+  return `SELECT p.slug AS slug FROM franchise_site_publications p JOIN franchises f ON f.id=p.franchise_id WHERE p.site_id='${siteId}' AND p.first_published_at IS NOT NULL AND NOT (${PUBLIC_LISTING_PREDICATE}) ORDER BY p.slug ASC`;
+}
+
+export const REMOVED_LISTING_SLUGS_SQL = buildRemovedListingSlugsSql();
+
 export function jsonObjectSql(pairs) {
   const sorted = [...pairs].sort(([a], [b]) => a.localeCompare(b));
   if (sorted.length > 45) {
