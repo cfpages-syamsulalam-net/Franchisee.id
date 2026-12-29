@@ -1,0 +1,27 @@
+name: Live sign-in check
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Wait for the new deployment
+        if: github.event_name == 'push'
+        run: sleep 240
+      - run: node scripts/check-live-signin.mjs --self-test
+      - run: node scripts/check-live-signin.mjs
