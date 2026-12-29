@@ -1046,4 +1046,4 @@ The Clerk publishable key is read from the Pages variable `PUBLIC_CLERK_PUBLISHA
 
 ## Layout guard
 
-- `scripts/check-layout.mjs`: serves the repository locally, opens public pages in headless Chrome with page scripts and outside requests off, and compares block spacing, background, width and centring with `tests/layout-baseline.json`. `--update` accepts, `--shots <dir>` writes screenshots. Workflow: `.github/workflows/layout-check.yaml`.
+- `scripts/check-layout.mjs`: serves the repository locally, opens public pages and the signed-in `/profil` views (drawn by `scripts/lib/render-profile.mjs`) in headless Chrome with page scripts and outside requests off, and compares block spacing, background, width and centring with `tests/layout-baseline.json`. `--update` accepts, `--shots <dir>` writes screenshots. Workflow: `.github/workflows/layout-check.yaml`.
