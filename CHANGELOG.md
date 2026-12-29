@@ -1,3 +1,7 @@
+## 2026-12-29 — Sign-in setting restored
+
+- Fixes sign-in after the previous release. The sign-in setting now comes from the Cloudflare Pages variable, not from code.
+
 ## 2026-12-29 — Private files, account deletion and review panel
 
 - Premium payment receipts are stored in private storage and downloaded only by the payer or an admin.

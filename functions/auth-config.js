@@ -1,4 +1,5 @@
-const PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_placeholder_review";
+// Comes from the Cloudflare Pages variable of the same name (served by /auth-config).
+const PUBLIC_CLERK_PUBLISHABLE_KEY = "";
 
 export async function onRequestGet({ env }) {
   const publishableKey =
