@@ -1,3 +1,7 @@
+## 2026-12-29 — Signed-in top bar
+
+- "Daftar Member" no longer shows to a signed-in person, and the name, role and logout button line up with the other top-bar links.
+
 ## 2026-12-29 — Listing warnings are readable again
 
 - The warning values and links ("Belum diverifikasi", "Pelajari", "Laporkan penawaran ini") were drawn white on a light background on listing pages and directory cards. They are blue and underlined now (`css/legacy-shell.css`).

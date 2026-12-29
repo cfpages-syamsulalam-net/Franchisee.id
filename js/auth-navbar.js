@@ -78,6 +78,11 @@
       if (pair.daftarItem && pair.daftarItem.isConnected) {
         pair.daftarItem.remove();
       }
+
+      // "Daftar Member" points at /login/?mode=register; a signed-in person has no use for it.
+      pair.menu.querySelectorAll('a[href*="mode=register"]').forEach(function (link) {
+        closestMenuItem(link)?.remove();
+      });
     });
   }
 

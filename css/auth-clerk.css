@@ -432,6 +432,14 @@
   white-space: nowrap;
 }
 
+/* The top bar's menu list is taller than its account item, which otherwise sits above the other links. */
+.hfe-nav-menu__breakpoint-none ul.hfe-nav-menu:has(> li.fr-auth-nav-account) {
+  align-items: center;
+  display: flex !important;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
 .fr-auth-nav-account .fr-auth-nav-link {
   align-items: center;
   color: inherit;
