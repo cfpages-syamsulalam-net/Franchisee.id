@@ -2,6 +2,8 @@
 
 - The header banner and spacing on `/daftar/` and `/login/` are back; the sign-up form is centred and full width again.
 - On phones all three sign-up tabs fit on screen.
+- `/profil`: brand proof and submission history moved from above every tab to the Listing tab, restyled. Franchisees no longer see it. A franchisor with statements to tick is sent there first.
+- New page map `docs/product/PROFILE_ROLES.md`, checked by `scripts/check-profile-roles.mjs`.
 - New `scripts/check-layout.mjs` with `tests/layout-baseline.json` and a `Layout check` workflow: an unintended layout change fails.
 
 ## 2026-12-29 — Publish time in the submit message

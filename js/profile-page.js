@@ -151,7 +151,25 @@
   init();
 
   function initialProfileTab() {
+    // Every link to the brand proof section lands on the tab that holds it.
+    if (window.location.hash === "#bukti-merek") return "listing";
     return new URLSearchParams(window.location.search || "").get("tab") || "summary";
+  }
+
+  function awaitsDeclaration(data) {
+    return (data?.application_history || []).some((item) => item.awaiting_declaration);
+  }
+
+  // Which role sees what, and where: docs/product/PROFILE_ROLES.md
+  function applicantSlot(place) {
+    const data = state.data || {};
+    // An objection to somebody else's listing is an explicit request from any signed-in account.
+    const objection = new URLSearchParams(window.location.search || "").get("takedown");
+    if (objection) return place === "top" ? applicantNoticesPanel() : "";
+    if (canSeeFranchisor()) return place === "tab" && state.activeTab === "listing" ? applicantNoticesPanel() : "";
+    const hasOwnRecords = [data.applicant_notices, data.application_history, data.brand_proofs]
+      .some((items) => items && items.length);
+    return place === "top" && hasOwnRecords ? applicantNoticesPanel() : "";
   }
 
   async function init() {
@@ -430,10 +448,10 @@
         <div class="fr-profile-badges">${roleBadges(data.user.roles)}</div>
       </div>
       ${nextActionPanel()}
-      ${applicantNoticesPanel()}
+      ${applicantSlot("top")}
       <div class="fr-profile-layout">
         <aside class="fr-profile-tabs" aria-label="Menu profil">${renderTabs()}</aside>
-        <section class="fr-profile-panel">${renderActivePanel()}</section>
+        <section class="fr-profile-panel">${renderActivePanel()}${applicantSlot("tab")}</section>
       </div>
       ${state.confirmRole ? roleConfirmModal(state.confirmRole) : ""}
     `;
@@ -1163,6 +1181,17 @@
     }
 
     if (canSeeFranchisor()) {
+      if (awaitsDeclaration(data)) {
+        return nextActionCard({
+          icon: "fa-square-check",
+          tone: "premium",
+          kicker: "Langkah berikutnya",
+          title: "Centang dua pernyataan agar halaman Anda tayang.",
+          copy: "Datanya sudah kami terima.",
+          primaryHref: "/profil/?tab=listing#bukti-merek",
+          primaryLabel: "Lengkapi Pernyataan",
+        });
+      }
       if (!data.completion?.franchisor || !listing) {
         return nextActionCard({
           icon: "fa-store",

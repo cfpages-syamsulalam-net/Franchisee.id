@@ -1032,3 +1032,65 @@
     position: static;
   }
 }
+
+/* Brand proof and application history (Listing tab). Every rule stays inside this section. */
+.fr-profile-applicant {
+  border-top: 1px solid var(--fr-profile-border);
+  margin-top: 32px;
+  padding-top: 24px;
+}
+.fr-profile-applicant .fr-profile-section-title { margin-top: 24px; }
+.fr-profile-applicant > .fr-profile-section-title:first-child { margin-top: 0; }
+.fr-profile-applicant .fr-profile-declare-form {
+  border: 1px solid var(--fr-profile-border);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 16px 0;
+  max-width: 560px;
+  padding: 20px;
+}
+.fr-profile-applicant .fr-profile-declare-form label {
+  color: var(--fr-profile-ink);
+  font-size: 13px;
+  font-weight: 700;
+  margin: 8px 0 0;
+}
+.fr-profile-applicant .fr-profile-declare-form input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"]),
+.fr-profile-applicant .fr-profile-declare-form select {
+  background: #fff;
+  border: 1px solid rgba(17, 24, 39, 0.22);
+  border-radius: 8px;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 14px;
+  min-height: 42px;
+  padding: 8px 12px;
+  width: 100%;
+}
+.fr-profile-applicant .fr-profile-declare-form input:disabled { background: #f3f4f6; cursor: not-allowed; }
+.fr-profile-applicant .fr-profile-declare-form fieldset {
+  border: 1px solid var(--fr-profile-border);
+  border-radius: 8px;
+  margin: 8px 0 0;
+  padding: 8px 12px 12px;
+}
+.fr-profile-applicant .fr-profile-declare-form legend { font-size: 13px; font-weight: 700; padding: 0 4px; }
+.fr-profile-applicant .fr-profile-declare-form fieldset label,
+.fr-profile-applicant .fr-profile-declare-option {
+  align-items: flex-start;
+  display: flex;
+  font-weight: 500;
+  gap: 8px;
+}
+.fr-profile-applicant .fr-profile-declare-form [data-licensee-fields] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fr-profile-applicant .fr-profile-declare-form .fr-profile-button { align-self: flex-start; margin-top: 12px; }
+.fr-profile-applicant .fr-profile-list { display: flex; flex-direction: column; gap: 12px; }
+
+/* Licence details only matter to a licensee. */
+.fr-profile-applicant form:has(input[name="grant_type"][value="owner"]:checked) [data-licensee-fields] { display: none; }

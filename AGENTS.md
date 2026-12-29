@@ -212,6 +212,10 @@ A plan for a new feature says what it costs against this table. If it cannot fit
 - On the owner's laptop `.git/hooks/pre-push` runs it; the `Layout check` workflow runs it on GitHub.
 - Signed-in pages are not covered: open them after a release.
 
+## Who sees what after sign-in
+
+`docs/product/PROFILE_ROLES.md` is the page map for each role. Read it before changing `/profil` or `/daftar`, keep it in step with the change, and run `node scripts/check-profile-roles.mjs`.
+
 ## Releasing
 
 A page that answers 200 is not proof that the site works. After every push to main:
