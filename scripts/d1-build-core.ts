@@ -10,19 +10,11 @@ import {
 import {
   BUILD_LISTING_SQL,
   BUILD_SITE_ID as PROJECTION_BUILD_SITE_ID,
-  REMOVED_LISTING_SLUGS_SQL,
-  buildRemovedListingSlugsSql,
 } from "../src/lib/listing-build-projection.mjs";
-import {
-  parseRemovedListingSlugRows,
-  renderRemovedListingPage,
-} from "../src/lib/listing-removed-stub.mjs";
 
 export const BUILD_SITE_ID = PROJECTION_BUILD_SITE_ID;
 
 export const BUILD_SQL = BUILD_LISTING_SQL;
-
-export { REMOVED_LISTING_SLUGS_SQL, buildRemovedListingSlugsSql, renderRemovedListingPage };
 
 export interface D1TransportInfo {
   status?: number;
@@ -90,7 +82,8 @@ export function validateD1HttpPayload(payload: unknown, transport: D1TransportIn
   return validateRowsForBuild(rows, `${label} rows`);
 }
 
-export function extractD1WranglerRows(output: unknown, label = "D1 wrangler query"): unknown[] {
+export function validateD1WranglerOutput(output: unknown): D1FranchiseRow[] {
+  const label = "D1 wrangler query";
   if (typeof output !== "string" || !output.trim()) throw new Error(`${label}: output is empty`);
   let parsed: unknown[] | null = null;
   for (let start = 0; start < output.length && parsed === null; start += 1) {
@@ -117,17 +110,8 @@ export function extractD1WranglerRows(output: unknown, label = "D1 wrangler quer
     rawRows.push(...validateEnvelope(envelope, label, meta));
   }
   if (meta.length === 0) throw new Error(`${label}: no statement result metadata found`);
-  return rawRows;
-}
-
-export function validateD1WranglerOutput(output: unknown): D1FranchiseRow[] {
-  const label = "D1 wrangler query";
-  const rows = z.array(D1FranchiseRowSchema).parse(extractD1WranglerRows(output, label));
+  const rows = z.array(D1FranchiseRowSchema).parse(rawRows);
   return validateRowsForBuild(rows, `${label} rows`);
-}
-
-export function validateRemovedListingSlugRows(rows: unknown, label = "removed listing slugs"): string[] {
-  return parseRemovedListingSlugRows(rows, label);
 }
 
 export function validateRowsForBuild(rows: unknown, label = "build rows"): D1FranchiseRow[] {
@@ -153,8 +137,7 @@ export function validateBuildOutputs(
   rows: D1FranchiseRow[],
   detailHtmlBySlug: Map<string, string>,
   indexHtml: string | null | undefined,
-  stubHtmlBySlug: Map<string, string> = new Map(),
-): { routeCount: number; stubCount: number } {
+): { routeCount: number } {
   const slugs = new Set(rows.map((row) => row.slug));
   if (detailHtmlBySlug.size !== slugs.size) throw new Error("build outputs do not cover every listing route once");
   for (const slug of slugs) {
@@ -168,15 +151,7 @@ export function validateBuildOutputs(
   for (const key of detailHtmlBySlug.keys()) {
     if (!slugs.has(key)) throw new Error(`unexpected detail output route ${key}`);
   }
-  const expectedStubHtml = renderRemovedListingPage();
-  for (const [slug, html] of stubHtmlBySlug) {
-    if (slugs.has(slug)) throw new Error(`removed listing stub collides with a public listing route: ${slug}`);
-    if (isReservedListingSlug(slug)) throw new Error(`removed listing stub uses a reserved route: ${slug}`);
-    if (!isValidListingSlug(slug)) throw new Error(`removed listing stub uses an invalid slug: ${slug}`);
-    if (typeof html !== "string" || html !== expectedStubHtml) throw new Error(`removed listing stub output mismatch for ${slug}`);
-    if (detailHtmlBySlug.has(slug)) throw new Error(`removed listing stub duplicates a detail output route: ${slug}`);
-  }
-  return { routeCount: slugs.size, stubCount: stubHtmlBySlug.size };
+  return { routeCount: slugs.size };
 }
 
 export function stageAndPromote(

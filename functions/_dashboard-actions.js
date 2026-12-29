@@ -994,7 +994,7 @@ export async function handleUpdatePublication(db, auth, data) {
       .prepare(
         `UPDATE franchise_site_publications
          SET publication_status = ?,
-             first_published_at = CASE WHEN (? = 'published' OR publication_status = 'published') AND first_published_at IS NULL THEN CURRENT_TIMESTAMP ELSE first_published_at END,
+             first_published_at = CASE WHEN ? = 'published' AND first_published_at IS NULL THEN CURRENT_TIMESTAMP ELSE first_published_at END,
              updated_at = CURRENT_TIMESTAMP
          WHERE franchise_id = ? AND site_id = ? AND publication_status IS ?
            AND NOT EXISTS (SELECT 1 FROM franchise_submission_reviews r WHERE r.franchise_id = ? AND r.status = 'pending' AND ? <> 'published')
@@ -1146,9 +1146,7 @@ export async function handleResolveListingReport(db, auth, data) {
     db
       .prepare(
         `UPDATE franchise_site_publications
-         SET publication_status = 'hidden',
-             first_published_at = COALESCE(first_published_at, CURRENT_TIMESTAMP),
-             updated_at = CURRENT_TIMESTAMP
+         SET publication_status = 'hidden', updated_at = CURRENT_TIMESTAMP
          WHERE id = ? AND site_id = ? AND franchise_id = ? AND publication_status IS ? AND slug IS ?
            AND ${adminActorPredicate("actor")}
            AND EXISTS (SELECT 1 FROM listing_reports r WHERE r.id = ? AND r.site_id = ? AND r.operation_token IS ? AND r.handled_at IS NOT NULL)`,

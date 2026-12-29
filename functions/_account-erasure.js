@@ -1337,7 +1337,6 @@ function writeStatements(db, plan, options, need) {
     statements.push(
       run(
         `UPDATE franchise_site_publications SET publication_status = 'hidden',
-             first_published_at = CASE WHEN publication_status = 'published' THEN COALESCE(first_published_at, CURRENT_TIMESTAMP) ELSE first_published_at END,
              updated_at = CURRENT_TIMESTAMP
          WHERE ${inList("id")} AND publication_status <> 'hidden'`,
         list(Object.values(plan.publications).flat().map((p) => p.id))

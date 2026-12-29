@@ -4,23 +4,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PUBLIC_LISTING_PREDICATE, RESERVED_LISTING_SLUGS } from '../src/lib/public-predicate.mjs';
-import { buildListingSql, buildRemovedListingSlugsSql, listingProjectionDigest } from '../src/lib/listing-build-projection.mjs';
-import {
-  renderRemovedListingPage,
-  resolveRemovedListingStubSlugs,
-} from '../src/lib/listing-removed-stub.mjs';
+import { buildListingSql, listingProjectionDigest } from '../src/lib/listing-build-projection.mjs';
+import { renderRemovedListingPage } from '../src/lib/listing-removed-stub.mjs';
 import { isValidListingSlug } from '../src/lib/listing-slug-rules.mjs';
 import {
   ORDINARY_D1_MAX_BYTES,
   PUBLIC_EXPORT_MAX_BYTES,
   PUBLIC_EXPORT_MAX_ROWS,
-  REMOVED_LISTING_SLUGS_MAX_ROWS,
   fetchD1QueryBounded,
   fetchPublicExportBounded,
-  fetchRemovedListingSlugsBounded,
   readStreamBytesBounded,
-  stagedRemovedListingSlugsPath,
 } from './d1-public-export.mjs';
+import { assertDeploymentFileBudget, inventoryDistribution, reconcilePublicPageHistory } from './public-page-history.mjs';
+import { artifactForRoute, parseArtifact, routeKey } from './page-address.mjs';
 
 const POLLER_SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT_DIR = path.resolve(POLLER_SCRIPT_DIR, '..');
@@ -536,7 +532,8 @@ async function releaseAttempt(env, cfg, attempt, message, nowIso, fetchImpl) {
   return { status: 'failed_retryable', attemptId: attempt.id };
 }
 
-// File names may hold spaces and accented letters (old uploads do); routes below stay strict.
+// File names may hold spaces and accented letters (old uploads do). Used for assets and version-1 receipts;
+// HTML paths of current receipts use page-address.
 function relativePathSafe(value, label, { allowRoot = false } = {}) {
   if (typeof value !== 'string' || value.length === 0 || value.length > 512 || hasControl(value) || value.includes('\\') || value.includes('?') || value.includes('#') || value.startsWith('/')) {
     throw new PollerError(`invalid ${label}`);
@@ -560,28 +557,14 @@ function relativePathSafe(value, label, { allowRoot = false } = {}) {
   return value;
 }
 
+// Route grammar only, as in v1 receipts; every HTML artifact path is round-tripped by parseArtifact.
 function normalizeRoute(value, label) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 512 || hasControl(value) || value.includes('\\') || value.includes('?') || value.includes('#') || !value.startsWith('/')) {
+  try {
+    routeKey(value, label);
+  } catch {
     throw new PollerError(`invalid ${label}`);
   }
-  const trailing = value.endsWith('/');
-  const inner = value.slice(1, trailing ? -1 : undefined);
-  if (inner === '') return '/';
-  const segments = inner.split('/');
-  for (const segment of segments) {
-    if (!segment || segment === '.' || segment === '..' || segment.length > 200 || !/^[A-Za-z0-9._~!$&'()*+,;=:@%-]+$/.test(segment)) {
-      throw new PollerError(`invalid ${label}`);
-    }
-    if (/%(?:2e|2f|5c)/i.test(segment)) throw new PollerError(`invalid ${label}`);
-  }
   return value;
-}
-
-function routeArtifactPath(route) {
-  if (route.endsWith('/')) return `${route.slice(1)}index.html`;
-  const raw = route.slice(1);
-  if (raw === '404.html' || raw.endsWith('.html')) return raw;
-  return `${raw}.html`;
 }
 
 function normalizeRoutes(value, label, { allowEmpty = false } = {}) {
@@ -629,17 +612,24 @@ function normalizeListingBindings(value, routes) {
   return bindings;
 }
 
-function normalizeManifestEntry(value) {
+function normalizeManifestEntry(value, { legacy }) {
   if (!exactKeys(value, ['path', 'sha256', 'size'])) throw new PollerError('invalid artifact manifest entry');
-  const filePath = relativePathSafe(value.path, 'artifact path');
+  let filePath;
+  try {
+    filePath = !legacy && /\.html?$/i.test(value.path)
+      ? parseArtifact(value.path, 'artifact path').path
+      : relativePathSafe(value.path, 'artifact path');
+  } catch (error) {
+    throw new PollerError(error instanceof Error ? error.message : 'invalid artifact path');
+  }
   if (typeof value.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.sha256)) throw new PollerError('invalid artifact digest');
   const size = requireInteger(value.size, 'artifact size', { max: MAX_FILE_BYTES });
   return { path: filePath, sha256: value.sha256, size };
 }
 
-function normalizeManifest(value) {
+function normalizeManifest(value, { legacy = false } = {}) {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_MANIFEST_FILES) throw new PollerError('invalid artifact manifest');
-  const manifest = value.map(normalizeManifestEntry);
+  const manifest = value.map((entry) => normalizeManifestEntry(entry, { legacy }));
   let previous = '';
   let total = 0;
   for (const entry of manifest) {
@@ -654,14 +644,14 @@ function normalizeManifest(value) {
 function bindRoutesAndManifest(routes, stubRoutes, removedRoutes, manifest) {
   const byPath = new Map(manifest.map((entry) => [entry.path, entry]));
   for (const route of routes) {
-    const artifact = routeArtifactPath(route);
+    const artifact = artifactForRoute(route);
     const entry = byPath.get(artifact);
     if (!entry || !/\.html?$/i.test(artifact)) throw new PollerError('declared route has no matching artifact');
     byPath.delete(artifact);
   }
   for (const route of stubRoutes) {
     if (routes.includes(route)) throw new PollerError('a route cannot be both present and a removed-listing stub');
-    const artifact = routeArtifactPath(route);
+    const artifact = artifactForRoute(route);
     const entry = byPath.get(artifact);
     if (!entry || !/\.html?$/i.test(artifact)) throw new PollerError('declared removed-listing stub has no matching artifact');
     if (entry.sha256 !== REMOVED_LISTING_STUB_SHA256 || entry.size !== REMOVED_LISTING_STUB_SIZE) {
@@ -671,14 +661,14 @@ function bindRoutesAndManifest(routes, stubRoutes, removedRoutes, manifest) {
   }
   for (const route of removedRoutes) {
     if (routes.includes(route) || stubRoutes.includes(route)) throw new PollerError('a route cannot be both present and removed');
-    const artifact = routeArtifactPath(route);
+    const artifact = artifactForRoute(route);
     if (byPath.has(artifact)) throw new PollerError('removed route artifact is still present');
     byPath.delete(artifact);
   }
   for (const entry of byPath.values()) {
     if (/\.html?$/i.test(entry.path)) throw new PollerError('artifact manifest contains an undeclared HTML page');
   }
-  if (!manifest.some((entry) => routeArtifactPath(routes[0]) === entry.path)) throw new PollerError('root artifact is missing');
+  if (!manifest.some((entry) => artifactForRoute(routes[0]) === entry.path)) throw new PollerError('root artifact is missing');
 }
 
 function canonicalReceiptBody(receipt) {
@@ -748,11 +738,13 @@ export function validateReceipt(receipt, expected, { template = false } = {}) {
       throw new PollerError('receipt template must not declare artifacts');
     }
     manifest = [];
-    const provisionalBytes = JSON.stringify(canonicalReceiptBody(receipt));
-    if (Buffer.byteLength(provisionalBytes) > MAX_RECEIPT_BYTES) throw new PollerError('receipt template is too large');
   } else {
-    manifest = normalizeManifest(receipt.artifact_manifest);
+    manifest = normalizeManifest(receipt.artifact_manifest, { legacy: schemaVersion === RECEIPT_VERSION_V1 });
     bindRoutesAndManifest(routes, stubRoutes, removedRoutes, manifest);
+  }
+  const receiptBytes = Buffer.byteLength(JSON.stringify({ ...canonicalReceiptBody(receipt), artifact_digest: receipt.artifact_digest }), 'utf8');
+  if (receiptBytes > MAX_RECEIPT_BYTES) {
+    throw new PollerError(template ? 'receipt template is too large' : 'receipt is too large');
   }
   const digest = computeReceiptDigest(receipt);
   if (receipt.artifact_digest !== digest) throw new PollerError('receipt digest does not match');
@@ -1336,22 +1328,20 @@ function routesForManifest(manifest) {
   const routes = [];
   for (const entry of manifest) {
     if (!entry.path.endsWith('.html')) continue;
-    routes.push(artifactRouteForFile(entry.path));
+    try {
+      routes.push(parseArtifact(entry.path, 'artifact path').route);
+    } catch (error) {
+      throw new PollerError(error instanceof Error ? error.message : 'invalid artifact path');
+    }
   }
   return routes;
 }
 
-
-function artifactRouteForFile(filePath) {
-  if (filePath === 'index.html') return '/';
-  if (filePath.endsWith('/index.html')) return `/${filePath.slice(0, -'index.html'.length)}`;
-  if (filePath === '404.html') return '/404.html';
-  if (filePath.endsWith('.html')) return `/${filePath.slice(0, -'.html'.length)}`;
-  return `/${filePath}`;
-}
-
-function listingRouteCandidates(slug) {
-  return [`peluang-usaha/${slug}.html`, `peluang-usaha/${slug}/index.html`];
+function listingRouteArtifacts(slug) {
+  return [
+    artifactForRoute(`/peluang-usaha/${slug}`),
+    artifactForRoute(`/peluang-usaha/${slug}/`),
+  ];
 }
 
 function decodeHtmlAttr(value) {
@@ -1466,67 +1456,12 @@ function assertExpectedExportMatchesD1(stagedRows, publicSlugs) {
   }
 }
 
-export async function prepareReceiptTemplate(env, distDir, options = {}) {
-  const cfg = validateConfiguration(env);
-  const now = parseNow(options);
-  const fetchImpl = fetchImplFromOptions(options);
-  const active = await readActiveAttempt(env, cfg, fetchImpl);
-  if (!receiptStatusAllowed(active)) throw new PollerError('no eligible publish attempt for receipt preparation');
-  assertAttemptBinding(cfg, active);
-  assertOptionAttemptId(options, active);
-  return prepareReceiptForAttempt(env, cfg, active, distDir, now, fetchImpl, options);
-}
-
-function readStagedRemovedListingSlugs(exportStagingFile) {
-  const target = stagedRemovedListingSlugsPath(exportStagingFile);
-  if (!fs.existsSync(target)) throw new PollerError('staged removed listing slugs file is missing');
-  let stat;
-  try {
-    stat = fs.lstatSync(target);
-  } catch {
-    throw new PollerError('staged removed listing slugs file is invalid');
-  }
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > ORDINARY_D1_MAX_BYTES) {
-    throw new PollerError('staged removed listing slugs file is invalid');
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(fs.readFileSync(target, 'utf8'));
-  } catch {
-    throw new PollerError('staged removed listing slugs file is invalid');
-  }
-  if (!Array.isArray(parsed) || parsed.length > REMOVED_LISTING_SLUGS_MAX_ROWS) {
-    throw new PollerError('staged removed listing slugs file is invalid');
-  }
-  const seen = new Set();
-  for (const slug of parsed) {
-    if (typeof slug !== 'string' || !isValidListingSlug(slug) || seen.has(slug)) {
-      throw new PollerError('staged removed listing slugs file is invalid');
-    }
-    seen.add(slug);
-  }
-  return parsed;
-}
-
-async function prepareReceiptForAttempt(env, cfg, active, distDir, now, fetchImpl, options = {}) {
-  const files = listDistributionFiles(distDir);
-  const fileSet = new Set(files);
-  const htmlFiles = files.filter((file) => /\.html$/i.test(file));
-
-  const exportResult = await fetchPublicExportBounded({
-    env,
-    sql: buildListingSql(cfg.siteId),
-    fetchImpl,
-    timeoutMs: requestTimeoutMs(env),
-    maxBytes: PUBLIC_EXPORT_MAX_BYTES,
-    maxRows: PUBLIC_EXPORT_MAX_ROWS,
-    errorFactory: (message) => new PollerError(message),
-  });
-  const publicRows = exportResult.rows;
-  if (publicRows.length > PUBLIC_EXPORT_MAX_ROWS) throw new PollerError('public listing set exceeds the verification bound');
+function parsePublicListingRows(rows, label = 'D1 public export rows') {
+  if (!Array.isArray(rows)) throw new PollerError(`${label} are invalid`);
+  if (rows.length > PUBLIC_EXPORT_MAX_ROWS) throw new PollerError('public listing set exceeds the verification bound');
   const publicSlugs = new Map();
   const publicIds = new Set();
-  for (const row of publicRows) {
+  for (const row of rows) {
     if (!isRecord(row) || typeof row.slug !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,199}$/.test(row.slug) || RESERVED_LISTING_SLUGS.includes(row.slug)) {
       throw new PollerError('D1 returned an invalid public listing slug');
     }
@@ -1543,28 +1478,277 @@ async function prepareReceiptForAttempt(env, cfg, active, distDir, now, fetchImp
     publicSlugs.set(row.slug, { id: row.id, digest });
     publicIds.add(row.id);
   }
+  return { publicSlugs, publicIds };
+}
 
-  let removedSlugInputs;
-  if (typeof options.exportStagingFile === 'string' && options.exportStagingFile) {
-    removedSlugInputs = readStagedRemovedListingSlugs(options.exportStagingFile);
-  } else {
-    const removedResult = await fetchRemovedListingSlugsBounded({
-      env,
-      sql: buildRemovedListingSlugsSql(cfg.siteId),
-      fetchImpl,
-      timeoutMs: requestTimeoutMs(env),
-      errorFactory: (message) => new PollerError(message),
-    });
-    removedSlugInputs = removedResult.slugs;
+const MANAGED_PAGE_KINDS = new Set(['directory', 'category-index', 'city-index', 'capital-index', 'detail', 'category', 'city', 'capital']);
+
+export function readStagedPublicExportRows(exportFile) {
+  if (typeof exportFile !== 'string' || !exportFile) throw new PollerError('staged public export file is missing');
+  const resolvedExport = path.resolve(exportFile);
+  if (!fs.existsSync(resolvedExport)) throw new PollerError('staged public export file is missing');
+  const exportStat = fs.lstatSync(resolvedExport);
+  if (!exportStat.isFile() || exportStat.isSymbolicLink() || exportStat.size > PUBLIC_EXPORT_MAX_BYTES) {
+    throw new PollerError('staged public export file is invalid');
   }
-  let stubSlugList;
   try {
-    stubSlugList = resolveRemovedListingStubSlugs(removedSlugInputs, publicSlugs.keys());
+    return JSON.parse(fs.readFileSync(resolvedExport, 'utf8'));
   } catch {
-    throw new PollerError('D1 returned invalid removed listing slugs');
+    throw new PollerError('staged public export file is invalid');
   }
-  const stubSlugs = new Set(stubSlugList);
-  const expectedStubBytes = REMOVED_LISTING_STUB_BYTES;
+}
+
+function parseExpectedManifest(manifest, publicSlugs) {
+  if (!isRecord(manifest) || manifest.schema_version !== 1 || !Array.isArray(manifest.routes)) {
+    throw new PollerError('independent render manifest is invalid');
+  }
+  if (manifest.row_count !== publicSlugs.size) {
+    throw new PollerError('independent render row count does not match public listing set');
+  }
+  const expectedDigestPairs = [...publicSlugs.entries()]
+    .map(([slug, info]) => ({ id: info.id, slug, digest: info.digest }))
+    .sort((a, b) => a.slug.localeCompare(b.slug) || a.id.localeCompare(b.id));
+  if (manifest.export_digest !== sha256(JSON.stringify(expectedDigestPairs))) {
+    throw new PollerError('independent render export digest does not match fresh D1 export');
+  }
+  const expectedByKey = new Map();
+  for (const entry of manifest.routes) {
+    if (!isRecord(entry) || typeof entry.artifact !== 'string' || typeof entry.route !== 'string' || typeof entry.kind !== 'string' || typeof entry.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(entry.sha256) || !Number.isSafeInteger(entry.size) || entry.size < 0) {
+      throw new PollerError('independent render manifest entry is invalid');
+    }
+    let address;
+    try {
+      address = parseArtifact(entry.artifact, 'independent render manifest artifact');
+    } catch {
+      throw new PollerError(`independent render manifest entry is invalid: ${entry.artifact}`);
+    }
+    if (address.route !== entry.route || address.kind !== entry.kind || !MANAGED_PAGE_KINDS.has(address.kind)) {
+      throw new PollerError(`independent render manifest entry is invalid: ${entry.artifact}`);
+    }
+    if (expectedByKey.has(address.key)) throw new PollerError(`independent render manifest contains duplicate page: ${entry.artifact}`);
+    if (address.kind === 'detail') {
+      const expectedInfo = typeof entry.slug === 'string' ? publicSlugs.get(entry.slug) : null;
+      if (!expectedInfo || entry.id !== expectedInfo.id || entry.content_digest !== expectedInfo.digest) {
+        throw new PollerError(`independent render entry mismatch for /peluang-usaha/${entry.slug}`);
+      }
+      const expectedKey = parseArtifact(artifactForRoute(`/peluang-usaha/${entry.slug}`), 'render detail route').key;
+      if (expectedKey !== address.key) throw new PollerError(`independent render entry mismatch for /peluang-usaha/${entry.slug}`);
+    }
+    expectedByKey.set(address.key, { entry, address });
+  }
+  for (const [slug, info] of publicSlugs) {
+    const key = parseArtifact(artifactForRoute(`/peluang-usaha/${slug}`), 'render detail route').key;
+    const found = expectedByKey.get(key);
+    if (!found || found.address.kind !== 'detail' || found.entry.slug !== slug || found.entry.id !== info.id || found.entry.content_digest !== info.digest) {
+      throw new PollerError(`independent render manifest is missing detail for /peluang-usaha/${slug}`);
+    }
+  }
+  for (const kind of ['directory', 'category-index', 'city-index', 'capital-index']) {
+    if (![...expectedByKey.values()].some(({ address }) => address.kind === kind)) {
+      throw new PollerError(`independent render manifest is missing ${kind} page`);
+    }
+  }
+  return { expectedByKey };
+}
+
+async function renderExpectedManifestForRows({ distDir, rows, publicSlugs, stagingParentDir, renderRootDir, renderExpected }) {
+  const stagingParent = typeof stagingParentDir === 'string' && stagingParentDir
+    ? path.resolve(stagingParentDir)
+    : path.dirname(path.resolve(distDir));
+  fs.mkdirSync(stagingParent, { recursive: true, mode: 0o700 });
+  const renderStageDir = fs.mkdtempSync(path.join(stagingParent, '.publish-render-check-'));
+  try {
+    const exportFile = path.join(renderStageDir, 'public-export.json');
+    fs.writeFileSync(exportFile, JSON.stringify(rows), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    const expectedDir = path.join(renderStageDir, 'expected');
+    const renderFn = typeof renderExpected === 'function' ? renderExpected : defaultRenderExpected;
+    const manifest = await renderFn(exportFile, expectedDir, renderRootDir || REPO_ROOT_DIR);
+    return parseExpectedManifest(manifest, publicSlugs);
+  } finally {
+    if (fs.existsSync(renderStageDir)) fs.rmSync(renderStageDir, { recursive: true, force: true });
+  }
+}
+
+export async function prepareProductionDistribution({
+  distDir,
+  rows,
+  cfg,
+  fetchImpl = fetch,
+  reserveReceiptFile = false,
+  env = null,
+  stagingParentDir,
+  renderRootDir,
+  renderExpected,
+  log = null,
+  timeoutMs,
+  errorFactory,
+} = {}) {
+  if (!isRecord(cfg) || typeof cfg.siteId !== 'string') throw new PollerError('production distribution configuration is missing');
+  const { publicSlugs } = parsePublicListingRows(rows, 'production public rows');
+  const { expectedByKey } = await renderExpectedManifestForRows({
+    distDir,
+    rows,
+    publicSlugs,
+    stagingParentDir,
+    renderRootDir,
+    renderExpected,
+  });
+  let inventory;
+  try {
+    inventory = inventoryDistribution(distDir, { label: 'current public HTML' });
+  } catch (error) {
+    throw new PollerError(error instanceof Error ? error.message : 'distribution inventory failed');
+  }
+  const actualManaged = new Map();
+  for (const item of inventory.htmlEntries) {
+    if (item.isStub || item.isTechnical) continue;
+    if (!MANAGED_PAGE_KINDS.has(item.address.kind)) continue;
+    if (actualManaged.has(item.address.key)) {
+      throw new PollerError(`built distribution contains duplicate managed pages for ${item.address.key}`);
+    }
+    actualManaged.set(item.address.key, item);
+  }
+  for (const [key, actual] of actualManaged) {
+    if (!expectedByKey.has(key)) {
+      if (actual.address.kind === 'detail') throw new PollerError(`distribution contains an undeclared listing page: ${actual.relative}`);
+      throw new PollerError(`distribution contains an unexpected ${actual.address.kind} page: ${actual.relative}`);
+    }
+  }
+  // Set equality and identity come before the byte comparison, so the error names what is wrong:
+  // a missing listing page, then the directory cards, then any other missing page.
+  for (const [key, { entry }] of expectedByKey) {
+    if (entry.kind === 'detail' && !actualManaged.has(key)) throw new PollerError(`D1 public listing route is missing from the built distribution: ${entry.route}`);
+  }
+  const directoryArtifact = [...expectedByKey]
+    .filter(([, { entry }]) => entry.kind === 'directory')
+    .map(([key]) => actualManaged.get(key))[0];
+  if (!directoryArtifact) throw new PollerError('directory page artifact is missing from the built distribution');
+  const directoryHtml = fs.readFileSync(directoryArtifact.absolute, 'utf8');
+  const cards = parseDirectoryCards(directoryHtml);
+  if (cards.length !== publicSlugs.size) throw new PollerError('directory card set does not match the public listing set');
+  const seenCardIds = new Set();
+  const seenCardSlugs = new Set();
+  for (const card of cards) {
+    if (!card.id || !card.slug || !card.digest) throw new PollerError('directory card is missing its identity or content digest');
+    if (seenCardIds.has(card.id) || seenCardSlugs.has(card.slug)) throw new PollerError('directory contains duplicate listing cards');
+    seenCardIds.add(card.id);
+    seenCardSlugs.add(card.slug);
+    const expected = publicSlugs.get(card.slug);
+    if (!expected || expected.id !== card.id) throw new PollerError(`directory card id/href pair does not match the public listing set for ${card.slug}`);
+    if (expected.digest !== card.digest) throw new PollerError(`directory card content digest does not match the current export for /peluang-usaha/${card.slug}`);
+    const expectedHref = `/peluang-usaha/${card.slug}`;
+    if (card.href !== expectedHref) throw new PollerError(`directory card primary link does not match for /peluang-usaha/${card.slug}`);
+  }
+  for (const [slug, expected] of publicSlugs) {
+    if (!seenCardIds.has(expected.id) || !seenCardSlugs.has(slug)) throw new PollerError(`directory card is missing for /peluang-usaha/${slug}`);
+  }
+  for (const [key, { entry }] of expectedByKey) {
+    if (actualManaged.has(key)) continue;
+    if (entry.kind.endsWith('-index')) throw new PollerError(`directory index artifact is missing from the built distribution: ${entry.route}`);
+    throw new PollerError(`expected ${entry.kind} page is missing from the built distribution: ${entry.route}`);
+  }
+  const detailArtifacts = new Map();
+  for (const [key, { entry }] of expectedByKey) {
+    if (entry.kind !== 'detail') continue;
+    const actual = actualManaged.get(key);
+    const expectedInfo = publicSlugs.get(entry.slug);
+    assertDetailBinding(fs.readFileSync(actual.absolute, 'utf8'), entry.slug, expectedInfo.id, expectedInfo.digest);
+    detailArtifacts.set(entry.slug, actual);
+  }
+  for (const [key, { entry }] of expectedByKey) {
+    const actual = actualManaged.get(key);
+    const builtBytes = normalizeAstroWrapper(fs.readFileSync(actual.absolute));
+    if (builtBytes.length !== entry.size || sha256(builtBytes) !== entry.sha256) {
+      throw new PollerError(`rendered HTML does not match independent render for ${entry.route || actual.relative}`);
+    }
+  }
+
+  const historyEnv = env || {
+    CLOUDFLARE_ACCOUNT_ID: cfg.accountId,
+    CLOUDFLARE_D1_DATABASE_ID: cfg.databaseId,
+    CLOUDFLARE_API_TOKEN: cfg.apiToken,
+  };
+  const historyTimeoutMs = timeoutMs === undefined ? requestTimeoutMs(historyEnv) : timeoutMs;
+  const historyErrorFactory = typeof errorFactory === 'function' ? errorFactory : (message) => new PollerError(message);
+  let pageHistory;
+  try {
+    pageHistory = await reconcilePublicPageHistory({
+      env: historyEnv,
+      siteId: cfg.siteId,
+      distDir,
+      inventory,
+      fetchImpl,
+      timeoutMs: historyTimeoutMs,
+      reserveReceiptFile,
+      errorFactory: historyErrorFactory,
+      log: typeof log === 'function' ? log : null,
+    });
+  } catch (error) {
+    if (error instanceof PollerError) throw error;
+    throw new PollerError(error instanceof Error ? error.message : 'page history reconciliation failed');
+  }
+  const publicRoutes = inventory.htmlEntries
+    .filter((item) => !item.isStub)
+    .map((item) => item.address.route)
+    .sort();
+  const publicKeys = new Set(inventory.htmlEntries.filter((item) => !item.isStub).map((item) => item.address.key));
+  const stubRoutes = [...pageHistory.stubRoutes].sort();
+  for (const route of stubRoutes) {
+    if (publicKeys.has(routeKey(route, 'stub route'))) throw new PollerError(`removed-listing stub route conflicts with a public route: ${route}`);
+    const artifact = artifactForRoute(route);
+    const absolute = path.join(path.resolve(distDir), ...artifact.split('/'));
+    if (!fs.existsSync(absolute)) throw new PollerError(`removed listing stub is missing from the built distribution: ${route}`);
+    const bytes = fs.readFileSync(absolute);
+    if (!bytes.equals(REMOVED_LISTING_STUB_BYTES)) throw new PollerError(`removed listing stub does not match the canonical stub: ${route}`);
+  }
+  const listingBindings = [...publicSlugs.entries()]
+    .map(([slug, info]) => {
+      const actual = detailArtifacts.get(slug);
+      if (!actual) throw new PollerError(`D1 public listing route is missing from the built distribution: /peluang-usaha/${slug}`);
+      return {
+        route: actual.address.route,
+        franchise_id: info.id,
+        content_digest: info.digest,
+      };
+    })
+    .sort((a, b) => (a.route < b.route ? -1 : a.route > b.route ? 1 : 0));
+  const capacity = { fileCount: pageHistory.fileCount, remainingFileCapacity: pageHistory.remainingFileCapacity };
+  return {
+    publicRoutes,
+    listingBindings,
+    stubRoutes,
+    capacity,
+    fileCount: capacity.fileCount,
+    remainingFileCapacity: capacity.remainingFileCapacity,
+    pageHistory,
+    inventory,
+  };
+}
+
+export async function prepareReceiptTemplate(env, distDir, options = {}) {
+  const cfg = validateConfiguration(env);
+  const now = parseNow(options);
+  const fetchImpl = fetchImplFromOptions(options);
+  const active = await readActiveAttempt(env, cfg, fetchImpl);
+  if (!receiptStatusAllowed(active)) throw new PollerError('no eligible publish attempt for receipt preparation');
+  assertAttemptBinding(cfg, active);
+  assertOptionAttemptId(options, active);
+  return prepareReceiptForAttempt(env, cfg, active, distDir, now, fetchImpl, options);
+}
+
+async function prepareReceiptForAttempt(env, cfg, active, distDir, now, fetchImpl, options = {}) {
+  const exportResult = await fetchPublicExportBounded({
+    env,
+    sql: buildListingSql(cfg.siteId),
+    fetchImpl,
+    timeoutMs: requestTimeoutMs(env),
+    maxBytes: PUBLIC_EXPORT_MAX_BYTES,
+    maxRows: PUBLIC_EXPORT_MAX_ROWS,
+    errorFactory: (message) => new PollerError(message),
+  });
+  const publicRows = exportResult.rows;
+  if (publicRows.length > PUBLIC_EXPORT_MAX_ROWS) throw new PollerError('public listing set exceeds the verification bound');
+  const { publicSlugs } = parsePublicListingRows(publicRows, 'D1 public export rows');
 
   const snapshotIds = active.requests.map((item) => item.id);
   if (snapshotIds.length === 0 || snapshotIds.length > MAX_SNAPSHOT_REQUESTS) throw new PollerError('publish attempt snapshot is empty or too large');
@@ -1643,158 +1827,39 @@ async function prepareReceiptForAttempt(env, cfg, active, distDir, now, fetchImp
   }
   for (const slug of publicSlugs.keys()) removedSlugs.delete(slug);
 
-  const routes = new Set();
-  const stubRoutes = new Set();
-  const slugArtifacts = new Map();
-  for (const slug of publicSlugs.keys()) {
-    const candidates = listingRouteCandidates(slug);
-    const present = candidates.filter((candidate) => fileSet.has(candidate));
-    if (present.length === 0) throw new PollerError(`D1 public listing route is missing from the built distribution: /peluang-usaha/${slug}`);
-    if (present.length > 1) throw new PollerError(`D1 public listing route has multiple artifacts: /peluang-usaha/${slug}`);
-    routes.add(artifactRouteForFile(present[0]));
-    slugArtifacts.set(slug, present[0]);
+  if (typeof options.exportStagingFile === 'string' && options.exportStagingFile) {
+    const stagedRows = readStagedPublicExportRows(options.exportStagingFile);
+    assertExpectedExportMatchesD1(stagedRows, publicSlugs);
   }
-  for (const slug of stubSlugs) {
-    const candidates = listingRouteCandidates(slug);
-    const present = candidates.filter((candidate) => fileSet.has(candidate));
-    if (present.length === 0) throw new PollerError(`removed listing stub is missing from the built distribution: /peluang-usaha/${slug}`);
-    if (present.length > 1) throw new PollerError(`removed listing stub has multiple artifacts: /peluang-usaha/${slug}`);
-    const stubBytes = fs.readFileSync(path.join(distDir, ...present[0].split('/')));
-    if (!stubBytes.equals(expectedStubBytes)) throw new PollerError(`removed listing route is still present in the built distribution: /peluang-usaha/${slug}`);
-    stubRoutes.add(artifactRouteForFile(present[0]));
-  }
-  const directoryArtifact = fileSet.has('peluang-usaha/index.html')
-    ? 'peluang-usaha/index.html'
-    : fileSet.has('peluang-usaha.html')
-      ? 'peluang-usaha.html'
-      : null;
-  if (publicSlugs.size > 0 && !directoryArtifact) throw new PollerError('directory page artifact is missing from the built distribution');
-  if (directoryArtifact) {
-    const directoryHtml = fs.readFileSync(path.join(distDir, ...directoryArtifact.split('/')), 'utf8');
-    const cards = parseDirectoryCards(directoryHtml);
-    if (cards.length !== publicSlugs.size) throw new PollerError('directory card set does not match the public listing set');
-    const seenCardIds = new Set();
-    const seenCardSlugs = new Set();
-    for (const card of cards) {
-      if (!card.id || !card.slug || !card.digest) throw new PollerError('directory card is missing its identity or content digest');
-      if (seenCardIds.has(card.id) || seenCardSlugs.has(card.slug)) throw new PollerError('directory contains duplicate listing cards');
-      seenCardIds.add(card.id);
-      seenCardSlugs.add(card.slug);
-      const expected = publicSlugs.get(card.slug);
-      if (!expected || expected.id !== card.id) throw new PollerError(`directory card id/href pair does not match the public listing set for ${card.slug}`);
-      if (expected.digest !== card.digest) throw new PollerError(`directory card content digest does not match the current export for /peluang-usaha/${card.slug}`);
-      const expectedHref = `/peluang-usaha/${card.slug}`;
-      if (card.href !== expectedHref) throw new PollerError(`directory card primary link does not match for /peluang-usaha/${card.slug}`);
-    }
-    for (const [slug, expected] of publicSlugs) {
-      if (!seenCardIds.has(expected.id) || !seenCardSlugs.has(slug)) throw new PollerError(`directory card is missing for /peluang-usaha/${slug}`);
-    }
-    for (const [slug, expected] of publicSlugs) {
-      const artifact = slugArtifacts.get(slug);
-      const detailHtml = fs.readFileSync(path.join(distDir, ...artifact.split('/')), 'utf8');
-      assertDetailBinding(detailHtml, slug, expected.id, expected.digest);
-    }
-  }
-  // Independent deterministic render check against the final post-copy, post-sitemap HTML.
-  // Skip only when there are zero public rows AND no directory artifact exists (minimal non-directory fixtures).
-  const shouldVerifyRender = options.skipRenderCheck !== true && (publicSlugs.size > 0 || Boolean(directoryArtifact));
-  if (shouldVerifyRender) {
-    const stagingParent = typeof options.stagingParentDir === 'string' && options.stagingParentDir
-      ? path.resolve(options.stagingParentDir)
-      : path.dirname(path.resolve(distDir));
-    fs.mkdirSync(stagingParent, { recursive: true, mode: 0o700 });
-    const renderStageDir = fs.mkdtempSync(path.join(stagingParent, '.publish-render-check-'));
-    try {
-      let exportFile;
-      if (typeof options.exportStagingFile === 'string' && options.exportStagingFile) {
-        const resolvedExport = path.resolve(options.exportStagingFile);
-        if (!fs.existsSync(resolvedExport)) throw new PollerError('staged public export file is missing');
-        const exportStat = fs.lstatSync(resolvedExport);
-        if (!exportStat.isFile() || exportStat.isSymbolicLink() || exportStat.size > PUBLIC_EXPORT_MAX_BYTES) {
-          throw new PollerError('staged public export file is invalid');
-        }
-        const stagedRows = JSON.parse(fs.readFileSync(resolvedExport, 'utf8'));
-        assertExpectedExportMatchesD1(stagedRows, publicSlugs);
-        exportFile = resolvedExport;
-      } else {
-        exportFile = path.join(renderStageDir, 'public-export.json');
-        fs.writeFileSync(exportFile, JSON.stringify(publicRows), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-      }
-      const expectedDir = path.join(renderStageDir, 'expected');
-      const renderFn = typeof options.renderExpected === 'function' ? options.renderExpected : defaultRenderExpected;
-      const expectedManifest = await renderFn(exportFile, expectedDir, options.renderRootDir || REPO_ROOT_DIR);
-      if (!isRecord(expectedManifest) || expectedManifest.schema_version !== 1 || !Array.isArray(expectedManifest.routes)) {
-        throw new PollerError('independent render manifest is invalid');
-      }
-      if (expectedManifest.row_count !== publicSlugs.size) {
-        throw new PollerError('independent render row count does not match public listing set');
-      }
-      const expectedDigestPairs = [...publicSlugs.entries()]
-        .map(([slug, info]) => ({ id: info.id, slug, digest: info.digest }))
-        .sort((a, b) => a.slug.localeCompare(b.slug) || a.id.localeCompare(b.id));
-      if (expectedManifest.export_digest !== sha256(JSON.stringify(expectedDigestPairs))) {
-        throw new PollerError('independent render export digest does not match fresh D1 export');
-      }
-      for (const entry of expectedManifest.routes) {
-        if (!isRecord(entry) || typeof entry.artifact !== 'string' || typeof entry.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
-          throw new PollerError('independent render manifest entry is invalid');
-        }
-        let targetArtifact = entry.artifact;
-        if (entry.kind === 'directory' && directoryArtifact) {
-          targetArtifact = directoryArtifact;
-        } else if (entry.kind === 'detail' && typeof entry.slug === 'string' && slugArtifacts.has(entry.slug)) {
-          const expectedInfo = publicSlugs.get(entry.slug);
-          if (!expectedInfo || entry.id !== expectedInfo.id || entry.content_digest !== expectedInfo.digest) {
-            throw new PollerError(`independent render entry mismatch for /peluang-usaha/${entry.slug}`);
-          }
-          targetArtifact = slugArtifacts.get(entry.slug);
-        }
-        if (!fileSet.has(targetArtifact)) {
-          throw new PollerError(`built artifact missing for rendered route ${entry.route || targetArtifact}`);
-        }
-        const builtBytes = normalizeAstroWrapper(fs.readFileSync(path.join(distDir, ...targetArtifact.split('/'))));
-        const builtDigest = sha256(builtBytes);
-        if (builtBytes.length !== entry.size || builtDigest !== entry.sha256) {
-          throw new PollerError(`rendered HTML does not match independent render for ${entry.route || targetArtifact}`);
-        }
-      }
-    } finally {
-      if (fs.existsSync(renderStageDir)) fs.rmSync(renderStageDir, { recursive: true, force: true });
-    }
-  }
+  const production = await prepareProductionDistribution({
+    distDir,
+    rows: publicRows,
+    cfg,
+    env,
+    fetchImpl,
+    reserveReceiptFile: true,
+    stagingParentDir: options.stagingParentDir,
+    renderRootDir: options.renderRootDir,
+    renderExpected: options.renderExpected,
+    log: typeof options.log === 'function' ? options.log : null,
+    timeoutMs: requestTimeoutMs(env),
+    errorFactory: (message) => new PollerError(message),
+  });
+  const sortedRoutes = [...production.publicRoutes].sort();
+  const sortedStubRoutes = [...production.stubRoutes].sort();
+  if (sortedRoutes.length === 0) throw new PollerError('distribution has no routes to publish');
+  const publicKeys = new Set(sortedRoutes.map((route) => routeKey(route, 'public route')));
+  const stubKeys = new Set([
+    ...sortedStubRoutes.map((route) => routeKey(route, 'stub route')),
+    ...production.inventory.existingStubs.map((stubPath) => parseArtifact(stubPath, 'stub path').key),
+  ]);
   const removedRoutes = new Set();
   for (const slug of removedSlugs) {
-    if (stubSlugs.has(slug)) continue;
-    for (const candidate of listingRouteCandidates(slug)) {
-      if (fileSet.has(candidate)) throw new PollerError(`removed listing route is still present in the built distribution: /peluang-usaha/${slug}`);
-    }
-    for (const candidate of listingRouteCandidates(slug)) removedRoutes.add(artifactRouteForFile(candidate));
+    const addresses = listingRouteArtifacts(slug).map((artifact) => parseArtifact(artifact, 'removed listing path'));
+    if (addresses.some((address) => publicKeys.has(address.key) || stubKeys.has(address.key))) continue;
+    for (const address of addresses) removedRoutes.add(address.route);
   }
-  for (const file of htmlFiles) {
-    if (file.startsWith('peluang-usaha/')) {
-      const flat = /^peluang-usaha\/([^/]+)\.html$/.exec(file);
-      const index = /^peluang-usaha\/([^/]+)\/index\.html$/.exec(file);
-      const slug = flat ? flat[1] : index ? index[1] : null;
-      if (slug && !RESERVED_LISTING_SLUGS.includes(slug) && !publicSlugs.has(slug) && !stubSlugs.has(slug)) {
-        throw new PollerError(`distribution contains an undeclared listing page: ${file}`);
-      }
-    }
-    const route = artifactRouteForFile(file);
-    if (removedRoutes.has(route)) throw new PollerError('removed route is still present in the built distribution');
-    if (stubRoutes.has(route)) continue;
-    routes.add(route);
-  }
-  const sortedRoutes = [...routes].sort();
-  const sortedStubRoutes = [...stubRoutes].sort();
   const sortedRemoved = [...removedRoutes].sort();
-  if (sortedRoutes.length === 0) throw new PollerError('distribution has no routes to publish');
-  const listingBindings = [...publicSlugs.entries()]
-    .map(([slug, info]) => ({
-      route: artifactRouteForFile(slugArtifacts.get(slug)),
-      franchise_id: info.id,
-      content_digest: info.digest,
-    }))
-    .sort((a, b) => a.route.localeCompare(b.route));
   const body = {
     schema_version: RECEIPT_VERSION,
     attempt_id: active.id,
@@ -1805,7 +1870,7 @@ async function prepareReceiptForAttempt(env, cfg, active, distDir, now, fetchImp
     source_revision: cfg.sourceRevision,
     generated_at: now.iso,
     routes: sortedRoutes,
-    listing_bindings: listingBindings,
+    listing_bindings: production.listingBindings,
     stub_routes: sortedStubRoutes,
     removed_routes: sortedRemoved,
     artifact_manifest: [],
@@ -1820,7 +1885,7 @@ async function prepareReceiptForAttempt(env, cfg, active, distDir, now, fetchImp
   } finally {
     if (fs.existsSync(temporary)) fs.rmSync(temporary, { force: true });
   }
-  return { prepared: true, attemptId: active.id, routes: sortedRoutes.length, stubRoutes: sortedStubRoutes.length, removedRoutes: sortedRemoved.length, digest: template.artifact_digest };
+  return { prepared: true, attemptId: active.id, routes: sortedRoutes.length, stubRoutes: sortedStubRoutes.length, removedRoutes: sortedRemoved.length, digest: template.artifact_digest, pageHistory: production.capacity };
 }
 
 export async function sealDistribution(env, distDir, options = {}) {
@@ -1834,6 +1899,11 @@ export async function sealDistribution(env, distDir, options = {}) {
 }
 
 function sealDistributionForAttempt(cfg, active, distDir) {
+  try {
+    assertDeploymentFileBudget(distDir, [], { maxFiles: MAX_MANIFEST_FILES });
+  } catch (error) {
+    throw new PollerError(error instanceof Error ? error.message : 'deployment file budget check failed');
+  }
   const files = listDistributionFiles(distDir);
   const manifest = buildManifest(distDir, files);
   const actualRoutes = routesForManifest(manifest);
@@ -1846,7 +1916,7 @@ function sealDistributionForAttempt(cfg, active, distDir) {
   if (template.artifact_manifest.length !== 0) throw new PollerError('distribution receipt template must not declare artifacts before sealing');
   const provisional = validateReceipt(template, expectedFromAttempt(active, cfg), { template: true });
   if (provisional.manifest.length !== 0) throw new PollerError('distribution receipt template must be empty');
-  const declaredRouteFiles = new Set([...provisional.routes, ...provisional.stubRoutes, ...actualRoutes].map(routeArtifactPath));
+  const declaredRouteFiles = new Set([...provisional.routes, ...provisional.stubRoutes, ...actualRoutes].map((route) => artifactForRoute(route)));
   for (const route of actualRoutes) {
     if (!provisional.routes.includes(route) && !provisional.stubRoutes.includes(route) && route !== '/404.html') {
       throw new PollerError(`distribution contains an undeclared page route: ${route}`);
@@ -1859,22 +1929,22 @@ function sealDistributionForAttempt(cfg, active, distDir) {
     }
   }
   for (const route of routes) {
-    if (!manifest.some((entry) => entry.path === routeArtifactPath(route))) {
+    if (!manifest.some((entry) => entry.path === artifactForRoute(route))) {
       throw new PollerError('declared distribution route is missing from built files');
     }
   }
   for (const route of provisional.stubRoutes) {
-    if (!manifest.some((entry) => entry.path === routeArtifactPath(route))) {
+    if (!manifest.some((entry) => entry.path === artifactForRoute(route))) {
       throw new PollerError('declared removed-listing stub is missing from built files');
     }
   }
   for (const route of provisional.removedRoutes) {
-    if (manifest.some((entry) => entry.path === routeArtifactPath(route))) {
+    if (manifest.some((entry) => entry.path === artifactForRoute(route))) {
       throw new PollerError('removed route is still present in the built distribution');
     }
   }
   const declaredArtifacts = new Set(declaredRouteFiles);
-  for (const route of [...routes, ...provisional.stubRoutes]) declaredArtifacts.add(routeArtifactPath(route));
+  for (const route of [...routes, ...provisional.stubRoutes]) declaredArtifacts.add(artifactForRoute(route));
   for (const entry of manifest) {
     if (/\.html?$/i.test(entry.path) && !declaredArtifacts.has(entry.path) && !(entry.path === '404.html')) {
       throw new PollerError('distribution contains an undeclared HTML artifact');
@@ -1926,15 +1996,15 @@ export async function verifyBuiltReceipt(env, distDir, options = {}) {
     }
   }
   for (const route of normalized.routes) {
-    const artifact = routeArtifactPath(route);
+    const artifact = artifactForRoute(route);
     if (!files.includes(artifact)) throw new PollerError('route artifact is missing from distribution');
   }
   for (const route of normalized.stubRoutes) {
-    const artifact = routeArtifactPath(route);
+    const artifact = artifactForRoute(route);
     if (!files.includes(artifact)) throw new PollerError('removed-listing stub artifact is missing from distribution');
   }
   for (const route of normalized.removedRoutes) {
-    if (files.includes(routeArtifactPath(route))) throw new PollerError('removed route remains in distribution');
+    if (files.includes(artifactForRoute(route))) throw new PollerError('removed route remains in distribution');
   }
   return { valid: true, attemptId: active.id, routes: normalized.routes.length, stubRoutes: normalized.stubRoutes.length, files: files.length, digest: normalized.digest };
 }
@@ -1991,11 +2061,12 @@ export async function markFailed(env, fetchImpl = fetch, message = '', options =
   return { released: true, attemptId: active.id, status: 'failed_retryable' };
 }
 
-const HOST_PRODUCTION = {
+// The one fixed production identity: host builds export and record page history with exactly this.
+export const HOST_PRODUCTION = Object.freeze({
   repository: 'cfpages-syamsulalam-net/Franchisee.id',
   ...REPOS['cfpages-syamsulalam-net/Franchisee.id'],
   targetRef: 'main',
-};
+});
 
 // Cloudflare Pages sets CF_PAGES, CF_PAGES_BRANCH, CF_PAGES_COMMIT_SHA and CF_PAGES_URL, but no project name.
 function otherPagesProject(env) {
@@ -2011,7 +2082,7 @@ function hostIdentity(env) {
   return commit;
 }
 
-function hostD1Env(env) {
+export function hostD1Env(env) {
   if (typeof env.CLOUDFLARE_API_TOKEN !== 'string' || env.CLOUDFLARE_API_TOKEN.length < 8 || env.CLOUDFLARE_API_TOKEN.length > 4096 || hasControl(env.CLOUDFLARE_API_TOKEN) || /\s/.test(env.CLOUDFLARE_API_TOKEN)) {
     throw new PollerError('Cloudflare API token is missing or malformed');
   }

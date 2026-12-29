@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { buildListingSql, listingProjectionDigest } from '../src/lib/listing-build-projection.mjs';
 import { renderRemovedListingPage } from '../src/lib/listing-removed-stub.mjs';
-import { stagedRemovedListingSlugsPath } from './d1-public-export.mjs';
+import { runHostPublishBuild } from './host-publish-build.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -32,6 +32,17 @@ function renderFixturePages(targetDir, rows) {
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
+}
+
+function collectFiles(dir, prefix = '') {
+  const out = {};
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const absolute = path.join(dir, entry.name);
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) Object.assign(out, collectFiles(absolute, rel));
+    else if (entry.isFile()) out[rel] = fs.readFileSync(absolute, 'utf8');
+  }
+  return out;
 }
 const {
   PollerError,
@@ -94,6 +105,13 @@ const siblingConfig = {
   SITE_ID: 'site_franchisor_id',
   PAGES_PROJECT_NAME: 'franchisor-id',
 };
+const hostEnv = {
+  CF_PAGES: '1',
+  CF_PAGES_PROJECT_NAME: 'franchisee-id',
+  CF_PAGES_BRANCH: 'main',
+  CF_PAGES_COMMIT_SHA: revision,
+  CLOUDFLARE_API_TOKEN: 'opaque-token',
+};
 
 const DEFAULT_SITES = [
   ['site_franchisee_id', 'franchisee.id', 'Franchisee.id', 'franchisee'],
@@ -155,7 +173,10 @@ function tableShape(db, table) {
 }
 
 function createDb() {
-  return createBaselineDb();
+  const db = createBaselineDb();
+  const insert = db.prepare('INSERT OR IGNORE INTO site_page_history (site_id, paths) VALUES (?, ?)');
+  for (const siteId of ['site_franchisee_id', 'site_franchisor_id']) insert.run(siteId, JSON.stringify(['peluang-usaha/index.html']));
+  return db;
 }
 
 function seedState(db, overrides = {}, config = base) {
@@ -244,14 +265,12 @@ function makeFetch(db, holder = {}) {
       let rows = [];
       let changes = 0;
       try {
-        const select = /^\s*(select|with)\b/i.test(body.sql);
+        const select = /^\s*(select|with)\b/i.test(body.sql) || /\bRETURNING\b/i.test(body.sql);
         const stmt = db.prepare(body.sql);
+        const before = Number(db.prepare('SELECT total_changes() AS n').get().n);
         if (select) rows = stmt.all(...(body.params || []));
-        else {
-          const before = Number(db.prepare('SELECT total_changes() AS n').get().n);
-          stmt.run(...(body.params || []));
-          changes = Number(db.prepare('SELECT total_changes() AS n').get().n) - before;
-        }
+        else stmt.run(...(body.params || []));
+        changes = Number(db.prepare('SELECT total_changes() AS n').get().n) - before;
       } catch (error) {
         if (state.d1Mode === 'throw') throw new Error('network');
         return new Response(JSON.stringify({ success: false, errors: [{ message: error.message }], result: [] }), { status: 400 });
@@ -340,6 +359,45 @@ function makeV1Receipt(attempt, overrides = {}) {
     ...overrides,
   };
   return { ...body, artifact_digest: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
+}
+
+function makeOversizedReceipt() {
+  const targetBodyBytes = 4_999_999;
+  const routes = Array.from({ length: 15800 }, (_, index) => `/r${String(index).padStart(6, '0')}/${'a'.repeat(150)}/${'b'.repeat(150)}`);
+  const makeBody = () => ({
+    schema_version: 2,
+    attempt_id: 'pub_size000000',
+    site_id: base.SITE_ID,
+    mode: 'cloudflare_deploy_hook',
+    target_ref: 'main',
+    snapshot_digest: 'a'.repeat(64),
+    source_revision: revision,
+    generated_at: '2026-01-02T00:00:00.000Z',
+    routes,
+    listing_bindings: [],
+    stub_routes: [],
+    removed_routes: [],
+    artifact_manifest: [],
+  });
+  let body = makeBody();
+  let bodyLength = Buffer.byteLength(JSON.stringify(body), 'utf8');
+  if (bodyLength > targetBodyBytes) throw new Error(`oversized fixture base too large: ${bodyLength}`);
+  let delta = targetBodyBytes - bodyLength;
+  for (let index = routes.length - 1; index >= 0 && delta > 0; index -= 1) {
+    const segments = routes[index].split('/');
+    const last = segments[segments.length - 1];
+    const room = Math.min(50, 200 - last.length, 512 - routes[index].length);
+    const take = Math.min(delta, room);
+    if (take <= 0) continue;
+    segments[segments.length - 1] = `${last}${'c'.repeat(take)}`;
+    routes[index] = segments.join('/');
+    delta -= take;
+  }
+  if (delta !== 0) throw new Error('could not tune oversized receipt fixture');
+  body = makeBody();
+  bodyLength = Buffer.byteLength(JSON.stringify(body), 'utf8');
+  const receipt = { ...body, artifact_digest: computeReceiptDigest(body) };
+  return { receipt, bodyLength, fullLength: Buffer.byteLength(JSON.stringify(receipt), 'utf8') };
 }
 
 function getAttempt(db) {
@@ -700,7 +758,17 @@ await test('v1 receipts stay finalizable with their original digest and malforme
   assert.doesNotThrow(() => validateReceipt(v1, expected));
   assert.throws(() => validateReceipt({ ...v1, stub_routes: [] }, expected), PollerError);
   assert.throws(() => validateReceipt({ ...v1, artifact_digest: 'f'.repeat(64) }, expected), PollerError);
-  made.state.receipt = v1;
+  // A version-1 receipt may name a file that current receipts refuse, and must still finalize.
+  const page = (file) => ({ path: file, sha256: createHash('sha256').update(builtHtml).digest('hex'), size: Buffer.byteLength(builtHtml) });
+  const reserved = {
+    routes: ['/peluang-usaha/', '/peluang-usaha/kategori'],
+    artifact_manifest: [page('peluang-usaha/index.html'), page('peluang-usaha/kategori.html')],
+  };
+  const v1Reserved = makeV1Receipt(attempt, reserved);
+  assert.doesNotThrow(() => validateReceipt(v1Reserved, expected));
+  assert.throws(() => validateReceipt(makeReceipt(attempt, reserved), expected), /reserved listing slug/);
+  made.state.receipt = v1Reserved;
+  made.state.files['peluang-usaha/kategori.html'] = builtHtml;
   const finalized = await finalizeAttempt(base, made.fetch, { now: '2026-01-02T10:00:30.000Z', attemptId: attempt.id });
   assert.equal(finalized.verified, true);
   assert.equal(getAttempt(db).status, 'verified');
@@ -918,7 +986,12 @@ await test('direct deploy works without hook config, reserves before build, vali
       assert.equal(prepared.removedRoutes, 0);
       const sealed = await sealDistribution(directConfig, dir2, { fetchImpl: madeNoTemplate.fetch, now: '2026-01-02T10:00:02.000Z' });
       assert.equal(sealed.sealed, true);
-      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir2, 'publish-receipt.json'), 'utf8')).routes, ['/peluang-usaha/']);
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir2, 'publish-receipt.json'), 'utf8')).routes, [
+        '/peluang-usaha/',
+        '/peluang-usaha/kategori/',
+        '/peluang-usaha/kota/',
+        '/peluang-usaha/modal/',
+      ]);
     } finally {
       fs.rmSync(dir2, { recursive: true, force: true });
     }
@@ -997,7 +1070,7 @@ await test('prepare-receipt derives expected and removed routes from D1 and the 
   try {
     renderFixturePages(staleDir, projectedRows);
     fs.writeFileSync(path.join(staleDir, 'peluang-usaha', 'gone-brand.html'), detailFixture('gone-brand'));
-    await assert.rejects(() => prepareReceiptTemplate(directConfig, staleDir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z' }), /removed listing route is still present/);
+    await assert.rejects(() => prepareReceiptTemplate(directConfig, staleDir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z' }), /undeclared listing page|removed listing route is still present/);
   } finally {
     fs.rmSync(staleDir, { recursive: true, force: true });
   }
@@ -1013,6 +1086,7 @@ await test('prepare-receipt requires an exact noindex stub for each previously p
   db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-public', 'f-public', ?, 'public-brand', 'published', '2026-01-01 00:00:00')").run(base.SITE_ID);
   db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-gone', 'f-gone', ?, 'gone-brand', 'hidden', '2026-01-01 00:00:00')").run(base.SITE_ID);
   db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-draft', 'f-draft', ?, 'draft-brand', 'draft', NULL)").run(base.SITE_ID);
+  db.prepare("UPDATE site_page_history SET paths = ? WHERE site_id = ?").run(JSON.stringify(['peluang-usaha/gone-brand.html']), base.SITE_ID);
   seedRequest(db, { id: 'req-gone', franchise_id: 'f-gone', created_at: '2026-01-01T00:00:01.000Z' });
   const directConfig = { ...base, DEPLOY_HOOK_URL: '' };
   const made = makeFetch(db);
@@ -1023,17 +1097,16 @@ await test('prepare-receipt requires an exact noindex stub for each previously p
   try {
     renderFixturePages(dir, projectedRows);
     const stubPath = path.join(dir, 'peluang-usaha', 'gone-brand.html');
-    await assert.rejects(() => prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z' }), /removed listing stub is missing/);
-    fs.writeFileSync(stubPath, '<!doctype html><!-- astro-generated:d1-franchisee.id:v1 slug=gone-brand franchise_id=f-gone content_digest=stale --><title>Gone Brand</title>', 'utf8');
-    await assert.rejects(() => prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z' }), /removed listing route is still present/);
-    fs.writeFileSync(stubPath, renderRemovedListingPage(), 'utf8');
     const prepared = await prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
     assert.equal(prepared.prepared, true);
     assert.equal(prepared.stubRoutes, 1);
+    assert.ok(fs.readFileSync(stubPath).equals(Buffer.from(renderRemovedListingPage(), 'utf8')), 'history stub writer creates the exact canonical stub');
     const template = JSON.parse(fs.readFileSync(path.join(dir, 'publish-receipt.json'), 'utf8'));
     assert.equal(template.schema_version, 2);
     assert.deepEqual(template.stub_routes, ['/peluang-usaha/gone-brand']);
-    assert.deepEqual(template.routes, ['/peluang-usaha/', '/peluang-usaha/public-brand']);
+    assert(template.routes.includes('/peluang-usaha/'));
+    assert(template.routes.includes('/peluang-usaha/public-brand'));
+    assert(!template.routes.includes('/peluang-usaha/gone-brand'));
     assert.deepEqual(template.removed_routes, []);
     assert.equal(template.listing_bindings.length, 1);
     assert.equal(template.listing_bindings[0].route, '/peluang-usaha/public-brand');
@@ -1050,11 +1123,7 @@ await test('prepare-receipt requires an exact noindex stub for each previously p
     assert.equal(verified.valid, true);
     assert.equal(verified.stubRoutes, 1);
     const sealedReceipt = JSON.parse(fs.readFileSync(path.join(dir, 'publish-receipt.json'), 'utf8'));
-    const distFiles = {};
-    for (const name of fs.readdirSync(path.join(dir, 'peluang-usaha'))) {
-      const absolute = path.join(dir, 'peluang-usaha', name);
-      if (fs.statSync(absolute).isFile()) distFiles[`peluang-usaha/${name}`] = fs.readFileSync(absolute, 'utf8');
-    }
+    const distFiles = collectFiles(dir);
     made.state.receipt = sealedReceipt;
     made.state.files = distFiles;
     await dispatchDirect(directConfig, made.fetch, { distDir: dir, attemptId: started.attempt_id, now: '2026-01-02T10:00:03.000Z' });
@@ -1093,11 +1162,7 @@ await test('v2 receipts bind the public listing id and content digest and reject
     assert.equal(template.listing_bindings[0].content_digest, listingProjectionDigest(projectedRows[0]));
     await sealDistribution(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
     const sealedReceipt = JSON.parse(fs.readFileSync(path.join(dir, 'publish-receipt.json'), 'utf8'));
-    const distFiles = {};
-    for (const name of fs.readdirSync(path.join(dir, 'peluang-usaha'))) {
-      const absolute = path.join(dir, 'peluang-usaha', name);
-      if (fs.statSync(absolute).isFile()) distFiles[`peluang-usaha/${name}`] = fs.readFileSync(absolute, 'utf8');
-    }
+    const distFiles = collectFiles(dir);
     const genuinePage = distFiles['peluang-usaha/public-brand.html'];
     made.state.receipt = sealedReceipt;
     made.state.files = distFiles;
@@ -1142,28 +1207,24 @@ await test('a newly public listing keeps its slug when an old removal request re
   }
 });
 
-await test('prepare-receipt reuses staged removed slugs and rejects a missing or invalid staged file', async () => {
+await test('prepare-receipt runs one page-history statement and no removed-slug query', async () => {
   const db = createDb();
   seedState(db, { publish_mode: 'github_direct_deploy' });
   db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-public', 'Public Brand', 'public-brand', 'free', 'free', 'FRANCHISOR')").run();
   db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-public', 'f-public', ?, 'public-brand', 'published', '2026-01-01 00:00:00')").run(base.SITE_ID);
-  db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-gone', 'Gone Brand', 'gone-brand', 'free', 'free', 'FRANCHISOR')").run();
-  db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-gone', 'f-gone', ?, 'gone-brand', 'hidden', '2026-01-01 00:00:00')").run(base.SITE_ID);
-  seedRequest(db, { id: 'req-gone', franchise_id: 'f-gone', created_at: '2026-01-01T00:00:01.000Z' });
+  db.prepare("UPDATE site_page_history SET paths = ? WHERE site_id = ?").run(JSON.stringify(['peluang-usaha/gone-brand.html']), base.SITE_ID);
+  seedRequest(db, { id: 'req-public', franchise_id: 'f-public', created_at: '2026-01-01T00:00:01.000Z' });
   const directConfig = { ...base, DEPLOY_HOOK_URL: '' };
   const made = makeFetch(db);
   const started = await run(directConfig, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
   await reserveAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: started.attempt_id });
   const projectedRows = db.prepare(buildListingSql(base.SITE_ID)).all();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-staged-removed-'));
-  const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-staged-export-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-history-'));
+  const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-export-stage-'));
   try {
     renderFixturePages(dir, projectedRows);
-    fs.writeFileSync(path.join(dir, 'peluang-usaha', 'gone-brand.html'), renderRemovedListingPage(), 'utf8');
     const exportFile = path.join(stageDir, 'public-export.json');
     fs.writeFileSync(exportFile, JSON.stringify(projectedRows), 'utf8');
-    const removedFile = stagedRemovedListingSlugsPath(exportFile);
-    fs.writeFileSync(removedFile, JSON.stringify(['gone-brand']), 'utf8');
     made.state.statements.length = 0;
     const prepared = await prepareReceiptTemplate(directConfig, dir, {
       fetchImpl: made.fetch,
@@ -1173,21 +1234,9 @@ await test('prepare-receipt reuses staged removed slugs and rejects a missing or
     });
     assert.equal(prepared.prepared, true);
     assert.equal(prepared.stubRoutes, 1);
-    assert(!made.state.statements.some((sql) => /p\.first_published_at IS NOT NULL/.test(sql)), 'staged removed slugs must not be queried from D1 again');
-    fs.rmSync(removedFile);
-    await assert.rejects(() => prepareReceiptTemplate(directConfig, dir, {
-      fetchImpl: made.fetch,
-      now: '2026-01-02T10:00:03.000Z',
-      attemptId: started.attempt_id,
-      exportStagingFile: exportFile,
-    }), /staged removed listing slugs file is missing/);
-    fs.writeFileSync(removedFile, JSON.stringify(['kategori']), 'utf8');
-    await assert.rejects(() => prepareReceiptTemplate(directConfig, dir, {
-      fetchImpl: made.fetch,
-      now: '2026-01-02T10:00:04.000Z',
-      attemptId: started.attempt_id,
-      exportStagingFile: exportFile,
-    }), /staged removed listing slugs file is invalid/);
+    assert.ok(fs.readFileSync(path.join(dir, 'peluang-usaha', 'gone-brand.html')).equals(Buffer.from(renderRemovedListingPage(), 'utf8')));
+    assert.equal(made.state.statements.filter((sql) => /UPDATE site_page_history/.test(sql)).length, 1, 'one page-history statement');
+    assert(!made.state.statements.some((sql) => /p\.first_published_at IS NOT NULL/.test(sql)), 'no removed-slug query');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(stageDir, { recursive: true, force: true });
@@ -1243,6 +1292,296 @@ await test('receipt validation accepts a 200-character listing slug with the htm
   assert.throws(() => validateReceipt(invalidReceipt, expected), PollerError);
 });
 
+await test('A9 kopi-susu, kopi_susu and a 200-character slug prepare, seal and finalize with ordinal bindings', async () => {
+  const db = createDb();
+  seedState(db, { publish_mode: 'github_direct_deploy' });
+  const longSlug = 'a'.repeat(200);
+  const rowsToSeed = [
+    ['f-susu-dash', 'Kopi Susu Dash', 'kopi-susu'],
+    ['f-susu-under', 'Kopi Susu Under', 'kopi_susu'],
+    ['f-long', 'Long Slug', longSlug],
+  ];
+  for (const [id, brand, slug] of rowsToSeed) {
+    db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES (?, ?, ?, 'free', 'free', 'FRANCHISOR')").run(id, brand, slug);
+    db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES (?, ?, ?, ?, 'published', '2026-01-01 00:00:00')").run(`pub-${id}`, id, base.SITE_ID, slug);
+  }
+  seedRequest(db, { id: 'req-a9', franchise_id: 'f-susu-dash', created_at: '2026-01-01T00:00:01.000Z' });
+  const directConfig = { ...base, DEPLOY_HOOK_URL: '' };
+  const made = makeFetch(db);
+  const started = await run(directConfig, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await reserveAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: started.attempt_id });
+  const projectedRows = db.prepare(buildListingSql(base.SITE_ID)).all();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-a9-'));
+  try {
+    renderFixturePages(dir, projectedRows);
+    const prepared = await prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
+    assert.equal(prepared.routes > 4, true);
+    const template = JSON.parse(fs.readFileSync(path.join(dir, 'publish-receipt.json'), 'utf8'));
+    assert.deepEqual(template.listing_bindings.map((entry) => entry.route), [
+      `/peluang-usaha/${longSlug}`,
+      '/peluang-usaha/kopi-susu',
+      '/peluang-usaha/kopi_susu',
+    ]);
+    const sealed = await sealDistribution(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
+    assert.equal(sealed.sealed, true);
+    made.state.receipt = JSON.parse(fs.readFileSync(path.join(dir, 'publish-receipt.json'), 'utf8'));
+    made.state.files = collectFiles(dir);
+    await dispatchDirect(directConfig, made.fetch, { distDir: dir, attemptId: started.attempt_id, now: '2026-01-02T10:00:03.000Z' });
+    const finalized = await finalizeAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:04.000Z' });
+    assert.equal(finalized.verified, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('A11 removing an expected public landing artifact fails before history stubs can conceal it', async () => {
+  const db = createDb();
+  seedState(db, { publish_mode: 'github_direct_deploy' });
+  db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-public', 'Public Brand', 'public-brand', 'free', 'free', 'FRANCHISOR')").run();
+  db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-public', 'f-public', ?, 'public-brand', 'published', '2026-01-01 00:00:00')").run(base.SITE_ID);
+  db.prepare("UPDATE site_page_history SET paths = ? WHERE site_id = ?").run(JSON.stringify(['peluang-usaha/gone-brand.html']), base.SITE_ID);
+  seedRequest(db, { id: 'req-public', franchise_id: 'f-public', created_at: '2026-01-01T00:00:01.000Z' });
+  const directConfig = { ...base, DEPLOY_HOOK_URL: '' };
+  const made = makeFetch(db);
+  const started = await run(directConfig, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await reserveAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: started.attempt_id });
+  const projectedRows = db.prepare(buildListingSql(base.SITE_ID)).all();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-a11-'));
+  try {
+    renderFixturePages(dir, projectedRows);
+    fs.rmSync(path.join(dir, 'peluang-usaha', 'modal', 'index.html'));
+    await assert.rejects(() => prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id }), /built artifact missing|rendered HTML does not match|missing from the built distribution/);
+    assert.equal(fs.existsSync(path.join(dir, 'peluang-usaha', 'gone-brand.html')), false, 'no stub is written after a broken build');
+    assert.equal(fs.existsSync(path.join(dir, 'publish-receipt.json')), false);
+    assert.deepEqual(JSON.parse(db.prepare("SELECT paths FROM site_page_history WHERE site_id = ?").get(base.SITE_ID).paths), ['peluang-usaha/gone-brand.html']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('ordinary production build validates staged export before history and rejects missing listing or landing output', async () => {
+  for (const missingArtifact of ['peluang-usaha/public-brand.html', 'peluang-usaha/modal/index.html']) {
+    const db = createDb();
+    seedState(db);
+    db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-public', 'Public Brand', 'public-brand', 'free', 'free', 'FRANCHISOR')").run();
+    db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-public', 'f-public', ?, 'public-brand', 'published', '2026-01-01 00:00:00')").run(base.SITE_ID);
+    const rows = db.prepare(buildListingSql(base.SITE_ID)).all();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-ordinary-missing-'));
+    try {
+      const made = makeFetch(db);
+      await assert.rejects(() => runHostPublishBuild({
+        env: hostEnv,
+        fetchImpl: made.fetch,
+        distDir: dir,
+        log: () => {},
+        runSiteBuild: (buildEnv) => {
+          renderFixturePages(dir, rows);
+          if (buildEnv.PUBLISH_EXPORT_STAGING_FILE) fs.writeFileSync(buildEnv.PUBLISH_EXPORT_STAGING_FILE, JSON.stringify(rows), 'utf8');
+          fs.rmSync(path.join(dir, ...missingArtifact.split('/')));
+        },
+      }), /missing from the built distribution|built artifact missing|rendered HTML does not match/);
+      assert(!made.state.statements.some((sql) => /UPDATE site_page_history/.test(sql)), 'history must not be reconciled after failed render validation');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+await test('ordinary production build fixes site identity and D1 configuration to franchisee even when SITE_ID differs', async () => {
+  const db = createDb();
+  seedState(db);
+  db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-public', 'Public Brand', 'public-brand', 'free', 'free', 'FRANCHISOR')").run();
+  db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-public', 'f-public', ?, 'public-brand', 'published', '2026-01-01 00:00:00')").run(base.SITE_ID);
+  db.prepare("UPDATE site_page_history SET paths = ? WHERE site_id = ?").run(JSON.stringify(['peluang-usaha/sibling-only.html']), 'site_franchisor_id');
+  const rows = db.prepare(buildListingSql(base.SITE_ID)).all();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-ordinary-site-'));
+  try {
+    const made = makeFetch(db);
+    let seenBuildEnv;
+    await runHostPublishBuild({
+      env: {
+        ...hostEnv,
+        SITE_ID: 'site_franchisor_id',
+        CLOUDFLARE_ACCOUNT_ID: 'c'.repeat(32),
+        CLOUDFLARE_D1_DATABASE_ID: 'd'.repeat(36),
+      },
+      fetchImpl: made.fetch,
+      distDir: dir,
+      log: () => {},
+      runSiteBuild: (buildEnv) => {
+        seenBuildEnv = buildEnv;
+        renderFixturePages(dir, rows);
+        if (buildEnv.PUBLISH_EXPORT_STAGING_FILE) fs.writeFileSync(buildEnv.PUBLISH_EXPORT_STAGING_FILE, JSON.stringify(rows), 'utf8');
+      },
+    });
+    assert.equal(seenBuildEnv.CLOUDFLARE_ACCOUNT_ID, '0ba63b7f0096bc267a93fe5c80b1f571', 'site build receives the fixed production account id');
+    assert.equal(seenBuildEnv.CLOUDFLARE_D1_DATABASE_ID, '812cd8ac-edd0-45d9-981f-c9a15358317b', 'site build receives the fixed production database id');
+    const franchisee = JSON.parse(db.prepare("SELECT paths FROM site_page_history WHERE site_id = ?").get('site_franchisee_id').paths);
+    const sibling = JSON.parse(db.prepare("SELECT paths FROM site_page_history WHERE site_id = ?").get('site_franchisor_id').paths);
+    assert(franchisee.includes('peluang-usaha/public-brand.html'), 'franchisee history receives the built paths');
+    assert.deepEqual(sibling, ['peluang-usaha/sibling-only.html'], 'sibling site history is untouched even when env SITE_ID differs');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('hook production build passes fixed production D1 identity into the site build', async () => {
+  const db = createDb();
+  seedState(db);
+  seedRequest(db, { id: 'req-hook-env', created_at: '2026-01-01T00:00:01.000Z' });
+  const made = makeFetch(db);
+  const started = await run(base, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await dispatchHook(base, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: started.attempt_id });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-hook-env-'));
+  try {
+    let seenBuildEnv;
+    await assert.rejects(() => runHostPublishBuild({
+      env: {
+        ...hostEnv,
+        CLOUDFLARE_ACCOUNT_ID: 'c'.repeat(32),
+        CLOUDFLARE_D1_DATABASE_ID: 'd'.repeat(36),
+      },
+      fetchImpl: made.fetch,
+      distDir: dir,
+      log: () => {},
+      runSiteBuild: (buildEnv) => {
+        seenBuildEnv = buildEnv;
+        throw new Error('stop-after-build-env');
+      },
+    }), /stop-after-build-env/);
+    assert.equal(seenBuildEnv.CLOUDFLARE_ACCOUNT_ID, '0ba63b7f0096bc267a93fe5c80b1f571', 'hook site build receives the fixed production account id');
+    assert.equal(seenBuildEnv.CLOUDFLARE_D1_DATABASE_ID, '812cd8ac-edd0-45d9-981f-c9a15358317b', 'hook site build receives the fixed production database id');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('A11 zero-public receipt preparation requires all four directory indexes and independent rendering before history registration', async () => {
+  const db = createDb();
+  seedState(db, { publish_mode: 'github_direct_deploy' });
+  const historical = ['peluang-usaha/index.html', 'peluang-usaha/kategori/index.html', 'peluang-usaha/kategori/gone.html'];
+  db.prepare('UPDATE site_page_history SET paths = ? WHERE site_id = ?').run(JSON.stringify(historical), base.SITE_ID);
+  seedRequest(db, { id: 'req-zero', franchise_id: null, created_at: '2026-01-01T00:00:01.000Z' });
+  const directConfig = { ...base, DEPLOY_HOOK_URL: '' };
+  const made = makeFetch(db);
+  const started = await run(directConfig, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await reserveAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: started.attempt_id });
+  const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-a11-zero-'));
+  const caseDirs = [];
+  try {
+    renderFixturePages(baseDir, []);
+    const assertHistoryUntouched = (label) => {
+      assert(!made.state.statements.some((sql) => /UPDATE site_page_history/.test(sql)), `history must not be registered when ${label}`);
+      assert.deepEqual(JSON.parse(db.prepare('SELECT paths FROM site_page_history WHERE site_id = ?').get(base.SITE_ID).paths), historical);
+    };
+    for (const missing of ['peluang-usaha/index.html', 'peluang-usaha/kategori/index.html', 'peluang-usaha/kota/index.html', 'peluang-usaha/modal/index.html']) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-a11-zero-case-'));
+      caseDirs.push(dir);
+      fs.cpSync(baseDir, dir, { recursive: true });
+      fs.rmSync(path.join(dir, ...missing.split('/')));
+      made.state.statements.length = 0;
+      await assert.rejects(() => prepareReceiptTemplate(directConfig, dir, {
+        fetchImpl: made.fetch,
+        now: '2026-01-02T10:00:02.000Z',
+        attemptId: started.attempt_id,
+      }), /missing from the built distribution/);
+      assertHistoryUntouched(missing);
+      assert.equal(fs.existsSync(path.join(dir, 'peluang-usaha', 'kategori', 'gone.html')), false, 'historical directory path does not become a stub');
+    }
+    const tamperedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-a11-zero-tamper-'));
+    caseDirs.push(tamperedDir);
+    fs.cpSync(baseDir, tamperedDir, { recursive: true });
+    fs.writeFileSync(path.join(tamperedDir, 'peluang-usaha', 'kota', 'index.html'), '<html>stale city index</html>');
+    made.state.statements.length = 0;
+    await assert.rejects(() => prepareReceiptTemplate(directConfig, tamperedDir, {
+      fetchImpl: made.fetch,
+      now: '2026-01-02T10:00:02.000Z',
+      attemptId: started.attempt_id,
+    }), /rendered HTML does not match independent render/);
+    assertHistoryUntouched('a zero-row directory index is tampered');
+    assert.equal(fs.existsSync(path.join(tamperedDir, 'peluang-usaha', 'kategori', 'gone.html')), false, 'no stub is written after failed zero-row rendering');
+  } finally {
+    fs.rmSync(baseDir, { recursive: true, force: true });
+    for (const dir of caseDirs) if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('ordinary production build rejects a stale detail file for a hidden listing before history registration', async () => {
+  const db = createDb();
+  seedState(db);
+  db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-public', 'Public Brand', 'public-brand', 'free', 'free', 'FRANCHISOR')").run();
+  db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-public', 'f-public', ?, 'public-brand', 'published', '2026-01-01 00:00:00')").run(base.SITE_ID);
+  db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-hidden', 'Hidden Brand', 'hidden-brand', 'free', 'free', 'FRANCHISOR')").run();
+  db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-hidden', 'f-hidden', ?, 'hidden-brand', 'hidden', '2026-01-01 00:00:00')").run(base.SITE_ID);
+  const rows = db.prepare(buildListingSql(base.SITE_ID)).all();
+  assert.deepEqual(rows.map((row) => row.slug), ['public-brand']);
+  const historyBefore = db.prepare('SELECT paths FROM site_page_history WHERE site_id = ?').get(base.SITE_ID).paths;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-ordinary-stale-hidden-'));
+  try {
+    const made = makeFetch(db);
+    await assert.rejects(() => runHostPublishBuild({
+      env: hostEnv,
+      fetchImpl: made.fetch,
+      distDir: dir,
+      log: () => {},
+      runSiteBuild: (buildEnv) => {
+        renderFixturePages(dir, rows);
+        if (buildEnv.PUBLISH_EXPORT_STAGING_FILE) fs.writeFileSync(buildEnv.PUBLISH_EXPORT_STAGING_FILE, JSON.stringify(rows), 'utf8');
+        fs.writeFileSync(path.join(dir, 'peluang-usaha', 'hidden-brand.html'), '<!doctype html><title>Hidden Brand stale detail</title>');
+      },
+    }), /undeclared listing page: peluang-usaha\/hidden-brand\.html/);
+    assert(!made.state.statements.some((sql) => /UPDATE site_page_history/.test(sql)), 'ordinary history must not register a stale hidden listing page');
+    assert.equal(db.prepare('SELECT paths FROM site_page_history WHERE site_id = ?').get(base.SITE_ID).paths, historyBefore);
+    assert.equal(fs.existsSync(path.join(dir, 'peluang-usaha', 'hidden-brand', 'index.html')), false, 'no stub is written for the stale hidden listing');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('complete receipt byte measurement includes artifact_digest and rejects a 4,999,999-byte body', () => {
+  const { receipt, bodyLength, fullLength } = makeOversizedReceipt();
+  assert.equal(bodyLength, 4_999_999);
+  assert(fullLength > 5_000_000);
+  const expected = {
+    attemptId: receipt.attempt_id,
+    siteId: receipt.site_id,
+    mode: receipt.mode,
+    targetRef: receipt.target_ref,
+    snapshotDigest: receipt.snapshot_digest,
+    sourceRevision: receipt.source_revision,
+  };
+  assert.throws(() => validateReceipt(receipt, expected, { template: true }), /too large/);
+});
+
+await test('A4 alternate historical route shape does not conflict with a flat current listing or its receipt binding', async () => {
+  const db = createDb();
+  seedState(db, { publish_mode: 'github_direct_deploy' });
+  db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-public', 'Public Brand', 'public-brand', 'free', 'free', 'FRANCHISOR')").run();
+  db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-public', 'f-public', ?, 'public-brand', 'published', '2026-01-01 00:00:00')").run(base.SITE_ID);
+  db.prepare("UPDATE site_page_history SET paths = ? WHERE site_id = ?").run(JSON.stringify(['peluang-usaha/public-brand/index.html']), base.SITE_ID);
+  seedRequest(db, { id: 'req-public', franchise_id: 'f-public', created_at: '2026-01-01T00:00:01.000Z' });
+  const directConfig = { ...base, DEPLOY_HOOK_URL: '' };
+  const made = makeFetch(db);
+  const started = await run(directConfig, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await reserveAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: started.attempt_id });
+  const rows = db.prepare(buildListingSql(base.SITE_ID)).all();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-a4-alt-'));
+  try {
+    renderFixturePages(dir, rows);
+    const prepared = await prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
+    assert.equal(prepared.prepared, true);
+    assert.equal(prepared.stubRoutes, 0, 'the alternate current flat form prevents a nested historical stub');
+    assert.equal(fs.existsSync(path.join(dir, 'peluang-usaha', 'public-brand', 'index.html')), false);
+    const template = JSON.parse(fs.readFileSync(path.join(dir, 'publish-receipt.json'), 'utf8'));
+    assert.deepEqual(template.stub_routes, []);
+    assert.equal(template.listing_bindings[0].route, '/peluang-usaha/public-brand');
+    assert.equal(template.listing_bindings[0].franchise_id, 'f-public');
+    assert.equal(template.listing_bindings[0].content_digest, listingProjectionDigest(rows[0]));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 await test('prepare-receipt handles the full 200-item snapshot without exceeding the D1 bind cap', async () => {
   const db = createDb();
   seedState(db, { publish_mode: 'github_direct_deploy' });
@@ -1266,10 +1605,59 @@ await test('prepare-receipt handles the full 200-item snapshot without exceeding
     renderFixturePages(dir, []);
     const prepared = await prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z' });
     assert.equal(prepared.prepared, true);
-    assert.equal(prepared.routes, 1);
+    assert.equal(prepared.routes, 4);
     assert.equal(made.state.statements.every((sql) => typeof sql === 'string'), true);
+    assert.equal(made.state.statements.filter((sql) => /UPDATE site_page_history/.test(sql)).length, 1, 'one page-history statement for the build');
     assert.equal(made.state.statements.filter((sql) => /FROM site_rebuild_requests[\s\S]*id IN \(/.test(sql)).length, 3, '200 request ids use three chunks of at most 99 bound values plus site_id');
     assert.equal(made.state.statements.filter((sql) => /LEFT JOIN franchise_site_publications[\s\S]*f\.id IN \(/.test(sql)).length, 3, '200 franchise ids use three chunks of at most 99 bound values plus site_id');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('A17 prepare and seal accept complete deployment at exactly 20,000 files and reject 20,001', async () => {
+  const db = createDb();
+  seedState(db, { publish_mode: 'github_direct_deploy' });
+  db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-public', 'Public Brand', 'public-brand', 'free', 'free', 'FRANCHISOR')").run();
+  db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-public', 'f-public', ?, 'public-brand', 'published', '2026-01-01 00:00:00')").run(base.SITE_ID);
+  db.prepare("UPDATE site_page_history SET paths = ? WHERE site_id = ?").run(JSON.stringify(['peluang-usaha/historical-missing.html']), base.SITE_ID);
+  seedRequest(db, { id: 'req-public', franchise_id: 'f-public', created_at: '2026-01-01T00:00:01.000Z' });
+  const directConfig = { ...base, DEPLOY_HOOK_URL: '' };
+  const made = makeFetch(db);
+  const started = await run(directConfig, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await reserveAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: started.attempt_id });
+  const rows = db.prepare(buildListingSql(base.SITE_ID)).all();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-a17-seal-'));
+  try {
+    renderFixturePages(dir, rows);
+    const existingCount = Object.keys(collectFiles(dir)).length;
+    const assetsNeeded = 20000 - existingCount - 2; // one historical stub + one receipt
+    assert.ok(assetsNeeded > 0);
+    fs.writeFileSync(path.join(dir, '_headers'), '/*\n  X-Test: 1\n');
+    fs.writeFileSync(path.join(dir, '_redirects'), '/old /peluang-usaha 301\n');
+    let remaining = assetsNeeded - 2;
+    for (let group = 0; remaining > 0; group += 1) {
+      const groupDir = path.join(dir, 'assets', `g${group}`);
+      fs.mkdirSync(groupDir, { recursive: true });
+      const count = Math.min(remaining, 200);
+      for (let index = 0; index < count; index += 1) fs.writeFileSync(path.join(groupDir, `f${index}.txt`), '');
+      remaining -= count;
+    }
+    assert.equal(Object.keys(collectFiles(dir)).length, 19998);
+    const prepared = await prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
+    assert.equal(prepared.prepared, true);
+    assert.ok(prepared.pageHistory.fileCount === 20000);
+    assert.ok(fs.readFileSync(path.join(dir, 'peluang-usaha', 'historical-missing.html')).equals(Buffer.from(renderRemovedListingPage(), 'utf8')));
+    const sealed = await sealDistribution(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
+    assert.equal(sealed.sealed, true);
+    assert.equal(Object.keys(collectFiles(dir)).length, 20000, 'assets, control files, stub and receipt total exactly 20,000');
+    fs.mkdirSync(path.join(dir, 'assets', 'extra'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'assets', 'extra', 'one-too-many.txt'), '');
+    // A failed publish must say why: both local checks report as PollerError, which the CLI prints.
+    const explains = (pattern) => (error) => error instanceof PollerError && pattern.test(error.message);
+    await assert.rejects(() => sealDistribution(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id }), explains(/limit is 20000/));
+    fs.writeFileSync(path.join(dir, 'old page.html'), '<html>bad address</html>');
+    await assert.rejects(() => prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id }), explains(/invalid route segment/));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

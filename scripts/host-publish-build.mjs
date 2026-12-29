@@ -5,7 +5,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   captureHostHookContext,
   classifyHostBuild,
+  HOST_PRODUCTION,
+  hostD1Env,
   prepareHostReceipt,
+  prepareProductionDistribution,
+  readStagedPublicExportRows,
   sealHostDistribution,
 } from './d1-static-publish-poller.mjs';
 
@@ -89,57 +93,59 @@ export async function runHostPublishBuild(options = {}) {
     await runSiteBuild(env);
     return { mode: buildMode, receipt: null };
   }
+  // One staged production build inside one backup/rollback boundary, with or without a hook attempt.
   const context = await captureHostHookContext(env, fetchImpl);
-  if (!context) {
-    return await runWithDistBackup({
-      distDir,
-      label: 'normal',
-      log,
-      run: async () => {
-        await runSiteBuild(env);
-        log('host_publish_receipt=none');
-        return { mode: 'normal', receipt: null };
-      },
-    });
-  }
   const stagingParent = options.stagingParentDir
     ? path.resolve(options.stagingParentDir)
     : path.dirname(path.resolve(distDir));
   fs.mkdirSync(stagingParent, { recursive: true, mode: 0o700 });
-  const stageDir = fs.mkdtempSync(path.join(stagingParent, `.host-publish-${context.attemptId.replace(/[^A-Za-z0-9_-]/g, '')}-`));
+  const stageName = context ? context.attemptId.replace(/[^A-Za-z0-9_-]/g, '') : 'ordinary';
+  const stageDir = fs.mkdtempSync(path.join(stagingParent, `.host-publish-${stageName}-`));
   const exportStagingFile = path.join(stageDir, 'public-export.json');
   try {
     return await runWithDistBackup({
       distDir,
-      label: context.attemptId,
+      label: context ? context.attemptId : 'normal',
       log,
       run: async () => {
-        const buildEnv = { ...env, PUBLISH_EXPORT_STAGING_FILE: exportStagingFile };
-        await runSiteBuild(buildEnv);
-        const prepareOptions = {
+        await runSiteBuild({
+          ...env,
+          CLOUDFLARE_ACCOUNT_ID: HOST_PRODUCTION.accountId,
+          CLOUDFLARE_D1_DATABASE_ID: HOST_PRODUCTION.databaseId,
+          PUBLISH_EXPORT_STAGING_FILE: exportStagingFile,
+        });
+        const shared = {
           fetchImpl,
           stagingParentDir: stageDir,
           renderRootDir: options.renderRootDir || rootDir,
+          renderExpected: options.renderExpected,
+          log,
         };
-        if (fs.existsSync(exportStagingFile)) {
-          prepareOptions.exportStagingFile = exportStagingFile;
+        if (!context) {
+          if (!fs.existsSync(exportStagingFile)) throw new Error('production build did not write the staged public export');
+          const production = await prepareProductionDistribution({
+            ...shared,
+            distDir,
+            rows: readStagedPublicExportRows(exportStagingFile),
+            cfg: HOST_PRODUCTION,
+            env: hostD1Env(env),
+            reserveReceiptFile: false,
+          });
+          log('host_publish_receipt=none');
+          return { mode: 'normal', receipt: null, pageHistory: production.pageHistory };
         }
-        if (options.renderExpected) {
-          prepareOptions.renderExpected = options.renderExpected;
-        }
-        if (options.now) {
-          prepareOptions.now = options.now;
-        }
-        const prepared = await prepareHostReceipt(env, context, distDir, prepareOptions);
+        const prepared = await prepareHostReceipt(env, context, distDir, {
+          ...shared,
+          exportStagingFile: fs.existsSync(exportStagingFile) ? exportStagingFile : undefined,
+          now: options.now,
+        });
         const sealed = await sealHostDistribution(env, context, distDir, { fetchImpl });
         log(`host_publish_receipt=sealed attempt=${context.attemptId} routes=${sealed.routes} files=${sealed.files}`);
         return { mode: 'hook', attemptId: context.attemptId, prepared, sealed };
       },
     });
   } finally {
-    if (fs.existsSync(stageDir)) {
-      fs.rmSync(stageDir, { recursive: true, force: true });
-    }
+    if (fs.existsSync(stageDir)) fs.rmSync(stageDir, { recursive: true, force: true });
   }
 }
 

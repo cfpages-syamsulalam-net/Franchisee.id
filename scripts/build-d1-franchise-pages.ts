@@ -8,21 +8,11 @@ import {
   validateD1HttpPayload,
   validateD1WranglerOutput,
   validateRowsForBuild,
-  validateRemovedListingSlugRows,
-  extractD1WranglerRows,
   BUILD_SQL,
-  BUILD_SITE_ID,
-  buildRemovedListingSlugsSql,
-  renderRemovedListingPage,
   stageAndPromote,
   validateBuildOutputs,
 } from "./d1-build-core";
-import {
-  fetchPublicExportBounded,
-  fetchRemovedListingSlugsBounded,
-  stagedRemovedListingSlugsPath,
-} from "./d1-public-export.mjs";
-import { resolveRemovedListingStubSlugs } from "../src/lib/listing-removed-stub.mjs";
+import { fetchPublicExportBounded } from "./d1-public-export.mjs";
 
 const ROOT_DIR = resolve(__dirname, "..");
 const DETAIL_TEMPLATE_PATH = join(ROOT_DIR, "templates", "detail-franchise-tpl.html");
@@ -32,7 +22,6 @@ const JSON_DIR = join(ROOT_DIR, "json");
 const MANIFEST_PATH = join(JSON_DIR, "d1-generated-pages-manifest.json");
 const UNCLAIMED_JSON_PATH = join(JSON_DIR, "unclaimed-brands.json");
 const STATIC_DATA_PATH = join(JSON_DIR, "d1-franchise-static-data.json");
-const REMOVED_SLUGS_PATH = join(JSON_DIR, "d1-removed-listing-slugs.json");
 const SITE_ID = "site_franchisee_id";
 const DEFAULT_ACCOUNT = "franchise-network";
 const DEFAULT_CLOUDFLARE_ACCOUNT_ID = "0ba63b7f0096bc267a93fe5c80b1f571";
@@ -73,7 +62,6 @@ interface BuildOptions {
   writeBridgePages: boolean;
   limit: number | null;
   fromJson: string;
-  removedSlugsFromJson: string;
   exportStagingOut: string;
 }
 
@@ -82,8 +70,6 @@ interface BuildStats {
   detailWritten: number;
   detailSkipped: number;
   detailPruned: number;
-  stubSlugs: number;
-  stubWritten: number;
   indexWritten: boolean;
   indexSkipped: boolean;
   unclaimedWritten: boolean;
@@ -95,15 +81,14 @@ function toRepoPath(filePath: string) {
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
+  const exportStagingPath = options.exportStagingOut || process.env.PUBLISH_EXPORT_STAGING_FILE || "";
+  if (options.limit !== null && exportStagingPath) {
+    throw new Error("--limit cannot be used with production export staging");
+  }
   const rows = options.fromJson ? loadRowsFromJson(options.fromJson) : await fetchRowsFromD1(options);
   validateRowsForBuild(rows);
   const franchises = options.limit ? rows.slice(0, options.limit) : rows;
   validateRowsForBuild(franchises);
-  const removedSlugRows = options.fromJson
-    ? loadRemovedSlugRowsFromJson(options.removedSlugsFromJson)
-    : await fetchRemovedListingSlugsFromD1(options);
-  const removedListingSlugs = validateRemovedListingSlugRows(removedSlugRows, "removed listing slugs");
-  const stubSlugs = resolveRemovedListingStubSlugs(removedListingSlugs, franchises.map((row) => row.slug));
   const shouldRenderBridgePages = options.writeBridgePages || options.dryRun;
   const previousManifest = shouldRenderBridgePages ? loadManifest() : null;
   const template = shouldRenderBridgePages ? readFileSync(DETAIL_TEMPLATE_PATH, "utf8") : "";
@@ -122,8 +107,6 @@ async function main() {
     detailWritten: 0,
     detailSkipped: 0,
     detailPruned: 0,
-    stubSlugs: stubSlugs.length,
-    stubWritten: 0,
     indexWritten: false,
     indexSkipped: false,
     unclaimedWritten: false,
@@ -157,13 +140,6 @@ async function main() {
       stats.detailWritten++;
       outputs.push({ path: relativePath, content: html });
     }
-    const stubHtmlBySlug = new Map<string, string>();
-    for (const slug of stubSlugs) {
-      const html = renderRemovedListingPage();
-      stubHtmlBySlug.set(slug, html);
-      stats.stubWritten++;
-      outputs.push({ path: toRepoPath(join(OUTPUT_DIR, `${slug}.html`)), content: html });
-    }
     const indexHtml = listingHtml;
     const indexPath = join(OUTPUT_DIR, "index.html");
     nextManifest.index = { path: toRepoPath(indexPath), hash: sha256(indexHtml) };
@@ -173,7 +149,7 @@ async function main() {
       stats.indexWritten = true;
       outputs.push({ path: toRepoPath(indexPath), content: indexHtml });
     }
-    validateBuildOutputs(sorted, detailHtmlBySlug, indexHtml, stubHtmlBySlug);
+    validateBuildOutputs(sorted, detailHtmlBySlug, indexHtml);
   }
 
   const unclaimed = buildUnclaimedItems(sorted);
@@ -184,17 +160,14 @@ async function main() {
     outputs.push({ path: toRepoPath(UNCLAIMED_JSON_PATH), content: unclaimedContent });
   }
   outputs.push({ path: toRepoPath(STATIC_DATA_PATH), content: `${JSON.stringify(sorted, null, 2)}\n` });
-  outputs.push({ path: toRepoPath(REMOVED_SLUGS_PATH), content: `${JSON.stringify(stubSlugs, null, 2)}\n` });
   if (options.writeBridgePages) {
     outputs.push({ path: toRepoPath(MANIFEST_PATH), content: `${JSON.stringify(nextManifest, null, 2)}\n` });
   }
 
   const removals: Array<{ path: string; marker: string }> = [];
-  if (options.writeBridgePages && options.prune && previousManifest) {
+  if (options.writeBridgePages && options.prune && previousManifest && options.limit === null) {
     const currentSlugs = new Set(sorted.map((row) => row.slug));
-    const stubSlugSet = new Set(stubSlugs);
     for (const [slug, page] of Object.entries(previousManifest.pages)) {
-      if (stubSlugSet.has(slug)) continue;
       if (currentSlugs.has(slug) && nextManifest.pages[slug]?.path === page.path) continue;
       const pagePath = resolve(ROOT_DIR, page.path);
       const relative = toRepoPath(pagePath);
@@ -207,10 +180,8 @@ async function main() {
   if (!options.dryRun) {
     stageAndPromote(ROOT_DIR, outputs, removals);
   }
-  const exportStagingPath = options.exportStagingOut || process.env.PUBLISH_EXPORT_STAGING_FILE || "";
   if (exportStagingPath) {
     writeStagedExport(exportStagingPath, sorted);
-    writeStagedRemovedSlugs(exportStagingPath, stubSlugs);
   }
 
   printStats(stats, options);
@@ -218,10 +189,6 @@ async function main() {
 
 function writeStagedExport(targetPath: string, rows: D1FranchiseRow[]) {
   writeStagedJson(targetPath, rows, "public-export");
-}
-
-function writeStagedRemovedSlugs(targetPath: string, slugs: string[]) {
-  writeStagedJson(stagedRemovedListingSlugsPath(targetPath), slugs, "removed-listing-slugs");
 }
 
 function writeStagedJson(targetPath: string, value: unknown, label: string) {
@@ -260,7 +227,6 @@ function parseArgs(args: string[]): BuildOptions {
     writeBridgePages: false,
     limit: null,
     fromJson: "",
-    removedSlugsFromJson: "",
     exportStagingOut: "",
   };
 
@@ -290,7 +256,6 @@ function parseArgs(args: string[]): BuildOptions {
       options.limit = Number.parseInt(rawLimit, 10);
     }
     else if (arg === "--from-json") options.fromJson = requireValue(arg, ++i);
-    else if (arg === "--removed-slugs-from-json") options.removedSlugsFromJson = requireValue(arg, ++i);
     else if (arg === "--export-staging-out") options.exportStagingOut = requireValue(arg, ++i);
     else if (arg === "--help" || arg === "-h") {
       printHelp();
@@ -302,12 +267,6 @@ function parseArgs(args: string[]): BuildOptions {
 
   if (options.limit !== null && (!Number.isInteger(options.limit) || options.limit < 1)) {
     throw new Error("--limit must be a positive integer");
-  }
-  if (options.fromJson && !options.removedSlugsFromJson) {
-    throw new Error("--from-json requires --removed-slugs-from-json so removed listings cannot be skipped");
-  }
-  if (options.removedSlugsFromJson && !options.fromJson) {
-    throw new Error("--removed-slugs-from-json requires --from-json");
   }
 
   return options;
@@ -324,26 +283,33 @@ Options:
                       Also write legacy root /peluang-usaha/*.html bridge files and manifest
   --no-prune          Do not delete previously D1-generated pages missing from D1
   --account <alias>   cfman account alias, defaults to franchise-network
-  --limit <number>    Render only the first N D1 rows
+  --limit <number>    Render only the first N D1 rows (never with production export staging)
   --from-json <path>  Build from a saved D1 row JSON array instead of querying remote D1
-  --removed-slugs-from-json <path>
-                      Offline removed-slug rows; required with --from-json
 `);
+}
+
+function isProductionExportStaging(options: BuildOptions): boolean {
+  return Boolean(options.exportStagingOut || process.env.PUBLISH_EXPORT_STAGING_FILE);
 }
 
 async function fetchRowsFromD1(options: BuildOptions): Promise<D1FranchiseRow[]> {
   const sql = BUILD_SQL;
   const token = resolveOptionalCloudflareToken(options.account);
   if (token) {
-    return fetchRowsFromD1Http(sql, token);
+    return fetchRowsFromD1Http(sql, token, options);
   }
 
   return fetchRowsFromD1Wrangler(sql, options);
 }
 
-async function fetchRowsFromD1Http(sql: string, token: string): Promise<D1FranchiseRow[]> {
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || DEFAULT_CLOUDFLARE_ACCOUNT_ID;
-  const databaseId = process.env.CLOUDFLARE_D1_DATABASE_ID || DEFAULT_D1_DATABASE_ID;
+async function fetchRowsFromD1Http(sql: string, token: string, options: BuildOptions): Promise<D1FranchiseRow[]> {
+  const productionStaging = isProductionExportStaging(options);
+  const accountId = productionStaging
+    ? DEFAULT_CLOUDFLARE_ACCOUNT_ID
+    : process.env.CLOUDFLARE_ACCOUNT_ID || DEFAULT_CLOUDFLARE_ACCOUNT_ID;
+  const databaseId = productionStaging
+    ? DEFAULT_D1_DATABASE_ID
+    : process.env.CLOUDFLARE_D1_DATABASE_ID || DEFAULT_D1_DATABASE_ID;
   const result = await fetchPublicExportBounded({
     env: {
       CLOUDFLARE_ACCOUNT_ID: accountId,
@@ -359,12 +325,17 @@ async function fetchRowsFromD1Http(sql: string, token: string): Promise<D1Franch
 
 function runWranglerD1Query(sql: string, options: BuildOptions): string {
   const token = resolveCloudflareToken(options.account);
+  const wranglerEnv: NodeJS.ProcessEnv = { ...process.env, CLOUDFLARE_API_TOKEN: token };
+  if (isProductionExportStaging(options)) {
+    wranglerEnv.CLOUDFLARE_ACCOUNT_ID = DEFAULT_CLOUDFLARE_ACCOUNT_ID;
+    wranglerEnv.CLOUDFLARE_D1_DATABASE_ID = DEFAULT_D1_DATABASE_ID;
+  }
   const result =
     process.platform === "win32"
       ? spawnSync(resolvePowerShell(), ["-NoProfile", "-Command", windowsWranglerCommand(sql)], {
           cwd: ROOT_DIR,
           encoding: "utf8",
-          env: { ...process.env, CLOUDFLARE_API_TOKEN: token },
+          env: wranglerEnv,
           maxBuffer: 20 * 1024 * 1024,
           timeout: FETCH_TIMEOUT_MS,
           windowsHide: true,
@@ -372,7 +343,7 @@ function runWranglerD1Query(sql: string, options: BuildOptions): string {
       : spawnSync("pnpm", ["exec", "wrangler", "d1", "execute", "franchise_db", "--remote", "--command", sql], {
           cwd: ROOT_DIR,
           encoding: "utf8",
-          env: { ...process.env, CLOUDFLARE_API_TOKEN: token },
+          env: wranglerEnv,
           maxBuffer: 20 * 1024 * 1024,
           timeout: FETCH_TIMEOUT_MS,
           windowsHide: true,
@@ -387,27 +358,6 @@ function runWranglerD1Query(sql: string, options: BuildOptions): string {
 
 function fetchRowsFromD1Wrangler(sql: string, options: BuildOptions): D1FranchiseRow[] {
   return validateD1WranglerOutput(runWranglerD1Query(sql, options));
-}
-
-async function fetchRemovedListingSlugsFromD1(options: BuildOptions): Promise<unknown[]> {
-  const sql = buildRemovedListingSlugsSql(BUILD_SITE_ID);
-  const token = resolveOptionalCloudflareToken(options.account);
-  if (token) {
-    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || DEFAULT_CLOUDFLARE_ACCOUNT_ID;
-    const databaseId = process.env.CLOUDFLARE_D1_DATABASE_ID || DEFAULT_D1_DATABASE_ID;
-    const result = await fetchRemovedListingSlugsBounded({
-      env: {
-        CLOUDFLARE_ACCOUNT_ID: accountId,
-        CLOUDFLARE_D1_DATABASE_ID: databaseId,
-        CLOUDFLARE_API_TOKEN: token,
-      },
-      sql,
-      fetchImpl: fetch,
-      timeoutMs: FETCH_TIMEOUT_MS,
-    });
-    return result.rows;
-  }
-  return extractD1WranglerRows(runWranglerD1Query(sql, options), "D1 wrangler removed listing slugs query");
 }
 
 function resolveOptionalCloudflareToken(account: string) {
@@ -455,16 +405,6 @@ function loadRowsFromJson(filePath: string): D1FranchiseRow[] {
   return z.array(D1FranchiseRowSchema).parse(parsed);
 }
 
-function loadRemovedSlugRowsFromJson(filePath: string): unknown {
-  if (!filePath) throw new Error("removed listing slugs file is required");
-  const resolved = resolve(ROOT_DIR, filePath);
-  const parsed: unknown = JSON.parse(readFileSync(resolved, "utf8"));
-  if (Array.isArray(parsed) && parsed.every((item) => typeof item === "string")) {
-    return parsed.map((slug) => ({ slug }));
-  }
-  return parsed;
-}
-
 function loadManifest(): Manifest | null {
   if (!existsSync(MANIFEST_PATH)) return null;
   const parsed = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
@@ -480,8 +420,6 @@ function printStats(stats: BuildStats, options: BuildOptions) {
   console.log(`- detail_written=${stats.detailWritten}`);
   console.log(`- detail_skipped=${stats.detailSkipped}`);
   console.log(`- detail_pruned=${stats.detailPruned}`);
-  console.log(`- removed_listing_stub_slugs=${stats.stubSlugs}`);
-  console.log(`- removed_listing_stubs_written=${stats.stubWritten}`);
   console.log(`- index_written=${stats.indexWritten ? 1 : 0}`);
   console.log(`- index_skipped=${stats.indexSkipped ? 1 : 0}`);
   console.log(`- unclaimed_json_written=${stats.unclaimedWritten ? 1 : 0}`);

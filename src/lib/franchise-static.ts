@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { capitalIndexCopy, capitalLandingCopy, getCapitalRouteEntries, getCapitalSummaries, getComparableCapital, capitalSlugFromValue } from "./franchise-capital";
@@ -35,10 +35,8 @@ import { D1FranchiseRowSchema } from "./shared-schemas";
 import { escapeScriptJson, isPublicListingRow, isValidListingSlug } from "./public-listing.js";
 import { listingDescriptionForDisplay, listingDisclosure, listingOptionalFieldForDisplay, renderDisclosureList } from "./listing-disclosure";
 import { listingProjectionDigest } from "./listing-build-projection.mjs";
-import { renderRemovedListingPage, resolveRemovedListingStubSlugs } from "./listing-removed-stub.mjs";
 import { buyerTipHtml, escapeHtml as escapeRuleHtml, listingReportActionsHtml } from "./listing-rules.js";
 export { slugify } from "./franchise-text";
-export { renderRemovedListingPage };
 export { getAlphabeticalRows, getCapitalRouteEntries, getCategoryRouteEntries, getCityRouteEntries, getPopularRows, getRecommendedRows };
 export type { CategoryRouteEntry, DirectoryPageOptions } from "./franchise-directory-types";
 
@@ -46,7 +44,6 @@ const ROOT_DIR = resolve(process.cwd());
 const DETAIL_TEMPLATE_PATH = join(ROOT_DIR, "templates", "detail-franchise-tpl.html");
 const LISTING_TEMPLATE_PATH = join(ROOT_DIR, "templates", "peluang-usaha-tpl.html");
 const STATIC_DATA_PATH = join(ROOT_DIR, "json", "d1-franchise-static-data.json");
-const REMOVED_SLUGS_PATH = join(ROOT_DIR, "json", "d1-removed-listing-slugs.json");
 const GENERATED_MARKER = "<!-- astro-generated:d1-franchisee.id";
 const SITE_FALLBACK_IMAGE = "/wp-content/uploads/2025/09/franchise.id-favicon-logo.png";
 
@@ -59,41 +56,6 @@ export function loadFranchiseStaticRows() {
   const rows = z.array(FranchiseStaticRowSchema).parse(parsed);
   // Defense in depth: only public, eligible rows with non-reserved slugs become routes.
   return rows.filter((row) => isPublicListingRow(row as unknown as Record<string, unknown>) && isValidListingSlug(row.slug));
-}
-
-export function loadRemovedListingSlugs(): string[] {
-  if (!existsSync(REMOVED_SLUGS_PATH)) {
-    throw new Error("removed listing slug list is missing; run the D1 page build before Astro");
-  }
-  const parsed = JSON.parse(readFileSync(REMOVED_SLUGS_PATH, "utf8"));
-  return z.array(z.string()).parse(parsed);
-}
-
-export type ListingDetailRouteProps =
-  | { kind: "listing"; row: FranchiseStaticRow }
-  | { kind: "stub" };
-
-export type ListingDetailRoute = {
-  params: { slug: string };
-  props: ListingDetailRouteProps;
-};
-
-export function buildListingDetailRoutes(rows: FranchiseStaticRow[], removedSlugs: string[]): ListingDetailRoute[] {
-  const stubSlugs = resolveRemovedListingStubSlugs(removedSlugs, rows.map((row) => row.slug));
-  return [
-    ...rows.map((row) => ({
-      params: { slug: row.slug },
-      props: { kind: "listing" as const, row },
-    })),
-    ...stubSlugs.map((slug) => ({
-      params: { slug },
-      props: { kind: "stub" as const },
-    })),
-  ];
-}
-
-export function loadListingDetailRoutes(): ListingDetailRoute[] {
-  return buildListingDetailRoutes(loadFranchiseStaticRows(), loadRemovedListingSlugs());
 }
 
 export function renderListingPage(rows: FranchiseStaticRow[], options?: DirectoryPageOptions) {

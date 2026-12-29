@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { isPublicLegacyFile } from "./static-export-policy.mjs";
 
-for (const path of ["json/d1-franchise-static-data.json", "json/d1-generated-pages-manifest.json", "json/d1-removed-listing-slugs.json", "json/future-private.json", "css/.env", "js/notes.md", "wp-content/config.php"]) {
+for (const path of ["json/d1-franchise-static-data.json", "json/d1-generated-pages-manifest.json", "json/site-page-history.json", ".publish-export-stage/public-export.json", "json/public-export.json", "json/future-private.json", "css/.env", "js/notes.md", "wp-content/config.php"]) {
   assert.equal(isPublicLegacyFile(path), false, path);
 }
 for (const path of ["json/unclaimed-brands.json", "json/country-metadata.json", "json/data-kota-id.json", "css/legacy-shell.css", "js/auth-clerk.js"]) {
@@ -19,11 +19,18 @@ try {
   writeFileSync(join(root, "index.html"), '<html><head></head><body><footer></footer></body></html>');
   writeFileSync(join(root, "json/d1-franchise-static-data.json"), '{"private":"fixture"}');
   writeFileSync(join(root, "dist/json/d1-franchise-static-data.json"), '{"stale":"fixture"}');
+  writeFileSync(join(root, "json/site-page-history.json"), '{"private":"history"}');
+  writeFileSync(join(root, "json/public-export.json"), '[]');
+  mkdirSync(join(root, ".publish-export-stage"), { recursive: true });
+  writeFileSync(join(root, ".publish-export-stage/public-export.json"), '[]');
   writeFileSync(join(root, "json/unclaimed-brands.json"), '[]');
   writeFileSync(join(root, "css/.env"), 'PRIVATE=fixture');
   const run = spawnSync(process.execPath, [join(root, "scripts/copy-legacy-static.mjs")], { encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
   assert.equal(existsSync(join(root, "dist/json/d1-franchise-static-data.json")), false);
+  assert.equal(existsSync(join(root, "dist/json/site-page-history.json")), false);
+  assert.equal(existsSync(join(root, "dist/json/public-export.json")), false);
+  assert.equal(existsSync(join(root, "dist/.publish-export-stage/public-export.json")), false);
   assert.equal(existsSync(join(root, "dist/css/.env")), false);
   assert.equal(readFileSync(join(root, "dist/json/unclaimed-brands.json"), "utf8"), '[]');
   assert.match(readFileSync(join(root, "dist/index.html"), "utf8"), /href="\/css\/legacy-shell\.css"/);

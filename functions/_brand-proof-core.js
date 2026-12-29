@@ -1923,9 +1923,7 @@ export async function commitTakedownHide(db, {
     ),
     db.prepare(
       `UPDATE franchise_site_publications
-       SET publication_status = 'hidden',
-           first_published_at = COALESCE(first_published_at, CURRENT_TIMESTAMP),
-           updated_at = ?
+       SET publication_status = 'hidden', updated_at = ?
        WHERE id = ? AND site_id = ? AND franchise_id = ? AND slug = ? AND publication_status = 'published'
          AND EXISTS (SELECT 1 FROM brand_proof_generations g WHERE g.site_id = ? AND g.publication_id = ? AND g.generation = ?)
          AND NOT EXISTS (SELECT 1 FROM brand_proofs bp_c WHERE bp_c.site_id = ? AND bp_c.publication_id = ? AND bp_c.purpose = 'badge' AND bp_c.state = 'granted')

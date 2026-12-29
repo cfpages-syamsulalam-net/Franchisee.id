@@ -3,10 +3,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { D1FranchiseRowSchema } from "../src/lib/shared-schemas";
-import { renderDetailPage, renderListingPage } from "../src/lib/franchise-static";
+import {
+  getCapitalRouteEntries,
+  getCategoryRouteEntries,
+  getCityRouteEntries,
+  renderCapitalIndexPage,
+  renderCapitalLandingPage,
+  renderCategoryIndexPage,
+  renderCategoryLandingPage,
+  renderCityIndexPage,
+  renderCityLandingPage,
+  renderDetailPage,
+  renderListingPage,
+} from "../src/lib/franchise-static";
 import { listingProjectionDigest } from "../src/lib/listing-build-projection.mjs";
 import { compareFranchises } from "./d1-page-renderer";
 import { validateRowsForBuild } from "./d1-build-core";
+import { artifactForRoute, parseArtifact } from "./page-address.mjs";
 
 function sha256Hex(value: string | Buffer): string {
   return createHash("sha256").update(value).digest("hex");
@@ -89,17 +102,45 @@ function main() {
       size: directoryBytes.length,
     },
   ];
+  const addPageRoute = (route: string, artifact: string, html: string, kind: string) => {
+    const address = parseArtifact(artifact);
+    if (address.route !== route || address.kind !== kind) throw new Error(`expected distribution address mismatch for ${artifact}`);
+    const bytes = Buffer.from(html, "utf8");
+    const outPath = path.join(resolvedOut, ...artifact.split("/"));
+    fs.mkdirSync(path.dirname(outPath), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(outPath, bytes, { mode: 0o600 });
+    routes.push({ route, artifact, kind, sha256: sha256Hex(bytes), size: bytes.length });
+  };
+  for (const [route, html, kind] of [
+    ["/peluang-usaha/kategori/", renderCategoryIndexPage(sorted), "category-index"],
+    ["/peluang-usaha/kota/", renderCityIndexPage(sorted), "city-index"],
+    ["/peluang-usaha/modal/", renderCapitalIndexPage(sorted), "capital-index"],
+  ] as const) {
+    addPageRoute(route, artifactForRoute(route), html, kind);
+  }
+  for (const entry of getCategoryRouteEntries(sorted)) {
+    addPageRoute(entry.canonicalPath, artifactForRoute(entry.canonicalPath), renderCategoryLandingPage(entry, sorted), "category");
+  }
+  for (const entry of getCityRouteEntries(sorted)) {
+    addPageRoute(entry.canonicalPath, artifactForRoute(entry.canonicalPath), renderCityLandingPage(entry, sorted), "city");
+  }
+  for (const entry of getCapitalRouteEntries(sorted)) {
+    addPageRoute(entry.canonicalPath, artifactForRoute(entry.canonicalPath), renderCapitalLandingPage(entry, sorted), "capital");
+  }
   const digestPairs: Array<{ id: string; slug: string; digest: string }> = [];
   for (const row of sorted) {
     const html = renderDetailPage(row);
     const bytes = Buffer.from(html, "utf8");
-    const artifact = `peluang-usaha/${row.slug}.html`;
-    const outPath = path.join(resolvedOut, "peluang-usaha", `${row.slug}.html`);
+    const route = `/peluang-usaha/${row.slug}`;
+    const artifact = artifactForRoute(route);
+    const address = parseArtifact(artifact);
+    if (address.route !== route || address.kind !== "detail") throw new Error(`expected distribution address mismatch for ${artifact}`);
+    const outPath = path.join(resolvedOut, ...artifact.split("/"));
     fs.writeFileSync(outPath, bytes, { mode: 0o600 });
     const contentDigest = listingProjectionDigest(row);
     digestPairs.push({ id: row.id, slug: row.slug, digest: contentDigest });
     routes.push({
-      route: `/peluang-usaha/${row.slug}`,
+      route,
       artifact,
       kind: "detail",
       id: row.id,

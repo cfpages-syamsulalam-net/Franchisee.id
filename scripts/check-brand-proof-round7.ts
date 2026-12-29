@@ -9,7 +9,20 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 import { BUILD_LISTING_SQL } from "../src/lib/listing-projection-sql.mjs";
-import { renderDetailPage, renderListingPage, renderRemovedListingPage } from "../src/lib/franchise-static";
+import {
+  getCapitalRouteEntries,
+  getCategoryRouteEntries,
+  getCityRouteEntries,
+  renderCapitalIndexPage,
+  renderCapitalLandingPage,
+  renderCategoryIndexPage,
+  renderCategoryLandingPage,
+  renderCityIndexPage,
+  renderCityLandingPage,
+  renderDetailPage,
+  renderListingPage,
+} from "../src/lib/franchise-static";
+import { renderRemovedListingPage } from "../src/lib/listing-removed-stub.mjs";
 import { D1FranchiseRowSchema } from "../src/lib/shared-schemas";
 import { buildSyntheticDjkiCertPdf, generateRsa2048KeyPair, issueSyntheticCert, OID } from "./brand-proof-fixtures";
 import { PY_BIN, PY_VERIFIER, b64, hexSha, runPyVerifierBatch } from "./brand-proof-harness";
@@ -459,11 +472,24 @@ function files(dir: string, prefix = ""): Record<string, Buffer> {
   return out;
 }
 const buildRows = (w: World) => w.rows(BUILD_LISTING_SQL).map((row: any) => D1FranchiseRowSchema.parse(row));
-function writeDist(dir: string, rows: any[], removedSlugs: string[] = ["merek-impostor"]) {
+function writeDist(dir: string, rows: any[]) {
   mkdirSync(path.join(dir, "peluang-usaha"), { recursive: true });
   writeFileSync(path.join(dir, "peluang-usaha", "index.html"), renderListingPage(rows));
   for (const row of rows) writeFileSync(path.join(dir, "peluang-usaha", `${row.slug}.html`), renderDetailPage(row));
-  for (const slug of removedSlugs) writeFileSync(path.join(dir, "peluang-usaha", `${slug}.html`), renderRemovedListingPage());
+  const writeLanding = (canonicalPath: string, html: string) => {
+    const artifact = canonicalPath.replace(/^\/+/, "");
+    const outPath = canonicalPath.endsWith("/")
+      ? path.join(dir, ...artifact.split("/"), "index.html")
+      : path.join(dir, `${artifact}.html`);
+    mkdirSync(path.dirname(outPath), { recursive: true });
+    writeFileSync(outPath, html);
+  };
+  writeLanding("/peluang-usaha/kategori/", renderCategoryIndexPage(rows));
+  writeLanding("/peluang-usaha/kota/", renderCityIndexPage(rows));
+  writeLanding("/peluang-usaha/modal/", renderCapitalIndexPage(rows));
+  for (const entry of getCategoryRouteEntries(rows)) writeLanding(entry.canonicalPath, renderCategoryLandingPage(entry, rows));
+  for (const entry of getCityRouteEntries(rows)) writeLanding(entry.canonicalPath, renderCityLandingPage(entry, rows));
+  for (const entry of getCapitalRouteEntries(rows)) writeLanding(entry.canonicalPath, renderCapitalLandingPage(entry, rows));
   writeFileSync(path.join(dir, "404.html"), "<!doctype html><title>404</title>");
 }
 
@@ -474,7 +500,7 @@ function publisher(w: World) {
     const text = String(url);
     if (text.startsWith("https://api.cloudflare.com/")) {
       const { sql, params = [] } = JSON.parse(String(init.body));
-      const select = /^\s*(select|with)\b/i.test(sql);
+      const select = /^\s*(select|with)\b/i.test(sql) || /\bRETURNING\b/i.test(sql);
       const stmt = w.db.raw.prepare(sql);
       const total = () => Number(w.db.raw.prepare("SELECT total_changes() AS n").get().n);
       const before = total();
@@ -565,6 +591,7 @@ async function f14() {
     `INSERT INTO site_publish_state (site_id, publish_mode, is_enabled, daily_publish_limit, min_publish_interval_minutes)
      VALUES (?, 'cloudflare_deploy_hook', 1, 4, 180)`, SITE,
   );
+  w.run("INSERT INTO site_page_history (site_id, paths) VALUES (?, ?)", SITE, JSON.stringify(["peluang-usaha/merek-impostor.html"]));
   const hide = await toLetterLease(w, takedownOpts());
   assert.equal((await w.worker((await letterResult(w, hide.lease)).body)).status, 200);
   const granted = await toLetterLease(w);

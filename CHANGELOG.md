@@ -1,3 +1,11 @@
+## 2026-12-29 — Removed pages answer with a "no longer available" page
+
+- Every public page address that was ever published is remembered in D1 (`site_page_history`); a production build writes the short noindex stub at each address that no longer has a page.
+- Ordinary, hook and direct production builds use one preparation step. It stops the build on a missing, unexpected or different listing, category, city or capital page before anything is recorded.
+- First release: apply `migrations/0063_site_page_history.sql`, then seed the history once. The seed is a single atomic statement and refuses addresses that `public/_redirects` redirects.
+- A publish stopped by a bad file address or the file limit now says which.
+- Legacy copy accepts an empty snapshot and writes zero brand and category counts.
+
 ## 2026-12-29 — Release safety checks
 
 - The build stops if a dummy value from a review copy is in any site file, so the previous version stays live.

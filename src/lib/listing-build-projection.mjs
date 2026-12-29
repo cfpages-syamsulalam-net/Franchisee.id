@@ -4,10 +4,8 @@ import {
   BUILD_LISTING_SQL,
   BUILD_SITE_ID,
   PUBLIC_LISTING_PROJECTION_FIELDS,
-  REMOVED_LISTING_SLUGS_SQL,
   activePackageIdSubquerySql,
   buildListingSql,
-  buildRemovedListingSlugsSql,
   canonicalProjectionJson,
   structuredLocationsSubquerySql,
 } from "./listing-projection-sql.mjs";
@@ -17,10 +15,8 @@ export {
   BUILD_LISTING_SQL,
   BUILD_SITE_ID,
   PUBLIC_LISTING_PROJECTION_FIELDS,
-  REMOVED_LISTING_SLUGS_SQL,
   activePackageIdSubquerySql,
   buildListingSql,
-  buildRemovedListingSlugsSql,
   canonicalProjectionJson,
   structuredLocationsSubquerySql,
 };

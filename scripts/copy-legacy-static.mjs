@@ -139,7 +139,7 @@ function readDirectoryCounts() {
   const path = join(ROOT_DIR, "json", "d1-franchise-static-data.json");
   if (!existsSync(path)) return null;
   const rows = JSON.parse(readFileSync(path, "utf8"));
-  if (!Array.isArray(rows) || rows.length === 0) return null;
+  if (!Array.isArray(rows)) return null;
   return { brand: rows.length, category: new Set(rows.map((row) => row.category).filter(Boolean)).size };
 }
 

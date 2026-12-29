@@ -1045,3 +1045,23 @@ The two histories above now run as one tree. This section supersedes their state
 ## Sign-in setting
 
 The Clerk publishable key is read from the Pages variable `PUBLIC_CLERK_PUBLISHABLE_KEY` through `/auth-config`. Code holds no copy. Release checks: `scripts/check-no-review-dummies.mjs` (first step of the build), `scripts/check-live-signin.mjs` and `.github/workflows/live-signin-check.yaml` (live site).
+
+## Site page history and removed-page stubs (2026-12-29)
+
+What it does: the D1 table `site_page_history` (one JSON array of public HTML paths per site; at most 20,000 paths and 1,048,576 bytes) is merged with each production build. Addresses in the history with no current page get the canonical stub from `src/lib/listing-removed-stub.mjs`.
+
+- `scripts/page-address.mjs`: the only HTML path/route conversion and validation. A path is accepted only if its route maps back to the same file (version-1 receipts keep the validator they were issued under). `foo.html` and `foo/index.html` share one identity.
+- `scripts/public-page-history.mjs`: one filesystem walk, the atomic D1 merge (the reply must hold every submitted path), the stub writer, the 20,000-file budget and the seed command.
+- `scripts/d1-static-publish-poller.mjs`: `prepareProductionDistribution()` renders the expected pages independently, requires the built listing, category, city, capital and index pages to match them exactly, and only then records history. Hook and direct builds reach it through `prepareReceiptForAttempt()`.
+- `scripts/host-publish-build.mjs`: one staged production build inside one backup/rollback boundary, with the fixed production account and database. Preview and local builds record nothing. `--limit` is refused with production export staging and never prunes.
+
+First release (needs production credentials; in this order):
+
+1. Apply `migrations/0063_site_page_history.sql` to production D1.
+2. Check the verified previous deployment folder offline: `node scripts/public-page-history.mjs seed --site-id site_franchisee_id --root <folder>`.
+3. With `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID` and `CLOUDFLARE_API_TOKEN` set, repeat with `--apply`. A populated row is never overwritten; the command fails if that row lacks any inventory path. Both steps also refuse any path that a rule in `public/_redirects` redirects: remove those from the folder first, because a stub at a redirected address can never be verified.
+4. Release the application. A build fails closed while the history row is missing or empty.
+
+Test (offline): `node scripts/test-d1-static-publish-poller.mjs`, `pnpm exec tsx scripts/check-removed-listing-pages.ts`, `pnpm exec tsx scripts/check-hook-publication.ts`.
+
+Undo: revert the application change and redeploy. The table is additive and can stay.

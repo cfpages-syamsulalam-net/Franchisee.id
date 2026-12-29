@@ -19,9 +19,22 @@ import {
   classifyHostBuild,
 } from "./d1-static-publish-poller.mjs";
 import { runHostPublishBuild } from "./host-publish-build.mjs";
-import { fetchPublicExportBounded, ORDINARY_D1_MAX_BYTES, PUBLIC_EXPORT_MAX_BYTES, stagedRemovedListingSlugsPath } from "./d1-public-export.mjs";
+import { fetchPublicExportBounded, ORDINARY_D1_MAX_BYTES, PUBLIC_EXPORT_MAX_BYTES } from "./d1-public-export.mjs";
 import { BUILD_SQL } from "./d1-build-core";
-import { renderDetailPage, renderListingPage } from "../src/lib/franchise-static";
+import {
+  getCapitalRouteEntries,
+  getCategoryRouteEntries,
+  getCityRouteEntries,
+  renderCapitalIndexPage,
+  renderCapitalLandingPage,
+  renderCategoryIndexPage,
+  renderCategoryLandingPage,
+  renderCityIndexPage,
+  renderCityLandingPage,
+  renderDetailPage,
+  renderListingPage,
+} from "../src/lib/franchise-static";
+import { renderRemovedListingPage } from "../src/lib/listing-removed-stub.mjs";
 import { D1FranchiseRowSchema } from "../src/lib/shared-schemas";
 import { createRealSchemaDb } from "./part2a-helpers";
 
@@ -56,6 +69,7 @@ const hostEnv: Record<string, string> = {
 
 function seedSite(db: any) {
   db.prepare("UPDATE site_publish_state SET publish_mode = 'cloudflare_deploy_hook', is_enabled = 1, daily_publish_limit = 12, min_publish_interval_minutes = 30, stale_queued_after_minutes = 120, last_publish_triggered_at = NULL, last_published_at = NULL, daily_publish_date = NULL, daily_publish_count = 0, pending_count = 0, queued_count = 0, dirty_since = NULL WHERE site_id = ?").run(home);
+  db.prepare("INSERT OR IGNORE INTO site_page_history (site_id, paths) VALUES (?, ?)").run(home, JSON.stringify(["peluang-usaha/index.html"]));
   db.prepare("INSERT OR IGNORE INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet, source_site_id) VALUES ('f-a', 'Brand A', 'brand-a', 'free', 'free', 'FRANCHISOR', ?)").run(home);
   db.prepare("INSERT OR IGNORE INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet, source_site_id) VALUES ('f-b', 'Brand B', 'brand-b', 'free', 'free', 'FRANCHISOR', ?)").run(home);
   db.prepare("INSERT OR IGNORE INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, is_primary) VALUES ('pub-a-home', 'f-a', ?, 'brand-a', 'published', 1)").run(home);
@@ -101,6 +115,20 @@ function writeRealDist(db: any, dir: string, options: { overrideRows?: any[]; br
     }
     fs.writeFileSync(path.join(dir, "peluang-usaha", `${row.slug}.html`), detailHtml);
   }
+  const writeLanding = (canonicalPath: string, html: string) => {
+    const artifact = canonicalPath.replace(/^\/+/, "");
+    const outPath = canonicalPath.endsWith("/")
+      ? path.join(dir, ...artifact.split("/"), "index.html")
+      : path.join(dir, `${artifact}.html`);
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, html);
+  };
+  writeLanding("/peluang-usaha/kategori/", renderCategoryIndexPage(rows));
+  writeLanding("/peluang-usaha/kota/", renderCityIndexPage(rows));
+  writeLanding("/peluang-usaha/modal/", renderCapitalIndexPage(rows));
+  for (const entry of getCategoryRouteEntries(rows)) writeLanding(entry.canonicalPath, renderCategoryLandingPage(entry, rows));
+  for (const entry of getCityRouteEntries(rows)) writeLanding(entry.canonicalPath, renderCityLandingPage(entry, rows));
+  for (const entry of getCapitalRouteEntries(rows)) writeLanding(entry.canonicalPath, renderCapitalLandingPage(entry, rows));
   fs.writeFileSync(path.join(dir, "404.html"), "<!doctype html><title>404</title>");
   fs.writeFileSync(path.join(dir, "css", "x.css"), "body{color:black}");
 }
@@ -139,7 +167,7 @@ function makeFetch(db: any) {
       const body = JSON.parse(String(init.body || "{}"));
       const sql = String(body.sql);
       const params = Array.isArray(body.params) ? body.params : [];
-      const select = /^\s*(select|with)\b/i.test(sql);
+      const select = /^\s*(select|with)\b/i.test(sql) || /\bRETURNING\b/i.test(sql);
       const stmt = db.prepare(sql);
       let rows: any[] = [];
       let changes = 0;
@@ -166,8 +194,10 @@ function makeFetch(db: any) {
       const files = state.distFiles || {};
       const content = Object.hasOwn(files, artifact) ? files[artifact] : null;
       if (!content) return new Response("missing", { status: 404 });
+      const isStub = Buffer.from(content).equals(Buffer.from(renderRemovedListingPage(), "utf8"));
+      const isDetail = Buffer.from(content).includes(Buffer.from("astro-generated:d1-franchisee.id", "utf8"));
       const bytes = state.tamperPath === parsed.pathname ? Buffer.from("<!doctype html><title>another page</title>")
-        : parsed.pathname.startsWith("/peluang-usaha") ? Buffer.concat([content, Buffer.from('<script src="/cdn-cgi/scripts/email-decode.min.js"></script>')])
+        : parsed.pathname.startsWith("/peluang-usaha") && isDetail && !isStub ? Buffer.concat([content, Buffer.from('<script src="/cdn-cgi/scripts/email-decode.min.js"></script>')])
         : content;
       const body = new ArrayBuffer(bytes.length);
       new Uint8Array(body).set(bytes);
@@ -206,9 +236,12 @@ async function main() {
         fetchImpl: fetchImpl as never,
         distDir: ordinaryDir,
         log: () => {},
-        runSiteBuild: () => {
+        runSiteBuild: async (buildEnv) => {
           ran = true;
           writeRealDist(db, ordinaryDir);
+          if (buildEnv?.PUBLISH_EXPORT_STAGING_FILE) {
+            fs.writeFileSync(buildEnv.PUBLISH_EXPORT_STAGING_FILE, JSON.stringify(db.prepare(BUILD_SQL).all()), "utf8");
+          }
         },
       });
       assert.equal(ran, true);
@@ -417,7 +450,9 @@ async function main() {
       const receiptB = JSON.parse(fs.readFileSync(path.join(distB, "publish-receipt.json"), "utf8"));
       assert(receiptB.routes.includes("/peluang-usaha/brand-b"));
       assert(!receiptB.routes.some((route: string) => route.startsWith("/peluang-usaha/brand-a")));
-      assert(receiptB.removed_routes.includes("/peluang-usaha/brand-a"));
+      assert(receiptB.stub_routes.includes("/peluang-usaha/brand-a"), "historical route is returned as a stub route");
+      assert(!receiptB.removed_routes.includes("/peluang-usaha/brand-a"), "stubbed historical route is not also absent");
+      assert.ok(fs.readFileSync(path.join(distB, "peluang-usaha", "brand-a.html")).equals(Buffer.from(renderRemovedListingPage(), "utf8")), "historical route receives the exact canonical stub");
       state.distFiles = filesOf(distB);
       const finalizedB = await finalizeAttempt(pollerEnv, fetchImpl as never, { now: "2026-12-26T14:05:00.000Z", attemptId: pollB.attempt_id });
       assert.equal(finalizedB.verified, true);
@@ -513,7 +548,6 @@ async function main() {
           runSiteBuild: (buildEnv) => {
             if (buildEnv.PUBLISH_EXPORT_STAGING_FILE) {
               fs.writeFileSync(buildEnv.PUBLISH_EXPORT_STAGING_FILE, `${JSON.stringify(bigRes.rows)}\n`, "utf8");
-              fs.writeFileSync(stagedRemovedListingSlugsPath(buildEnv.PUBLISH_EXPORT_STAGING_FILE), "[]\n", "utf8");
             }
             writeRealDist(bigDb, bigDist, { overrideRows: bigRes.rows });
           },
@@ -750,15 +784,13 @@ async function main() {
               const body = JSON.parse(String(init.body || '{}'));
               const sql = String(body.sql || '');
               const params = Array.isArray(body.params) ? body.params : [];
-              const isSel = /^\\s*(select|with)\\b/i.test(sql);
+              const isSel = /^\\s*(select|with)\\b/i.test(sql) || /\\bRETURNING\\b/i.test(sql);
               const stmt = db.prepare(sql);
               let rows = []; let changes = 0;
+              const before = Number(db.prepare('SELECT total_changes() AS n').get().n);
               if (isSel) rows = stmt.all(...params);
-              else {
-                const before = Number(db.prepare('SELECT total_changes() AS n').get().n);
-                stmt.run(...params);
-                changes = Number(db.prepare('SELECT total_changes() AS n').get().n) - before;
-              }
+              else stmt.run(...params);
+              changes = Number(db.prepare('SELECT total_changes() AS n').get().n) - before;
               return new Response(JSON.stringify({ success: true, result: [{ success: true, results: rows, meta: { changes, rows_read: rows.length } }] }), { status: 200 });
             }
             throw new Error('UNPLANNED_NETWORK_TRANSPORT: ' + u.slice(0, 120));
@@ -854,10 +886,11 @@ async function main() {
           "2026-12-26T18:00:01.000Z",
           "2026-12-26T18:15:00.000Z",
         );
-        assert(!fs.existsSync(path.join(fxDist, "peluang-usaha", "brand-a.html")), "Brand A removed from dist after hide");
+        assert.ok(fs.readFileSync(path.join(fxDist, "peluang-usaha", "brand-a.html")).equals(Buffer.from(renderRemovedListingPage(), "utf8")), "Brand A replaced by the exact canonical stub after hide");
         assert(fs.existsSync(path.join(fxDist, "peluang-usaha", "brand-b.html")), "Brand B retained after removing A");
         const rmReceipt = JSON.parse(fs.readFileSync(path.join(fxDist, "publish-receipt.json"), "utf8"));
-        assert(rmReceipt.removed_routes.includes("/peluang-usaha/brand-a"), "removal recorded in sealed receipt removed_routes");
+        assert(rmReceipt.stub_routes.includes("/peluang-usaha/brand-a"), "historical removal recorded in sealed receipt stub_routes");
+        assert(!rmReceipt.removed_routes.includes("/peluang-usaha/brand-a"), "historical removal is not also a removed_routes entry");
       } finally {
         try { fxSqlite?.close(); } catch { /* already closed */ }
         try {
