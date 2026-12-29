@@ -1,0 +1,23 @@
+name: Layout check
+
+on:
+  push:
+    branches: [main]
+    paths: ["**.html", "**.css", "scripts/check-layout.mjs", "tests/layout-baseline.json"]
+  pull_request:
+    paths: ["**.html", "**.css", "scripts/check-layout.mjs", "tests/layout-baseline.json"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/check-layout.mjs

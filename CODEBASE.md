@@ -1043,3 +1043,7 @@ The two histories above now run as one tree. This section supersedes their state
 ## Sign-in setting
 
 The Clerk publishable key is read from the Pages variable `PUBLIC_CLERK_PUBLISHABLE_KEY` through `/auth-config`. Code holds no copy. Release checks: `scripts/check-no-review-dummies.mjs` (first step of the build), `scripts/check-live-signin.mjs` and `.github/workflows/live-signin-check.yaml` (live site).
+
+## Layout guard
+
+- `scripts/check-layout.mjs`: serves the repository locally, opens public pages in headless Chrome with page scripts and outside requests off, and compares block spacing, background, width and centring with `tests/layout-baseline.json`. `--update` accepts, `--shots <dir>` writes screenshots. Workflow: `.github/workflows/layout-check.yaml`.

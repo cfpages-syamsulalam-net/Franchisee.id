@@ -1,3 +1,9 @@
+## 2026-12-30 — Sign-up and login layout restored, and a layout guard
+
+- The header banner and spacing on `/daftar/` and `/login/` are back; the sign-up form is centred and full width again.
+- On phones all three sign-up tabs fit on screen.
+- New `scripts/check-layout.mjs` with `tests/layout-baseline.json` and a `Layout check` workflow: an unintended layout change fails.
+
 ## 2026-12-29 — Publish time in the submit message
 
 - After submitting, franchisors are told the page usually appears within 24 hours.

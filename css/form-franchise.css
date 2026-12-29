@@ -5,3 +5,22 @@
 @import url("/css/form-franchise/04-alerts-status.css");
 @import url("/css/form-franchise/05-packages-responsive.css");
 @import url("/css/form-franchise/06-claim-autocomplete.css");
+
+/* The tab panels sit in a flex column: without this they shrink to their text and hang to the left. */
+#tab-franchisee,
+#tab-franchisor,
+#tab-klaim {
+  width: 100%;
+}
+
+/* Phones: keep all three tabs on screen. */
+@media (max-width: 480px) {
+  .registration-tabs .tab-btn {
+    padding: 8px 8px !important;
+    font-size: 0.72rem !important;
+    white-space: nowrap;
+  }
+  .registration-tabs .tab-btn i {
+    display: none;
+  }
+}

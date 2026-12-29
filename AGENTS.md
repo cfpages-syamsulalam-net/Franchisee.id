@@ -195,10 +195,22 @@ A plan for a new feature says what it costs against this table. If it cannot fit
 
 - The next step is understood without reading: guide franchisee and franchisor step by step.
 - Little text. A long explanation goes into a tooltip (`data-fr-tooltip`, `js/shared-tooltip.js`) and shows only when needed. Never shorten away warnings, declarations, error messages or rules links.
-- On forms, the first field is visible without scrolling.
+- Keep the look of the site: header banners, spacing and colours stay unless the owner asks to change them. "Less text" means less text, not a tighter page.
+- Change only what the task names. New styles are scoped to the new element (its id or class); never override theme or layout classes (`.elementor-*`) or use `!important` on them.
+- Removing content can move a layout: check the page after deleting anything.
 - Navigation items are aligned.
 - Links must be readable: the theme's default link colour is white, so links on light backgrounds need their own colour.
 - Done work stays marked ✅ in `PRD.md`; read it before redoing anything.
+
+## Layout guard
+
+`node scripts/check-layout.mjs` compares the spacing, backgrounds, widths and centring of the public pages with `tests/layout-baseline.json`, at laptop and phone size.
+
+- Run it before every push that touches HTML or CSS. It must pass.
+- A worker that changes a page must run it; a job that forbids rendering pages is not accepted until someone has run it and looked.
+- `--update` accepts a new layout. Use it only for a change the owner asked for, after looking at `--shots <folder>`, and say so in the commit.
+- On the owner's laptop `.git/hooks/pre-push` runs it; the `Layout check` workflow runs it on GitHub.
+- Signed-in pages are not covered: open them after a release.
 
 ## Releasing
 
