@@ -35,9 +35,17 @@
     root.innerHTML = authTemplate(normalizeAuthMode(defaultMode, isLoginOnly), {
       isLoginOnly,
     });
+    selectRoleFromLink(root);
     bindAuthEvents(root);
     showInitialAuthMessage(root);
     renderSessionState(root);
+  }
+
+  function selectRoleFromLink(root) {
+    const role = AuthCore.requestedRoleFromSearch();
+    if (!role) return;
+    const input = root.querySelector(`[data-auth-form="register"] input[name="role"][value="${role}"]`);
+    if (input) input.checked = input.defaultChecked = true;
   }
 
   function authTemplate(mode, options = {}) {

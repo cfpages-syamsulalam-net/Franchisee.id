@@ -86,9 +86,32 @@ function checkAuthNextTargets() {
   assert.equal(auth.getPendingNext(), "/dashboard");
   authWindow.location.search = "?next=%2Fdashboard%3Ftab%3Dusers";
   assert.equal(auth.nextUrl(root(null)), "/dashboard?tab=users");
+
+  for (const [search, role] of [
+    ["?mode=register&role=franchisor", "franchisor"],
+    ["?mode=register&role=franchisee", "franchisee"],
+    ["?mode=register&role=admin", ""],
+    ["?mode=register", ""],
+  ]) {
+    authWindow.location.search = search;
+    assert.equal(auth.requestedRoleFromSearch(), role, search);
+  }
 }
 
 checkAuthNextTargets();
+
+// The link's role must reach the radio buttons of the rendered register form.
+const applied = [];
+const clientSource = readFileSync("js/auth-clerk.js", "utf8");
+const selectRole = clientSource.slice(clientSource.indexOf("function selectRoleFromLink"), clientSource.indexOf("function authTemplate"));
+const input = {};
+runInNewContext(`${selectRole}\nselectRoleFromLink(root);`, {
+  AuthCore: { requestedRoleFromSearch: () => "franchisor" },
+  root: { querySelector: selector => (applied.push(selector), input) },
+});
+assert.deepEqual(applied, ['[data-auth-form="register"] input[name="role"][value="franchisor"]']);
+assert.equal(input.checked, true);
+assert.ok(clientSource.includes("selectRoleFromLink(root);\n") || clientSource.includes("selectRoleFromLink(root);\r\n"));
 
 const failures = [];
 const webhookBody = readFileSync("functions/_clerk-auth.js", "utf8")

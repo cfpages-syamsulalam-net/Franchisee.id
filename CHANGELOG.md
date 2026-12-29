@@ -1,3 +1,8 @@
+## 2026-12-29 — "Daftar sebagai franchisor" links start on Franchisor
+
+- Every link that asked to register as a franchisor opened the form with Franchisee selected. The form now starts on the role named in the link.
+- The register form no longer says "this email is not registered" before an email has been typed.
+
 ## 2026-12-29 — Note: the signed-letter check cannot accept a real letter yet
 
 - `PRD.md` now says the check expects certificate details that commercial signing providers do not issue. Tests passed with certificates made for testing. The feature stays switched off.

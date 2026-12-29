@@ -300,6 +300,7 @@
       clerkErrorMessage,
       nextUrl,
       registrationNextUrl,
+      requestedRoleFromSearch,
       oauthCallbackUrl,
     };
 
@@ -619,6 +620,12 @@
         return rootNext;
       }
       return safeNextPath(next) || rootNext || "/profil/";
+    }
+
+    // "Daftar sebagai franchisor" links carry ?role=; the form must start on that choice.
+    function requestedRoleFromSearch() {
+      const role = new URLSearchParams(window.location.search).get("role") || "";
+      return SELF_ASSIGNABLE_ROLES.has(role) ? role : "";
     }
 
     function registrationNextUrl(role) {

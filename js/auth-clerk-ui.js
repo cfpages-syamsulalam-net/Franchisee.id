@@ -66,7 +66,7 @@
           ${isLoginOnly ? "" : `<form class="fr-auth-form" data-auth-form="register" ${!isRegister ? "hidden" : ""} aria-hidden="${!isRegister ? "true" : "false"}">
             <div class="fr-auth-context">
               <h2><i class="fas fa-user-plus" aria-hidden="true"></i> Lengkapi pendaftaran Anda</h2>
-              <p>Email ini belum terdaftar, jadi login pertama Anda sekaligus membuat akunnya. Pilih peran Anda, lalu lanjutkan dengan Google (lebih disarankan) atau buat password.</p>
+              <p>Belum punya akun? Pilih peran Anda, lalu lanjutkan dengan Google (lebih disarankan) atau buat password.</p>
             </div>
             <div class="fr-auth-role-control" aria-label="Daftar sebagai">
               <div class="fr-auth-role-title"><i class="fas fa-users" aria-hidden="true"></i> Daftar sebagai</div>
