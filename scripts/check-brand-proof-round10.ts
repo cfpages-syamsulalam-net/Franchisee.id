@@ -173,7 +173,7 @@ async function newerPage() {
     {
       const s = await filled(takedownCase);
       const run = await submitHeldAt(s.page, point);
-      await s.page.tab("summary");
+      await s.page.tab("listing");
       await unchanged(s.page, run.finish, AFTER[point].writes, `F11 same account re-rendered, ${point}`);
     }
     // The same page with a refresh begun and not finished.
@@ -285,7 +285,7 @@ async function interruptedStart() {
   };
   const away = async (page: Page, tc: Case) => {
     if (tc.purpose === "badge") await page.pick(listings.second);
-    else await page.tab("summary");
+    else await page.tab("listing");
   };
   const back = async (page: Page, tc: Case) => {
     if (tc.purpose === "badge") await page.pick(listings.first);
@@ -410,7 +410,7 @@ async function interruptedStart() {
                 assert.equal(s.page.form.fields.submit.disabled, true, `${label}: the file can be sent again`);
               }
               if (tc.purpose === "badge" && reply === "lost here") await away(s.page, tc);
-              await (tc.purpose === "badge" ? back(s.page, tc) : s.page.tab("summary"));
+              await (tc.purpose === "badge" ? back(s.page, tc) : s.page.tab("listing"));
               assertChecking(s.w, s.page, tc, stage, label);
               assert.equal(lookups(s.page, tc), before + 1, `${label}: one recovery read`);
               await revisit(s.page, tc);
@@ -952,7 +952,7 @@ async function interruptedStart() {
             }
             await page.pick(listings.first);
           } else {
-            await page.tab("summary");
+            await page.tab("listing");
             if (holdInitial) {
               initialLookup.release();
               await settle();
@@ -1014,7 +1014,7 @@ async function interruptedStart() {
         await page.pick(listings.second);
         await page.pick(listings.first);
       } else {
-        await page.tab("summary");
+        await page.tab("listing");
       }
       await settle();
       assert.ok(emptyLookup.taken, `${label}: overlapping empty lookup held`);
@@ -1039,7 +1039,7 @@ async function interruptedStart() {
         await page.pick(listings.second);
         await page.pick(listings.first);
       } else {
-        await page.tab("summary");
+        await page.tab("listing");
       }
       assert.equal(resumeId(page), id, `${label}: empty read was not cached as miss`);
       assert.equal(proofRowCount(page, id), 1, `${label}: matching row shown on reselection`);
@@ -1070,7 +1070,7 @@ async function interruptedStart() {
           await page.pick(listings.second);
           await page.pick(listings.first);
         } else {
-          await page.tab("summary");
+          await page.tab("listing");
         }
         startHold.release();
         await submitted;
@@ -1393,7 +1393,7 @@ async function interruptedStart() {
     const label = "F11 interrupted complaint, tab switched";
     const s = await filled(takedownCase);
     const run = await submitHeldAt(s.page, "start answer");
-    await s.page.tab("summary");
+    await s.page.tab("listing");
     assert.equal(resumeId(s.page), startedId(s.w), `${label}: bound on the redrawn form`);
     await run.finish();
     assert.deepEqual(uploadsSent(s.page), [], label);

@@ -103,7 +103,15 @@ const fake = async () => identity;
 require.cache[authId]!.exports = { ...realAuth, requireD1User: fake, requireD1UserFast: fake };
 const { onRequestPost } = require("../functions/dashboard-data.js");
 
-const env = { franchise_db: D };
+const env = {
+  franchise_db: D,
+  FRANCHISE_ASSETS_PRIVATE: {
+    async get(key: string) {
+      if (key !== "premium-receipts/v1/order_1/proof_1.png") return null;
+      return { size: 123, body: new Response(new Uint8Array(123)).body };
+    },
+  },
+};
 
 async function post(payload: Record<string, unknown>) {
   return onRequestPost({

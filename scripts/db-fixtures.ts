@@ -53,8 +53,12 @@ export const REQUIRED_MIGRATIONS = [
   "0062_receipt_asset_order_link.sql",
 ];
 
+function defaultLiveSchema(): string {
+  return liveSchemaCandidates().find((candidate) => fs.existsSync(candidate)) || INTEGRATED_SCHEMA;
+}
+
 /** Loads a snapshot and every additive migration from 0048, each once, under the hosted ceilings, and checks the result. */
-export function applySchema(db: any, liveSchema: string = INTEGRATED_SCHEMA) {
+export function applySchema(db: any, liveSchema: string = defaultLiveSchema()) {
   if (!fs.existsSync(liveSchema)) throw new Error(`the supplied live schema fixture is required for this test: ${liveSchema}`);
   applyHostedLimits(db);
   db.exec("PRAGMA foreign_keys=ON");
@@ -78,7 +82,7 @@ export function applySchema(db: any, liveSchema: string = INTEGRATED_SCHEMA) {
   return db;
 }
 
-export function createSchemaDb(liveSchema: string = INTEGRATED_SCHEMA) {
+export function createSchemaDb(liveSchema: string = defaultLiveSchema()) {
   return applySchema(new DatabaseSync(":memory:"), liveSchema);
 }
 

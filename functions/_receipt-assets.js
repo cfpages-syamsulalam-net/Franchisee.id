@@ -570,3 +570,26 @@ function readU24LE(b, p) {
 function readU32LE(b, p) {
   return (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0;
 }
+
+/**
+ * Delete the private files of replaced receipts, whichever order they belong to. A failed delete leaves the rows
+ * 'rejected', so the next upload, staff decision or payment queue view tries again. One storage call for up to 90.
+ */
+export async function purgeReplacedReceipts(db, bucket) {
+  if (typeof bucket?.delete !== "function") return;
+  const { results } = await db
+    .prepare(
+      "SELECT id, r2_key FROM franchise_assets WHERE status = 'rejected' AND r2_bucket = ? AND asset_type = 'document' AND substr(r2_key, 1, 17) = 'premium-receipts/' LIMIT 90",
+    )
+    .bind(RECEIPT_BUCKET)
+    .all();
+  if (!results?.length) return;
+  await bucket.delete(results.map((row) => row.r2_key));
+  await db
+    .prepare(
+      `UPDATE franchise_assets SET status = 'deleted', updated_at = CURRENT_TIMESTAMP
+       WHERE status = 'rejected' AND id IN (${results.map(() => "?").join(", ")})`,
+    )
+    .bind(...results.map((row) => row.id))
+    .run();
+}

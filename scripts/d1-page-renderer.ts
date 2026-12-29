@@ -32,7 +32,7 @@ export function buildUnclaimedItems(rows: D1FranchiseRow[]) {
       slug: row.slug,
     }))
     .filter((item) => {
-      const key = item.brand_name.toLowerCase();
+      const key = item.slug.toLowerCase();
       if (seen.has(key)) return false;
       seen.add(key);
       return true;

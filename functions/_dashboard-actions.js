@@ -1,5 +1,5 @@
 import { AuthError } from "./_clerk-auth.js";
-import { verifyReceiptAsset } from "./_receipt-assets.js";
+import { purgeReplacedReceipts, verifyReceiptAsset } from "./_receipt-assets.js";
 import {
   PREMIUM_NETWORK_SITE_IDS,
   PREMIUM_PLAN_CODE,
@@ -1602,7 +1602,7 @@ export async function handleUpdatePremiumSettings(db, auth, data) {
   return jsonResponse({ success: true, settings });
 }
 
-export async function handleReviewPremiumPayment(db, auth, data) {
+export async function handleReviewPremiumPayment(db, auth, data, env = {}) {
   assertAdmin(auth);
   const confirmation = await db
     .prepare(
@@ -1627,10 +1627,12 @@ export async function handleReviewPremiumPayment(db, auth, data) {
   // Payer and listing must be the order's own, with or without a receipt.
   const sameParties = confirmation.user_id === confirmation.order_user_id
     && confirmation.franchise_id === confirmation.order_franchise_id;
+  const approved = data.decision === "approve";
   // The exact receipt that was verified, or its explicit absence, is proven again inside the batch.
+  // A rejection does not need a readable receipt; an approval still does.
   let proofSql = "";
   let proofParams = [];
-  if (confirmation.proof_asset_id) {
+  if (approved && confirmation.proof_asset_id) {
     const asset = await db
       .prepare(
         `SELECT id, franchise_id, uploaded_by_user_id, asset_type, r2_bucket, r2_key,
@@ -1650,7 +1652,34 @@ export async function handleReviewPremiumPayment(db, auth, data) {
       return jsonResponse({
         success: false,
         error: "PREMIUM_PROOF_UNVERIFIED",
-        message: "Bukti transfer tidak dapat diverifikasi. Minta pengguna mengunggah ulang bukti sebelum menyetujui atau menolak.",
+        message: "Bukti transfer tidak dapat diverifikasi. Minta pengguna mengunggah ulang bukti sebelum menyetujui.",
+      }, { status: 409 });
+    }
+    const bucket = env && env.FRANCHISE_ASSETS_PRIVATE;
+    if (!bucket || typeof bucket.get !== "function") {
+      return jsonResponse({
+        success: false,
+        error: "RECEIPT_STORAGE_UNAVAILABLE",
+        message: "Penyimpanan bukti transfer sedang tidak tersedia. Coba lagi nanti.",
+      }, { status: 503 });
+    }
+    let stored = null;
+    try {
+      stored = await bucket.get(asset.r2_key);
+    } catch (_error) {
+      return jsonResponse({
+        success: false,
+        error: "RECEIPT_STORAGE_UNAVAILABLE",
+        message: "Penyimpanan bukti transfer sedang tidak tersedia. Coba lagi nanti.",
+      }, { status: 503 });
+    }
+    // Only the size is needed: close the download.
+    await stored?.body?.cancel?.().catch(() => {});
+    if (!stored || Number(stored.size) !== verdict.fileSizeBytes) {
+      return jsonResponse({
+        success: false,
+        error: "PREMIUM_PROOF_UNVERIFIED",
+        message: "Bukti transfer tidak dapat diverifikasi. Minta pengguna mengunggah ulang bukti sebelum menyetujui.",
       }, { status: 409 });
     }
     proofSql = ` AND EXISTS (SELECT 1 FROM franchise_assets a
@@ -1670,7 +1699,6 @@ export async function handleReviewPremiumPayment(db, auth, data) {
     }, { status: 409 });
   }
 
-  const approved = data.decision === "approve";
   const status = approved ? "approved" : "rejected";
   const orderStatus = approved ? "paid" : "rejected";
   const preToken = decisionToken();
@@ -1887,6 +1915,7 @@ export async function handleReviewPremiumPayment(db, auth, data) {
       related_entity_id: confirmation.order_id,
     }),
   ]);
+  await purgeReplacedReceipts(db, env?.FRANCHISE_ASSETS_PRIVATE).catch(() => {});
   return jsonResponse({ success: true, status });
 }
 

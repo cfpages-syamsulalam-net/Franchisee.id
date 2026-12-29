@@ -2,6 +2,8 @@
 
 Last updated: 2026-06-26 00:23 (Asia/Jakarta)
 
+Which role sees which tab, and where each block belongs, is now kept in [`docs/product/PROFILE_ROLES.md`](../product/PROFILE_ROLES.md).
+
 ## Objective
 Create `/profil` as the logged-in user control center for Franchisee.id:
 

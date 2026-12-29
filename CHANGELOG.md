@@ -1,3 +1,11 @@
+## 2026-12-30 — Sign-up and login layout restored, and a layout guard
+
+- The header banner and spacing on `/daftar/` and `/login/` are back; the sign-up form is centred and full width again.
+- On phones all three sign-up tabs fit on screen.
+- `/profil`: brand proof and submission history moved from above every tab to the Listing tab, restyled. Franchisees no longer see it. A franchisor with statements to tick is sent there first.
+- New page map `docs/product/PROFILE_ROLES.md`, checked by `scripts/check-profile-roles.mjs`.
+- New `scripts/check-layout.mjs` with `tests/layout-baseline.json` and a `Layout check` workflow: an unintended layout change fails.
+
 ## 2026-12-29 — Removed pages answer with a "no longer available" page
 
 - Every public page address that was ever published is remembered in D1 (`site_page_history`); a production build writes the short noindex stub at each address that no longer has a page.
@@ -5,6 +13,19 @@
 - First release: apply `migrations/0063_site_page_history.sql`, then seed the history once. The seed is a single atomic statement and refuses addresses that `public/_redirects` redirects.
 - A publish stopped by a bad file address or the file limit now says which.
 - Legacy copy accepts an empty snapshot and writes zero brand and category counts.
+
+## 2026-12-29 — Publish time in the submit message
+
+- After submitting, franchisors are told the page usually appears within 24 hours.
+
+## 2026-12-29 — Claim and Premium receipt fixes
+
+- Claim links open the right listing, including listings that share a brand name; a new claim link clears the saved state of another brand, and an older draft no longer changes the claimed brand name.
+- Brand names are stored and compared with extra spaces collapsed.
+- A replaced Premium receipt is removed from private storage, and a failed removal is retried at the next upload, staff decision or payment queue view. An upload refused because the order changed meanwhile is removed too. Staff can reject a confirmation without a readable receipt; approval still checks it.
+- Removed the unused builders `js/build-listing.js` and `js/build-details.js`.
+- Regenerated `json/unclaimed-brands.json` (adds the second Ayam Geprek Juara listing).
+- New checks: `scripts/check-claim-flow.ts`, `scripts/check-receipt-flow.ts`.
 
 ## 2026-12-29 — Release safety checks
 

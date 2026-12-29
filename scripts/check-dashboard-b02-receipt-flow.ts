@@ -179,13 +179,13 @@ async function main() {
   const pendingRows = count("franchise_assets WHERE status = 'pending_review'");
   check("unacknowledged uploads stay pending, not active", pendingRows === 2 && count("franchise_assets WHERE status = 'active'") === 1);
 
-  // Order expiring during the storage put aborts activation and keeps the reservation pending.
+  // Order expiring during the storage put aborts activation and discards that upload.
   bucket.setOnPut(async () => run("UPDATE premium_orders SET status = 'expired' WHERE id = 'two'"));
   const raced = await onRequestPost({ request: uploadForm("two"), env });
   bucket.setOnPut(null);
   check("expiry during put conflicts 409", raced.status === 409);
   check("raced upload not activated or audited", count("franchise_assets WHERE status = 'active'") === 1 && count("audit_events WHERE action = 'premium.receipt.upload'") === 1);
-  check("raced reservation retained pending", count("franchise_assets WHERE franchise_id = 'a' AND status = 'pending_review'") === 3);
+  check("raced upload discarded", count("franchise_assets WHERE franchise_id = 'a' AND status = 'pending_review'") === 2 && count("franchise_assets WHERE franchise_id = 'a' AND status = 'deleted'") === 1);
 
   // Reset raced fixtures; create a clean second order and upload for payment confirmation.
   db.exec("DELETE FROM franchise_assets WHERE status = 'pending_review'; UPDATE premium_orders SET status = 'pending_payment' WHERE id = 'two';");

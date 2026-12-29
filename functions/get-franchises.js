@@ -246,7 +246,7 @@ function filterClaimSearchRows(franchises, query) {
       min_capital: normalizeText(item.min_capital),
     }))
     .filter((item) => {
-      const key = item.brand_name.toLowerCase();
+      const key = String(item.slug || item.franchise_id || item.brand_name || "").toLowerCase();
       if (seen.has(key)) return false;
       seen.add(key);
       return true;

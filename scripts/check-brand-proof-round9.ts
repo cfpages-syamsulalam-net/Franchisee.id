@@ -103,7 +103,7 @@ async function lateRefresh() {
           await clicking;
           assertCleared(s.page, [s.proofId, s.secondId], label);
           assert.deepEqual(s.page.calls.slice(sent), [], `${label}: a stale refresh asked for more`);
-          await s.page.tab("summary");
+          await s.page.tab("listing");
           await s.page.tab("franchisor");
           assertCleared(s.page, [s.proofId, s.secondId], `${label}, after a tab click`);
         }
@@ -178,8 +178,8 @@ async function alreadyShown() {
     {
       const s = await open();
       s.page.changeSignIn(null, { silent: true });
-      await s.page.tab("summary");
-      await s.page.tab("summary");
+      await s.page.tab("listing");
+      await s.page.tab("listing");
       assertCleared(s.page, [s.proofId], `F11 ${c.purpose}, tab click after sign-out`);
     }
     for (const [name, next] of [["unchanged", undefined], ...changes(c)] as Array<[string, SignIn | undefined]>) {
@@ -211,7 +211,7 @@ async function together() {
   const clicking = s.page.click("data-proof-cancel", s.secondId);
   await settle();
   assert.ok(read.taken, "F11: the complaint target read is pending");
-  await s.page.tab("summary");
+  await s.page.tab("listing");
   assert.ok(!s.page.history().includes("data-proof-preview"), "F11: half of the new profile reached the page");
   assert.ok(s.page.history().includes(`data-proof-cancel="${s.secondId}"`), "F11: the previous page is still whole");
   read.release();

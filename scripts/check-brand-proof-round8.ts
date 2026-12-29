@@ -151,12 +151,12 @@ async function f11() {
       const label = `F11 ${c.purpose}, same-account rerender`;
       const s = await pendingLookup(c, { truncated: true });
       await cancelByOwner(s.w, c, s.proofId);
-      await s.page.tab("summary");
+      await s.page.tab("listing");
       s.release();
       await settle();
       assertDiscarded(s.page, s.proofId, label);
       await c.ask(s.page);
-      await s.page.tab("summary");
+      await s.page.tab("listing");
       await c.ask(s.page);
       assertDiscarded(s.page, s.proofId, `${label}, answer not cached`);
     }
@@ -207,7 +207,7 @@ async function f11() {
     assert.ok(s.page.form === newer, `${label}: the older refresh rendered over it`);
     assert.ok(s.page.html().includes(c.otherName) && !s.page.html().includes(s.proofId), `${label}: old account's page`);
     // Nor the payload behind it: the next re-render still shows the newer account.
-    await s.page.tab("summary");
+    await s.page.tab("listing");
     assert.ok(s.page.html().includes(c.otherName) && !s.page.html().includes(s.proofId), `${label}: old account's payload`);
   }
   // The session changes during authentication: no lookup is sent at all.

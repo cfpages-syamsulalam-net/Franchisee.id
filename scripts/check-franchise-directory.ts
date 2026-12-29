@@ -104,8 +104,6 @@ async function checkLegacyRedirect() {
   assert.ok(!bridgeRendererSource.includes("/peluang-usaha?kategori="), "bridge renderer must emit canonical category routes");
 
   const runtimeSources = [
-    "js/build-details.js",
-    "js/build-listing.js",
     "templates/detail-franchise-tpl.html",
   ];
   const staleRuntimeSources = runtimeSources.filter((file) => legacyCategoryUrlPattern.test(readFileSync(resolve(root, file), "utf8")));

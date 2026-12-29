@@ -151,7 +151,29 @@
   init();
 
   function initialProfileTab() {
-    return new URLSearchParams(window.location.search || "").get("tab") || "summary";
+    // Every link to the brand proof section lands on the tab that holds it.
+    if (window.location.hash === "#bukti-merek") return "listing";
+    const params = new URLSearchParams(window.location.search || "");
+    const tab = params.get("tab");
+    // A link that names a listing is about its proof, also when the anchor got lost on the way.
+    if (params.get("listing") && (!tab || tab === "summary")) return "listing";
+    return tab || "summary";
+  }
+
+  function awaitsDeclaration(data) {
+    return (data?.application_history || []).some((item) => item.awaiting_declaration);
+  }
+
+  // Which role sees what, and where: docs/product/PROFILE_ROLES.md
+  function applicantSlot(place) {
+    const data = state.data || {};
+    // An objection to somebody else's listing is an explicit request from any signed-in account.
+    const objection = (new URLSearchParams(window.location.search || "").get("takedown") || "").trim();
+    if (objection) return place === "top" ? applicantNoticesPanel() : "";
+    if (canSeeFranchisor()) return place === "tab" && state.activeTab === "listing" ? applicantNoticesPanel() : "";
+    const hasOwnRecords = [data.applicant_notices, data.application_history, data.brand_proofs]
+      .some((items) => items && items.length);
+    return place === "tab" && state.activeTab === "summary" && hasOwnRecords ? applicantNoticesPanel() : "";
   }
 
   async function init() {
@@ -430,10 +452,10 @@
         <div class="fr-profile-badges">${roleBadges(data.user.roles)}</div>
       </div>
       ${nextActionPanel()}
-      ${applicantNoticesPanel()}
+      ${applicantSlot("top")}
       <div class="fr-profile-layout">
         <aside class="fr-profile-tabs" aria-label="Menu profil">${renderTabs()}</aside>
-        <section class="fr-profile-panel">${renderActivePanel()}</section>
+        <section class="fr-profile-panel">${renderActivePanel()}${applicantSlot("tab")}</section>
       </div>
       ${state.confirmRole ? roleConfirmModal(state.confirmRole) : ""}
     `;
@@ -1163,6 +1185,17 @@
     }
 
     if (canSeeFranchisor()) {
+      if (awaitsDeclaration(data)) {
+        return nextActionCard({
+          icon: "fa-square-check",
+          tone: "premium",
+          kicker: "Langkah berikutnya",
+          title: "Centang dua pernyataan agar halaman Anda tayang.",
+          copy: "Datanya sudah kami terima.",
+          primaryHref: "/profil/?tab=listing#bukti-merek",
+          primaryLabel: "Lengkapi Pernyataan",
+        });
+      }
       if (!data.completion?.franchisor || !listing) {
         return nextActionCard({
           icon: "fa-store",
@@ -1400,7 +1433,7 @@
         const missing = payload.fields && typeof payload.fields === "object" ? Object.keys(payload.fields) : [];
         throw new Error((payload.message || "Pernyataan belum bisa dikirim.") + (missing.length ? " Kolom belum lengkap: " + missing.join(", ") + "." : ""));
       }
-      if (message) { message.textContent = payload.message || "Data tersimpan. Halaman usaha Anda akan tayang otomatis. Lihat perkembangannya di Profil."; message.setAttribute("data-tone", "success"); }
+      if (message) { message.textContent = payload.message || "Data tersimpan. Halaman usaha Anda akan tayang otomatis, biasanya dalam 24 jam. Lihat perkembangannya di Profil."; message.setAttribute("data-tone", "success"); }
       await loadProfile();
     } catch (error) {
       if (message) { message.textContent = error.message || "Pernyataan belum bisa dikirim."; message.setAttribute("data-tone", "error"); }

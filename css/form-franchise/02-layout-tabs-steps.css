@@ -244,3 +244,28 @@
         height: 7px;
     }
 }
+
+/* The tab panels sit in a flex column: without this they shrink to their text and hang to the left. */
+#tab-franchisee,
+#tab-franchisor,
+#tab-klaim {
+  width: 100%;
+}
+
+/* Narrow screens: keep all three tabs on screen. */
+@media (max-width: 767px) {
+  .registration-tabs .tab-btn {
+    padding: 8px 12px !important;
+    font-size: 0.8rem !important;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 480px) {
+  .registration-tabs .tab-btn {
+    padding: 8px 8px !important;
+    font-size: 0.72rem !important;
+  }
+  .registration-tabs .tab-btn i {
+    display: none;
+  }
+}
