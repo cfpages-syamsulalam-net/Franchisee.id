@@ -13,7 +13,7 @@
     "build:d1:franchises:bridge": "tsx scripts/build-d1-franchise-pages.ts --write-bridge-pages",
     "astro:sync": "pnpm run build:d1:franchises",
     "build": "pnpm run build:astro",
-    "build:astro": "pnpm run auth:status:check && pnpm run resolver:parity:check && node scripts/host-publish-build.mjs",
+    "build:astro": "node scripts/check-no-review-dummies.mjs && pnpm run auth:status:check && pnpm run resolver:parity:check && node scripts/host-publish-build.mjs",
     "build:astro:site": "pnpm run astro:sync && astro build && pnpm run copy:legacy-static && pnpm run build:sitemap",
     "astro:check": "astro check",
     "copy:legacy-static": "node scripts/copy-legacy-static.mjs",

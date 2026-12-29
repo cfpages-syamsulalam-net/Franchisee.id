@@ -1044,4 +1044,4 @@ The two histories above now run as one tree. This section supersedes their state
 
 ## Sign-in setting
 
-The Clerk publishable key is read from the Pages variable `PUBLIC_CLERK_PUBLISHABLE_KEY` through `/auth-config`. Code holds no copy. After copying files from a review folder, check them for dummy values (`placeholder`) before release, and open a signed-in page after publishing.
+The Clerk publishable key is read from the Pages variable `PUBLIC_CLERK_PUBLISHABLE_KEY` through `/auth-config`. Code holds no copy. Release checks: `scripts/check-no-review-dummies.mjs` (first step of the build), `scripts/check-live-signin.mjs` and `.github/workflows/live-signin-check.yaml` (live site).

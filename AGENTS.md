@@ -199,3 +199,13 @@ A plan for a new feature says what it costs against this table. If it cannot fit
 - Navigation items are aligned.
 - Links must be readable: the theme's default link colour is white, so links on light backgrounds need their own colour.
 - Done work stays marked ✅ in `PRD.md`; read it before redoing anything.
+
+## Releasing
+
+A page that answers 200 is not proof that the site works. After every push to main:
+
+1. Run `node scripts/check-live-signin.mjs` once the deployment is live. It must pass.
+2. For a change to sign-in, account, profile or dashboard code, also open one signed-in page and see it load.
+3. If either fails, restore the previous behaviour first, then investigate.
+
+Files copied from a review copy may hold dummy settings. Compare every changed setting with the version before the release. Never weaken or skip the build's dummy check to get a build through.

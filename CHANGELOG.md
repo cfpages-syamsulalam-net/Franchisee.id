@@ -1,3 +1,9 @@
+## 2026-12-29 — Release safety checks
+
+- The build stops if a dummy value from a review copy is in any site file, so the previous version stays live.
+- A check of real sign-in settings runs after every push to main and once a day.
+- Restores one login page value the earlier release replaced.
+
 ## 2026-12-29 — Sign-in setting restored
 
 - Fixes sign-in after the previous release. The sign-in setting now comes from the Cloudflare Pages variable, not from code.
