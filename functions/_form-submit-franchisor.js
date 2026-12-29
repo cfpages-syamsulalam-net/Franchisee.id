@@ -1,5 +1,6 @@
 import { SITE_FRANCHISEE_ID, siteRebuildStatements } from "./_site-publish-queue.js";
 import { commitGuardStatements, decisionToken } from "./_review-guards.js";
+import { unreservedObjectStatements } from "./_active-actor.js";
 import {
   assertDeclarationFields,
   isTypedFormError,
@@ -533,6 +534,7 @@ async function handleBrandSelfPublish(db, data, actor) {
   ];
   statements.push(
     ...commitGuardStatements(db, token, guardCondition, guardParams),
+    ...unreservedObjectStatements(db, ["logo_url", "cover_url", "gallery_urls", "video_url", "proposal_url"].map((field) => normalized[field])),
   );
   try {
     await db.batch(statements);

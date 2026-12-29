@@ -1004,7 +1004,8 @@
       }
       await buttonAction(options.dryRunButton, "Dry-run...", async function () {
         var result = await options.postDashboardAction({ action: "run_ocr_dry_run" });
-        options.setStatus("Dry-run OCR selesai: " + Number(result.processed_count || 0).toLocaleString("id-ID") + " job diproses.", false);
+        var held = countHeld(result);
+        options.setStatus("Dry-run OCR selesai: " + Number(result.processed_count || 0).toLocaleString("id-ID") + " job diproses." + heldNote(held), held > 0);
         await refreshAfterJobMutation();
       }, options.setStatus);
     }
@@ -1049,6 +1050,7 @@
       state.continuousRunStopRequested = false;
       state.continuousRunLeaseId = "";
       var totalProcessed = 0;
+      var totalHeld = 0;
       var totalEnqueued = 0;
       var chunkIndex = 0;
       try {
@@ -1072,6 +1074,7 @@
           });
           var processed = Number(result.processed_count || 0);
           totalProcessed += processed;
+          totalHeld += countHeld(result);
           await refreshAfterJobMutation();
           var pause = findPausedProcessedResult(result.processed || []);
           if (pause) {
@@ -1079,15 +1082,15 @@
             break;
           }
           if (!processed && !Number(enqueued.enqueued || 0)) {
-            options.setStatus("OCR beruntun selesai: tidak ada job pending atau proposal gambar baru untuk diproses. Total diproses " + totalProcessed.toLocaleString("id-ID") + " job.", false);
+            options.setStatus("OCR beruntun selesai: tidak ada job pending atau proposal gambar baru untuk diproses. Total diproses " + totalProcessed.toLocaleString("id-ID") + " job." + heldNote(totalHeld), totalHeld > 0);
             break;
           }
           await delay(1200);
         }
         if (state.continuousRunStopRequested) {
-          options.setStatus("OCR beruntun dihentikan. Total diproses " + totalProcessed.toLocaleString("id-ID") + " job, antrean baru " + totalEnqueued.toLocaleString("id-ID") + ".", false);
+          options.setStatus("OCR beruntun dihentikan. Total diproses " + totalProcessed.toLocaleString("id-ID") + " job, antrean baru " + totalEnqueued.toLocaleString("id-ID") + "." + heldNote(totalHeld), totalHeld > 0);
         } else if (chunkIndex >= 80) {
-          options.setStatus("OCR beruntun berhenti di batas aman 80 chunk. Klik Jalankan OCR lagi kalau masih ada pending.", false);
+          options.setStatus("OCR beruntun berhenti di batas aman 80 chunk. Klik Jalankan OCR lagi kalau masih ada pending." + heldNote(totalHeld), totalHeld > 0);
         }
       } catch (error) {
         options.setStatus(error.message || "OCR beruntun gagal.", true);
@@ -1115,7 +1118,8 @@
       }
       await buttonAction(button, "OCR...", async function () {
         var result = await options.postDashboardAction({ action: "retry_ocr_job", job_id: jobId });
-        options.setStatus("OCR ulang selesai: " + Number(result.processed_count || 0).toLocaleString("id-ID") + " job diproses. Jika provider tetap tidak menemukan cukup teks, status akan menjadi Perlu cek untuk admin review.", false);
+        var held = countHeld(result);
+        options.setStatus("OCR ulang selesai: " + Number(result.processed_count || 0).toLocaleString("id-ID") + " job diproses. Jika provider tetap tidak menemukan cukup teks, status akan menjadi Perlu cek untuk admin review." + heldNote(held), held > 0);
         await refreshAfterJobMutation();
       }, options.setStatus);
     }
@@ -1220,8 +1224,8 @@
           };
         }
         return {
-          isError: false,
-          message: "Chunk awal langsung diproses dari dashboard: " + processed.toLocaleString("id-ID") + " job."
+          isError: countHeld(result) > 0,
+          message: "Chunk awal langsung diproses dari dashboard: " + processed.toLocaleString("id-ID") + " job." + heldNote(countHeld(result))
         };
       } catch (error) {
         return {
@@ -1356,6 +1360,17 @@
       no_text: "Tanpa teks",
       all: "Semua job"
     }[value] || value || "Status tidak diketahui";
+  }
+
+  function countHeld(result) {
+    return ((result && result.processed) || []).filter(function (item) {
+      return item && item.status === "unresolved";
+    }).length;
+  }
+
+  // Held jobs are neither saved nor gone from the queue; they are reported apart and never re-run by themselves.
+  function heldNote(count) {
+    return count ? " " + count.toLocaleString("id-ID") + " job tertahan karena hasilnya belum pasti; perlu diperiksa manual." : "";
   }
 
   function findPausedProcessedResult(items) {

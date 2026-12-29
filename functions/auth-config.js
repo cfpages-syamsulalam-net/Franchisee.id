@@ -1,4 +1,4 @@
-const PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsuZnJhbmNoaXNlZS5pZCQ";
+const PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_placeholder_review";
 
 export async function onRequestGet({ env }) {
   const publishableKey =

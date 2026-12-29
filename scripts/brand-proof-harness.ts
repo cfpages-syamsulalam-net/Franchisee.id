@@ -8,6 +8,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 import { sha256Bytes } from "./brand-proof-fixtures";
+import { INTEGRATED_SCHEMA, createSchemaDb } from "./db-fixtures";
 
 const req = createRequire(__filename);
 const { DatabaseSync } = req("node:sqlite") as { DatabaseSync: any };
@@ -15,8 +16,7 @@ const { DatabaseSync } = req("node:sqlite") as { DatabaseSync: any };
 export const ROOT_DIR = path.resolve(__dirname, "..", "..");
 export const PY_BIN = path.join(ROOT_DIR, ".venv-proof", "Scripts", "python.exe");
 export const PY_VERIFIER = path.resolve(__dirname, "..", ".github", "scripts", "brand_proof_verifier.py");
-export const LIVE_SCHEMA = path.join(ROOT_DIR, "jobs", "part2-proof", "real", "live-schema.sql");
-export const MIGRATION_0061 = path.resolve(__dirname, "..", "migrations", "0061_brand_proofs.sql");
+export const LIVE_SCHEMA = INTEGRATED_SCHEMA;
 
 export function runPyVerifier(payload: Record<string, unknown>): any {
   const dir = mkdtempSync(path.join(tmpdir(), "bp-test-py-"));
@@ -70,12 +70,15 @@ export function runPyVerifierBatch(cases: Record<string, unknown>[]): any[] {
 }
 
 export function createD1LikeDb() {
-  const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec("PRAGMA foreign_keys = ON;");
-  sqlite.exec(readFileSync(LIVE_SCHEMA, "utf8"));
-  sqlite.exec(readFileSync(MIGRATION_0061, "utf8"));
+  const sqlite = createSchemaDb(LIVE_SCHEMA);
 
   const counters = { singleCalls: 0, batches: 0 };
+  // One invocation may make 1,000 D1 requests, a whole batch counting once. `resetCounters` starts a new one.
+  let requests = 0;
+  const countRequest = () => {
+    requests += 1;
+    if (requests > 1000) throw new Error("D1_ERROR: too many API requests by single worker invocation");
+  };
   const faults: { current: null | { match: RegExp; index: number; fired?: boolean } } = { current: null };
   const totalChanges = () => Number((sqlite.prepare("SELECT total_changes() AS tc").get() as any).tc || 0);
 
@@ -89,12 +92,23 @@ export function createD1LikeDb() {
     }
   }
 
+  // What D1 answers for one statement: the rows it returns, and the rows it changed, triggers included.
+  function execute(sql: string, bound: unknown[]) {
+    const prepared = sqlite.prepare(sql);
+    const before = totalChanges();
+    let results: unknown[] = [];
+    if (prepared.columns().length) results = prepared.all(...(bound as any[]));
+    else prepared.run(...(bound as any[]));
+    return { success: true, results, meta: { changes: totalChanges() - before } };
+  }
+
   function makeStmt(sql: string, bound: unknown[] = []) {
     return {
       sql,
       bound,
       bind(...args: unknown[]) { return makeStmt(sql, args); },
       async first() {
+        countRequest();
         counters.singleCalls += 1;
         checkD1LikeLimit(sql, bound);
         const s = sqlite.prepare(sql);
@@ -102,21 +116,18 @@ export function createD1LikeDb() {
         return row === undefined ? null : row;
       },
       async all() {
+        countRequest();
         counters.singleCalls += 1;
         checkD1LikeLimit(sql, bound);
         const s = sqlite.prepare(sql);
         const rows = s.all(...(bound as any[]));
-        return { results: rows };
+        return { success: true, results: rows };
       },
       async run() {
+        countRequest();
         counters.singleCalls += 1;
         checkD1LikeLimit(sql, bound);
-        const before = totalChanges();
-        const s = sqlite.prepare(sql);
-        s.run(...(bound as any[]));
-        const after = totalChanges();
-        // Trigger-inclusive row count matching Cloudflare D1 semantics!
-        return { meta: { changes: after - before } };
+        return execute(sql, bound);
       },
     };
   }
@@ -125,9 +136,11 @@ export function createD1LikeDb() {
     raw: sqlite,
     counters,
     faults,
-    resetCounters() { counters.singleCalls = 0; counters.batches = 0; },
+    resetCounters() { counters.singleCalls = 0; counters.batches = 0; requests = 0; },
+    newInvocation() { requests = 0; },
     prepare: (sql: string) => makeStmt(sql),
     async batch(stmts: ReturnType<typeof makeStmt>[]) {
+      countRequest();
       counters.batches += 1;
       // Optional fault: fail statement N of the first batch that contains a matching statement.
       const armed = faults.current && stmts.some((st) => faults.current!.match.test(st.sql)) ? faults.current : null;
@@ -138,15 +151,7 @@ export function createD1LikeDb() {
         for (const [position, st] of stmts.entries()) {
           if (armed && position === armed.index) { armed.fired = true; throw new Error("INJECTED_STATEMENT_FAILURE"); }
           checkD1LikeLimit(st.sql, st.bound);
-          const s = sqlite.prepare(st.sql);
-          if (/^\s*SELECT\b/i.test(st.sql)) {
-            results.push({ results: s.all(...(st.bound as any[])), meta: { changes: 0 } });
-          } else {
-            const before = totalChanges();
-            s.run(...(st.bound as any[]));
-            const after = totalChanges();
-            results.push({ meta: { changes: after - before } });
-          }
+          results.push(execute(st.sql, st.bound));
         }
         sqlite.exec("COMMIT");
         return results;

@@ -107,9 +107,8 @@ export async function loadPremiumSettings(db) {
   return normalizePremiumSettings(settings);
 }
 
-export async function updatePremiumSettings(db, data, actorUserId = null) {
-  const settings = normalizePremiumSettings(data || {});
-  const statements = Object.keys(PREMIUM_SETTINGS_DEFAULTS).map((key) => {
+export function premiumSettingsStatements(db, settings, actorUserId = null) {
+  return Object.keys(PREMIUM_SETTINGS_DEFAULTS).map((key) => {
     const isNumeric = PREMIUM_NUMERIC_SETTINGS.has(key);
     return db
       .prepare(
@@ -123,7 +122,11 @@ export async function updatePremiumSettings(db, data, actorUserId = null) {
       )
       .bind(key, isNumeric ? Number(settings[key] || 0) : null, isNumeric ? null : textOrNull(settings[key]) || "", actorUserId);
   });
-  await db.batch(statements);
+}
+
+export async function updatePremiumSettings(db, data, actorUserId = null) {
+  const settings = normalizePremiumSettings(data || {});
+  await db.batch(premiumSettingsStatements(db, settings, actorUserId));
   return settings;
 }
 
@@ -185,7 +188,7 @@ export async function loadPublicPremiumPromo(db) {
   };
 }
 
-function normalizePremiumSettings(value) {
+export function normalizePremiumSettings(value) {
   const settings = { ...PREMIUM_SETTINGS_DEFAULTS, ...(value || {}) };
   return {
     grace_period_days: clampNumber(settings.grace_period_days, 0, 30),

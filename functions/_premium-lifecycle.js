@@ -8,6 +8,9 @@ import { loadPremiumSettings } from "./_premium-settings.js";
 import { createPremiumNotification, queueNotificationEmail } from "./_premium-notifications.js";
 import { clampNumber, escapeHtml, formatDate, randomId, safeAll, textOrNull } from "./_premium-ops-utils.js";
 
+// A personal record that follows a queued mail is written only while the account is still active.
+const ACTIVE_USER = "EXISTS (SELECT 1 FROM users WHERE id = ? AND status = 'active')";
+
 export const PREMIUM_REMINDER_TYPES = [
   { type: "renewal_1d", maxDays: 1, label: "1 hari" },
   { type: "renewal_7d", maxDays: 7, label: "7 hari" },
@@ -97,9 +100,9 @@ export async function queuePremiumRenewalReminders(db) {
         .prepare(
           `INSERT INTO premium_subscription_reminders (
              id, subscription_id, franchise_id, user_id, reminder_type, queued_email_id
-           ) VALUES (?, ?, ?, ?, ?, ?)`,
+           ) SELECT ?, ?, ?, ?, ?, ? WHERE ${ACTIVE_USER}`,
         )
-        .bind(`premium_reminder_${randomId()}`, row.id, row.franchise_id, row.user_id, reminder.type, emailId)
+        .bind(`premium_reminder_${randomId()}`, row.id, row.franchise_id, row.user_id, reminder.type, emailId, row.user_id)
         .run()
         .catch(() => null),
       createPremiumNotification(db, {
@@ -150,6 +153,7 @@ export async function queuePremiumAnnualReports(db) {
      LEFT JOIN users u ON u.id = s.user_id
      WHERE s.ends_at <= CURRENT_TIMESTAMP
        AND COALESCE(u.primary_email, '') != ''
+       AND u.status = 'active'
        AND NOT EXISTS (
          SELECT 1 FROM premium_annual_reports r
          WHERE r.subscription_id = s.id
@@ -171,12 +175,14 @@ export async function queuePremiumAnnualReports(db) {
       related_entity_type: "franchise_subscription",
       related_entity_id: row.id,
     });
+    // Nothing was queued, so nothing is recorded as reported: a later run tries again.
+    if (!emailId) continue;
     await db
       .prepare(
         `INSERT OR IGNORE INTO premium_annual_reports (
            id, subscription_id, franchise_id, user_id, period_start_at, period_end_at,
            listing_views, saves, inquiries, contact_clicks, leads, queued_email_id
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${ACTIVE_USER}`,
       )
       .bind(
         `premium_report_${randomId()}`,
@@ -191,10 +197,11 @@ export async function queuePremiumAnnualReports(db) {
         metrics.contact_click,
         metrics.leads,
         emailId,
+        row.user_id,
       )
       .run()
       .catch(() => null);
-    if (emailId) queued += 1;
+    queued += 1;
   }
   return queued;
 }
@@ -256,9 +263,9 @@ export async function queuePremiumGraceEmails(db, settings = null) {
         .prepare(
           `INSERT INTO premium_grace_notifications (
              id, subscription_id, franchise_id, user_id, grace_day, queued_email_id
-           ) VALUES (?, ?, ?, ?, ?, ?)`,
+           ) SELECT ?, ?, ?, ?, ?, ? WHERE ${ACTIVE_USER}`,
         )
-        .bind(`premium_grace_${randomId()}`, row.id, row.franchise_id, row.user_id, graceDay, emailId)
+        .bind(`premium_grace_${randomId()}`, row.id, row.franchise_id, row.user_id, graceDay, emailId, row.user_id)
         .run()
         .catch(() => null),
       createPremiumNotification(db, {

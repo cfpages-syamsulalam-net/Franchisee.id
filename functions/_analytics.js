@@ -15,24 +15,29 @@ export async function recordProductEvent(db, input, options = {}) {
   const parsed = ProductEventSchema.safeParse(input);
   if (!parsed.success) return { ok: false, reason: "invalid_event" };
   try {
-    await db
+    const userId = options.userId || null;
+    // An identified event is written only while that account is active; an anonymous one has nobody to check.
+    const result = await db
       .prepare(
         `INSERT INTO franchise_product_events (
           id, franchise_id, site_id, user_id, event_type, surface, channel, metadata
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ) ${userId
+          ? "SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND status = 'active')"
+          : "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"}`
       )
       .bind(
         `product_event_${randomId()}`,
         parsed.data.franchise_id,
         options.siteId || SITE_FRANCHISEE_ID,
-        options.userId || null,
+        userId,
         parsed.data.event_type,
         parsed.data.surface || null,
         parsed.data.channel || null,
         JSON.stringify(limitMetadata(parsed.data.metadata)),
+        ...(userId ? [userId] : []),
       )
       .run();
-    return { ok: true };
+    return Number(result?.meta?.changes) === 1 ? { ok: true } : { ok: false, reason: "not_recorded" };
   } catch (error) {
     if (/franchise_product_events|no such table/i.test(error?.message || "")) return { ok: false, reason: "table_missing" };
     throw error;

@@ -5,7 +5,7 @@
 // Uses native Web Crypto (`crypto.subtle.digest`) for all SHA-256 digests.
 
 import { SITE_FRANCHISEE_ID, siteRebuildStatements } from "./_site-publish-queue.js";
-import { commitGuardStatements, decisionToken, guardedAuditStatement } from "./_review-guards.js";
+import { adminActorPredicate, commitGuardStatements, decisionToken, guardedAuditStatement, isEffectiveAdminGrant } from "./_review-guards.js";
 import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-predicate.mjs";
 
 export const BRAND_PROOF_SITE_ID = SITE_FRANCHISEE_ID;
@@ -879,6 +879,49 @@ export async function consumeAdmissionBudget(db, {
   }
 }
 
+// Judged by the database clock when the statement runs, not by when the request began. A stored time that is not
+// canonical UTC counts as past. Both fragments read `bp`.
+export const UPLOAD_OPEN_SQL = `(bp.upload_deadline_at IS NULL
+  OR (datetime(julianday(bp.upload_deadline_at)) = bp.upload_deadline_at AND bp.upload_deadline_at >= datetime('now')))`;
+export const LEASE_LIVE_SQL = `(datetime(julianday(bp.lease_expires_at)) = bp.lease_expires_at AND bp.lease_expires_at >= datetime('now'))`;
+
+// A file slot is opened only for a proof that is still open, inside its upload deadline, with its people still active.
+// `expected` pins what the caller read: state, requester, identity, target and, for the generated base letter, the
+// lease, which must still be running.
+function fileSlotProofCondition(proofId, expected) {
+  let sql = `EXISTS (SELECT 1 FROM brand_proofs bp JOIN users u ON u.id = bp.requester_user_id
+     WHERE bp.id = ? AND u.status = 'active'
+       AND bp.state IN ('started', 'certificate_check', 'awaiting_signature', 'letter_check')
+       AND ${UPLOAD_OPEN_SQL}
+       AND (bp.target_owner_user_id IS NULL
+            OR EXISTS (SELECT 1 FROM users t WHERE t.id = bp.target_owner_user_id AND t.status = 'active'))`;
+  const params = [proofId];
+  if (expected) {
+    sql += ` AND bp.state = ? AND bp.requester_user_id = ? AND bp.requester_identity_id = ? AND bp.target_owner_user_id IS ?
+       AND EXISTS (SELECT 1 FROM user_identities ui WHERE ui.id = bp.requester_identity_id AND ui.user_id = bp.requester_user_id AND ui.revoked_at IS NULL)`;
+    params.push(expected.state, expected.requesterUserId, expected.identityId, expected.targetOwnerUserId ?? null);
+    if (expected.leaseToken !== undefined) {
+      sql += ` AND bp.lease_token = ? AND ${LEASE_LIVE_SQL}`;
+      params.push(expected.leaseToken);
+    }
+  }
+  return { sql: `${sql})`, params };
+}
+
+// The unattached base letter a caller read and means to replace must still be exactly that one.
+function replacedSlotCondition(proofId, replacement) {
+  return {
+    sql: `EXISTS (
+  SELECT 1 FROM brand_proof_files f
+  WHERE f.id = ? AND f.proof_id = ? AND f.role = 'base_letter'
+    AND f.state IN ('reserved','stored') AND f.state = ?
+    AND f.sha256 IS ? AND f.receipt_sha256 IS ? AND f.object_version IS ?
+    AND NOT EXISTS (SELECT 1 FROM brand_proof_challenges c WHERE c.proof_id = f.proof_id)
+)`,
+    params: [replacement.id, proofId, replacement.state, replacement.sha256, replacement.receiptSha256, replacement.objectVersion],
+  };
+}
+
 // Atomically reserve storage bytes AND insert the put_in_flight file slot in ONE batch (F13).
 // On UNIQUE slot conflict or cap exhaustion, the entire batch rolls back -> ZERO leaked bytes!
 export async function reserveAndCreateFileSlot(db, {
@@ -894,18 +937,44 @@ export async function reserveAndCreateFileSlot(db, {
   hardCap = BUDGET.R2_BYTES_HARD_CAP,
   receiptSha256 = null,
   requireCapacity = false,
+  expected = null,
+  replacement = null,
 }) {
   if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > BUDGET.MAX_FILE_BYTES) {
     return { ok: false, reason: "invalid_file_size" };
+  }
+  // Only a base letter under a running lease may replace a slot.
+  if (replacement && (role !== "base_letter" || expected?.leaseToken === undefined)) {
+    return { ok: false, reason: "invalid_replacement" };
   }
   const day = utcDayString(now);
   const nowIso = sqlNowIso(now);
   const globalKey = `global:${day}`;
   const storageKey = "storage:global";
   const guardToken = decisionToken();
+  const live = fileSlotProofCondition(proofId, expected);
+  const replaced = replacement ? replacedSlotCondition(proofId, replacement) : null;
+  // The old slot is retired only together with the admission of its replacement.
+  const retirement = replaced
+    ? [
+      ...commitGuardStatements(db, decisionToken(), replaced.sql, replaced.params),
+      db.prepare(
+        `UPDATE brand_proof_files SET state = 'superseded', purge_due_at = ?, updated_at = ?
+         WHERE id = ? AND proof_id = ? AND role = 'base_letter' AND state = ?`,
+      ).bind(nowIso, nowIso, replacement.id, proofId, replacement.state),
+      ...commitGuardStatements(
+        db,
+        decisionToken(),
+        `EXISTS (SELECT 1 FROM brand_proof_files WHERE id = ? AND proof_id = ? AND state = 'superseded')`,
+        [replacement.id, proofId],
+      ),
+    ]
+    : [];
 
   try {
     await db.batch([
+      // Stale work is refused before any charge or insert.
+      ...commitGuardStatements(db, decisionToken(), live.sql, live.params),
       db.prepare(`INSERT OR IGNORE INTO brand_proof_quota_buckets (bucket_key, bucket_date, scope) VALUES (?, ?, 'global_day')`).bind(globalKey, day),
       db.prepare(`INSERT OR IGNORE INTO brand_proof_quota_buckets (bucket_key, bucket_date, scope) VALUES (?, ?, 'storage')`).bind(storageKey, day),
       // Capacity is asserted before any charge or insert: a full cap aborts the whole transaction.
@@ -917,6 +986,7 @@ export async function reserveAndCreateFileSlot(db, {
          ${requireCapacity ? `AND ${CAPACITY_CONFIRMED_SQL}` : ""}`,
         [globalKey, sizeBytes, dailyByteCap, storageKey, sizeBytes, hardCap, ...(requireCapacity ? [BRAND_PROOF_SITE_ID] : [])],
       ),
+      ...retirement,
       db.prepare(
         `UPDATE brand_proof_quota_buckets SET r2_bytes_reserved = r2_bytes_reserved + ?, updated_at = CURRENT_TIMESTAMP WHERE bucket_key = ?`,
       ).bind(sizeBytes, globalKey),
@@ -934,6 +1004,13 @@ export async function reserveAndCreateFileSlot(db, {
       return { ok: false, reason: "duplicate_file_slot" };
     }
     if (/review_commit_guards|CHECK constraint/i.test(String(err))) {
+      const stillLive = await db.prepare(`SELECT CASE WHEN ${live.sql} THEN 1 ELSE 0 END AS ok`).bind(...live.params).first();
+      if (Number(stillLive?.ok) !== 1) return { ok: false, reason: "stale_proof" };
+      if (replaced) {
+        // A changed old slot or a new challenge is a conflict over the slot, not a full cap.
+        const unchanged = await db.prepare(`SELECT CASE WHEN ${replaced.sql} THEN 1 ELSE 0 END AS ok`).bind(...replaced.params).first();
+        if (Number(unchanged?.ok) !== 1) return { ok: false, reason: "duplicate_file_slot" };
+      }
       if (requireCapacity && !(await isCapacityConfirmed(db))) return { ok: false, reason: "capacity_unconfirmed" };
       return { ok: false, reason: "storage_cap_exceeded" };
     }
@@ -2032,10 +2109,7 @@ export async function withdrawBrandProof(db, {
   reasonCode,
   now = new Date(),
 }) {
-  const isScopedAdmin = Array.isArray(adminRoles) && adminRoles.some((r) => {
-    if (typeof r === "string") return r === "admin";
-    return r && r.role === "admin" && (r.scope_type === "network" || r.site_id === BRAND_PROOF_SITE_ID || (!r.scope_type && !r.site_id));
-  });
+  const isScopedAdmin = Array.isArray(adminRoles) && adminRoles.some(isEffectiveAdminGrant);
   if (!isScopedAdmin) return { ok: false, status: 403, error: "ADMIN_REQUIRED" };
   if (!WITHDRAWAL_REASON_CODES.includes(reasonCode)) {
     return { ok: false, status: 400, error: "INVALID_WITHDRAWAL_REASON" };
@@ -2092,8 +2166,8 @@ export async function withdrawBrandProof(db, {
     guardedAuditStatement(
       db,
       `EXISTS (SELECT 1 FROM brand_proofs bp WHERE bp.id = ? AND bp.state = 'withdrawn' AND bp.operation_token = ?)
-       AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = ? AND ur.role = 'admin' AND (ur.scope_type = 'network' OR ur.site_id = ?))`,
-      [proofId, opToken, adminUserId, BRAND_PROOF_SITE_ID],
+       AND ${adminActorPredicate("actor")}`,
+      [proofId, opToken, adminUserId],
       "brand_proof.withdrawn",
       "brand_proofs",
       proofId,
@@ -2135,11 +2209,10 @@ export async function withdrawBrandProof(db, {
     ...commitGuardStatements(
       db,
       guardToken,
-      `EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND u.status = 'active')
-       AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = ? AND ur.role = 'admin' AND (ur.scope_type = 'network' OR ur.site_id = ?))
+      `${adminActorPredicate("actor")}
        AND EXISTS (SELECT 1 FROM brand_proofs bp WHERE bp.id = ? AND bp.state = 'withdrawn' AND bp.operation_token = ?)
        AND EXISTS (SELECT 1 FROM site_rebuild_requests sr WHERE sr.site_id = ? AND sr.reason = 'brand_proof_withdrawn' AND sr.franchise_id IS ? AND sr.entity_type IS 'brand_proofs' AND sr.entity_id IS ? AND sr.status IN ('pending', 'failed_retryable'))`,
-      [adminUserId, adminUserId, BRAND_PROOF_SITE_ID, proofId, opToken, BRAND_PROOF_SITE_ID, proof.franchise_id, proofId],
+      [adminUserId, proofId, opToken, BRAND_PROOF_SITE_ID, proof.franchise_id, proofId],
     ),
   ];
 
@@ -2467,56 +2540,38 @@ export async function purgeRetiredProofSummaries(db, now = new Date(), limit = 5
   return { purged: Number(res[2]?.meta?.changes || 0) };
 }
 
-// Account-erasure statements for brand proofs (F12).
-// Keeps unsettled `put_in_flight` writes charged with `cancel_requested_at` until settlement;
-// scrubs evidence digests (every file row), challenge links, holder markers, and identity refs while
-// preserving independent holds and minimal registration blocks.
-export async function brandProofErasureStatements(db, userId, now = new Date()) {
-  const nowIso = sqlNowIso(now);
-  const affected = await db
-    .prepare(
-      `SELECT DISTINCT id, franchise_id, publication_id, state, purpose FROM brand_proofs
-       WHERE requester_user_id = ? OR target_owner_user_id = ?`,
-    )
-    .bind(userId, userId)
-    .all();
-  const rows = affected.results || [];
-  if (!rows.length) return { statements: [], proofIds: [], pendingFileCount: 0, affectedPublicCount: 0 };
-
-  const proofIds = rows.map((r) => r.id);
-  const placeholders = proofIds.map(() => "?").join(", ");
-  const fileCountRow = await db
-    .prepare(`SELECT COUNT(*) AS n FROM brand_proof_files WHERE proof_id IN (${placeholders}) AND state <> 'deleted'`)
-    .bind(...proofIds)
-    .first();
-
-  const grantedRows = rows.filter((r) => r.purpose === "badge" && r.state === "granted")
-    .map((r) => ({ ...r, operationToken: decisionToken() }));
+// Account-erasure statements for brand proofs (F12). Builds statements only, for exactly the proof rows the caller
+// captured and guards: nothing is read, committed or deleted here. Keeps unsettled `put_in_flight` writes charged with
+// `cancel_requested_at` until settlement; scrubs evidence digests (every file row), challenge links, holder markers,
+// and identity refs while preserving independent holds and minimal registration blocks.
+// `grants` are the captured granted badges, each with its own fresh `operationToken`.
+export function brandProofErasureStatements(db, { proofIds, grants, nowIso }) {
+  if (!proofIds.length) return [];
+  const ids = JSON.stringify(proofIds);
+  const captured = "IN (SELECT value FROM json_each(?))";
   const statements = [
     // A published mark is removed by this erasure: give it its own operation before the generic scrub.
-    ...grantedRows.map((r) => db.prepare(
+    ...grants.map((r) => db.prepare(
       `UPDATE brand_proofs
        SET state = 'erased', reason_code = 'account_erased', operation_token = ?, updated_at = ?
-       WHERE id = ? AND state IN ('granted', 'invalidated')`,
+       WHERE id = ? AND state = 'granted'`,
     ).bind(r.operationToken, nowIso, r.id)),
     db.prepare(
       `UPDATE brand_proof_files
        SET state = 'delete_pending', purge_due_at = ?, updated_at = ?
-       WHERE proof_id IN (${placeholders}) AND state IN ('reserved', 'stored', 'superseded')`,
-    ).bind(nowIso, nowIso, ...proofIds),
+       WHERE proof_id ${captured} AND state IN ('reserved', 'stored', 'superseded')`,
+    ).bind(nowIso, nowIso, ids),
     db.prepare(
       `UPDATE brand_proof_files
        SET cancel_requested_at = COALESCE(cancel_requested_at, ?), updated_at = ?
-       WHERE proof_id IN (${placeholders}) AND state = 'put_in_flight'`,
-    ).bind(nowIso, nowIso, ...proofIds),
+       WHERE proof_id ${captured} AND state = 'put_in_flight'`,
+    ).bind(nowIso, nowIso, ids),
     db.prepare(
       `UPDATE brand_proof_files
        SET sha256 = 'purged', receipt_sha256 = NULL, object_version = NULL, last_error = NULL, updated_at = ?
-       WHERE proof_id IN (${placeholders})`,
-    ).bind(nowIso, ...proofIds),
-    db.prepare(
-      `DELETE FROM brand_proof_challenges WHERE proof_id IN (${placeholders})`,
-    ).bind(...proofIds),
+       WHERE proof_id ${captured}`,
+    ).bind(nowIso, ids),
+    db.prepare(`DELETE FROM brand_proof_challenges WHERE proof_id ${captured}`).bind(ids),
     db.prepare(
       `UPDATE brand_proofs
        SET state = CASE WHEN state IN ('started','certificate_check','awaiting_signature','letter_check','granted') THEN 'erased' ELSE state END,
@@ -2548,11 +2603,11 @@ export async function brandProofErasureStatements(db, userId, now = new Date()) 
            lease_expires_at = NULL,
            next_eligible_at = NULL,
            updated_at = ?
-       WHERE requester_user_id = ? OR target_owner_user_id = ?`,
-    ).bind(nowIso, userId, userId),
+       WHERE id ${captured}`,
+    ).bind(nowIso, ids),
   ];
 
-  for (const row of grantedRows) {
+  for (const row of grants) {
     statements.push(
       ...siteRebuildStatements(db, {
         siteId: BRAND_PROOF_SITE_ID,
@@ -2577,11 +2632,5 @@ export async function brandProofErasureStatements(db, userId, now = new Date()) 
       }),
     );
   }
-
-  return {
-    statements,
-    proofIds,
-    pendingFileCount: Number(fileCountRow?.n || 0),
-    affectedPublicCount: grantedRows.length,
-  };
+  return statements;
 }

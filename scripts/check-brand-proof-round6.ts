@@ -27,6 +27,7 @@ import {
   runPyVerifierBatch,
   seedFixtures,
 } from "./brand-proof-harness";
+import { erasureInputs } from "./_review-fixture";
 
 const req = createRequire(__filename);
 const Module = req("node:module");
@@ -44,7 +45,7 @@ let currentDb: any = null;
 export function actorFor(userId: string) {
   const user = currentDb.raw.prepare("SELECT * FROM users WHERE id = ?").get(userId);
   const identity = currentDb.raw.prepare("SELECT id FROM user_identities WHERE user_id = ? AND revoked_at IS NULL").get(userId);
-  const roles = currentDb.raw.prepare("SELECT role, scope_type, site_id FROM user_roles WHERE user_id = ?").all(userId);
+  const roles = currentDb.raw.prepare("SELECT role, scope_type, scope_id, site_id FROM user_roles WHERE user_id = ?").all(userId);
   return { ...user, identity_id: identity?.id || null, roles };
 }
 function loadRoute() {
@@ -69,7 +70,13 @@ function loadRoute() {
     return realLoad.apply(this, arguments);
   };
   try {
-    return req(routePath);
+    const real = req(routePath);
+    // Each route call is one invocation for the adapter's D1 request ceiling.
+    const invocation = (handler: any) => (context: any) => {
+      context.env.franchise_db.newInvocation?.();
+      return handler(context);
+    };
+    return { ...real, onRequestPost: invocation(real.onRequestPost), onRequestGet: invocation(real.onRequestGet) };
   } finally {
     Module._load = realLoad;
     if (previous) req.cache[routePath] = previous; else delete req.cache[routePath];
@@ -703,7 +710,7 @@ async function f07() {
     const report = w.one("SELECT id FROM listing_reports");
     const restored = await handleRestoreModeratedListing(
       w.db,
-      { id: "user_admin", roles: [{ role: "admin", scope_type: "site", site_id: SITE }] },
+      { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: SITE, site_id: SITE }] },
       { publication_id: "pub_imp", slug: "merek-impostor", expected_publication_status: "hidden", expected_report_id: report.id },
     );
     assert.equal(restored.status, 200);
@@ -788,7 +795,8 @@ async function f10() {
   }
   const { w, proofId } = await grantedWorld();
   setRebuild(w, "brand_proof_granted", "deployed");
-  await eraseAccount(w.db, "user_owner", { brandProofBucket: w.bucket });
+  const erased = await eraseAccount(w.db, "user_owner", await erasureInputs(w.db, "user_owner", "dummy-salt"));
+  assert.equal(erased.state, "committed", `F10: ${JSON.stringify(erased)}`);
   assert.equal(await delivery(w, proofId), "pending", "F10: erasure removal pending");
   w.run("UPDATE site_rebuild_requests SET status = 'deployed', deployed_at = CURRENT_TIMESTAMP WHERE status <> 'deployed'");
   assert.equal(await delivery(w, proofId), "confirmed", "F10: erasure removal confirmed");
@@ -1132,7 +1140,11 @@ const drain = (w: World) => core.drainBrandProofFileCleanup(w.db, w.bucket, { li
 
 async function f12() {
   const publicBucket = createFakeR2Bucket();
-  const erase = (w: World) => eraseAccount(w.db, "user_owner", { bucket: publicBucket, brandProofBucket: w.bucket });
+  // The private files leave through the maintenance drain, never inside the erasure.
+  const erase = async (w: World) => {
+    const result = await eraseAccount(w.db, "user_owner", await erasureInputs(w.db, "user_owner", "dummy-salt"));
+    assert.equal(result.state, "committed", `F12: ${JSON.stringify(result)}`);
+  };
   {
     // Stored files, erasure deletes immediately. A public object with the same key is untouched.
     const w = await makeWorld();
@@ -1339,7 +1351,7 @@ async function f14() {
   assert.equal(stateOf(w, granted.proofId), "granted", "F14: stopping intake keeps grants");
   assert.equal(w.one("SELECT COUNT(*) AS n FROM listing_moderation_holds WHERE cleared_at IS NULL").n, 1, "F14: hold stays");
   const { handleSuspendBrandProofPolicy } = req("../functions/_dashboard-actions.js");
-  const suspended = await handleSuspendBrandProofPolicy(w.db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", site_id: SITE }] }, { policy_version: "pol-test-v1", reason: "rehearsal" });
+  const suspended = await handleSuspendBrandProofPolicy(w.db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: SITE, site_id: SITE }] }, { policy_version: "pol-test-v1", reason: "rehearsal" });
   assert.equal(suspended.status, 200);
   assert.equal(await delivery(w, granted.proofId), "pending");
   w.run("UPDATE site_rebuild_requests SET status = 'deployed', deployed_at = CURRENT_TIMESTAMP");

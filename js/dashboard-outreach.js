@@ -18,6 +18,7 @@
       notice: googleContactsNotice,
       postDashboardAction: options.postDashboardAction,
       reloadDashboard: options.reloadDashboard,
+      captureSignIn: options.captureSignIn,
       setStatus: options.setStatus,
     });
     var lastRows = [];

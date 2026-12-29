@@ -895,14 +895,14 @@ print('F01_ISOLATION_GATE_OK')
   // Actual admin restore clears hold and restores publication!
   const restoreRes = await handleRestoreModeratedListing(
     db,
-    { id: "user_admin", roles: [{ role: "admin", scope_type: "site", site_id: "site_franchisee_id" }] },
+    { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: "site_franchisee_id", site_id: "site_franchisee_id" }] },
     { publication_id: "pub_imp", slug: "merek-impostor", expected_publication_status: "hidden", expected_report_id: tdOk.reportId },
   );
   assert.equal(restoreRes.status, 200, "F09: actual admin restore succeeded");
   assert.equal((db.raw.prepare(`SELECT publication_status FROM franchise_site_publications WHERE id = 'pub_imp'`).get() as any).publication_status, "published");
 
   // ── 6. F08: Competing withdrawals + policy suspension retires grants! ──
-  const listRes = await handleListBrandProofs(db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", site_id: "site_franchisee_id" }] }, { query: "kopi", limit: 20, offset: 0 });
+  const listRes = await handleListBrandProofs(db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: "site_franchisee_id", site_id: "site_franchisee_id" }] }, { query: "kopi", limit: 20, offset: 0 });
   const listJson = await listRes.json() as any;
   assert.ok(typeof listJson.total === "number" && listJson.total >= 1, "F08: list returns total for pagination");
   const targetProof = listJson.items.find((it: any) => it.id === "bp_e2e_1");
@@ -945,15 +945,15 @@ print('F01_ISOLATION_GATE_OK')
   assert.equal((await core.lookupDeliveryStatusBatch(db, ["bp_ord_1"])).get("bp_ord_1"), "pending", "F10: withdrawn proof with higher-sorting old grant token returns pending (never confirmed)");
 
   const [wd1, wd2] = await Promise.all([
-    handleWithdrawBrandProof(db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", site_id: "site_franchisee_id" }] }, { proof_id: "bp_e2e_1", expected_version: targetProof.version, reason_code: "dispute_pending" }),
-    handleWithdrawBrandProof(db, { id: "user_admin2", roles: [{ role: "admin", scope_type: "site", site_id: "site_franchisee_id" }] }, { proof_id: "bp_e2e_1", expected_version: targetProof.version, reason_code: "admin_error" }),
+    handleWithdrawBrandProof(db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: "site_franchisee_id", site_id: "site_franchisee_id" }] }, { proof_id: "bp_e2e_1", expected_version: targetProof.version, reason_code: "dispute_pending" }),
+    handleWithdrawBrandProof(db, { id: "user_admin2", roles: [{ role: "admin", scope_type: "site", scope_id: "site_franchisee_id", site_id: "site_franchisee_id" }] }, { proof_id: "bp_e2e_1", expected_version: targetProof.version, reason_code: "admin_error" }),
   ]);
   const wdStatuses = [wd1.status, wd2.status].sort();
   assert.deepEqual(wdStatuses, [200, 409], "F08: competing withdrawals admit exactly 1 winner");
 
   // Policy suspension retires active granted badge and cancels open revisions while preserving blocks!
   db.raw.prepare(`INSERT INTO brand_proofs (id, purpose, site_id, publication_id, franchise_id, requester_user_id, requester_identity_id, target_owner_user_id, target_slug, material_generation, snapshot_digest, grant_type, state, policy_version, activation_version, jurisdiction, registration_canonical, created_at, updated_at) VALUES ('bp_susp_g', 'badge', 'site_franchisee_id', 'pub_2', 'fr_2', 'user_owner2', 'ident_owner2', 'user_owner2', 'kopi-sintetis-dua', 1, 's', 'owner', 'granted', 'pol-test-v1', 1, 'ID', 'IDM999888777', '2026-12-27 04:00:00', '2026-12-27 04:00:00')`).run();
-  const suspRes = await handleSuspendBrandProofPolicy(db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", site_id: "site_franchisee_id" }] }, { policy_version: "pol-test-v1", reason: "round4 test suspend" });
+  const suspRes = await handleSuspendBrandProofPolicy(db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: "site_franchisee_id", site_id: "site_franchisee_id" }] }, { policy_version: "pol-test-v1", reason: "round4 test suspend" });
   assert.equal(suspRes.status, 200);
   assert.equal((db.raw.prepare(`SELECT state FROM brand_proofs WHERE id = 'bp_susp_g'`).get() as any).state, "withdrawn", "F08: policy suspension retires active grant");
   assert.ok((db.raw.prepare(`SELECT COUNT(*) AS n FROM brand_proof_registration_blocks WHERE resolved_at IS NULL`).get() as any).n >= 1, "F08: explicit registration block preserved");

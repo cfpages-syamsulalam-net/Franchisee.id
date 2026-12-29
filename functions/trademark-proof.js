@@ -749,6 +749,21 @@ async function handleStartProof(db, env, actor, body) {
     await db.batch([
       // The quota reservation was an earlier transaction: a lapse since then creates no revision (F13).
       ...commitGuardStatements(db, decisionToken(), CAPACITY_CONFIRMED_SQL, [BRAND_PROOF_SITE_ID]),
+      // Neither does an account, identity, listing or owner that changed since it was read, or an owner who is not active.
+      ...commitGuardStatements(
+        db,
+        decisionToken(),
+        `EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND u.status = 'active')
+         AND EXISTS (SELECT 1 FROM user_identities ui WHERE ui.id = ? AND ui.user_id = ? AND ui.revoked_at IS NULL)
+         AND EXISTS (SELECT 1 FROM franchises f JOIN franchise_site_publications p ON p.franchise_id = f.id
+                     WHERE f.id = ? AND p.id = ? AND p.site_id = ? AND f.owner_user_id IS ? AND ${PUBLIC_LISTING_PREDICATE}
+                       AND (f.owner_user_id IS NULL
+                            OR EXISTS (SELECT 1 FROM users t WHERE t.id = f.owner_user_id AND t.status = 'active')))`,
+        [
+          actor.id, actor.identity_id, actor.id,
+          listing.franchise_id, listing.publication_id, BRAND_PROOF_SITE_ID, listing.owner_user_id ?? null,
+        ],
+      ),
       db.prepare(
         `INSERT OR IGNORE INTO brand_proof_generations (site_id, publication_id, franchise_id, generation, updated_at)
          VALUES (?, ?, ?, 1, ?)`,
@@ -779,7 +794,10 @@ async function handleStartProof(db, env, actor, body) {
     if (/UNIQUE|uq_brand_proofs_open_revision/i.test(String(err))) {
       return noStoreJson({ success: false, error: "OPEN_REVISION_EXISTS", message: "Masih ada revisi pemeriksaan yang belum selesai untuk penawaran ini." }, 409);
     }
-    if (/review_commit_guards|CHECK constraint/i.test(String(err)) && !(await isCapacityConfirmed(db))) return capacityRefused();
+    if (/review_commit_guards|CHECK constraint/i.test(String(err))) {
+      if (!(await isCapacityConfirmed(db))) return capacityRefused();
+      return noStoreJson({ success: false, error: "LISTING_CHANGED", message: "Akun atau penawaran berubah saat diproses. Muat ulang halaman lalu coba lagi." }, 409);
+    }
     throw err;
   }
 
@@ -869,8 +887,12 @@ async function handlePdfUpload(db, env, request, actor, proofId, action, waitUnt
     purgeDueAt,
     now,
     requireCapacity: true,
+    expected: { state: expectedFrom, requesterUserId: actor.id, identityId: actor.identity_id, targetOwnerUserId: proof.target_owner_user_id },
   });
   if (!slotRes.ok) {
+    if (slotRes.reason === "stale_proof") {
+      return noStoreJson({ success: false, error: "REVISION_CANCELLED", message: "Revisi sudah dibatalkan atau berubah saat pengunggahan." }, 409);
+    }
     if (slotRes.reason === "duplicate_file_slot") {
       return noStoreJson({ success: false, error: "DUPLICATE_FILE_SLOT" }, 409);
     }
@@ -1181,6 +1203,7 @@ async function handleWorkerBaseLetterUpload(db, env, request, waitUntil = null) 
     .prepare("SELECT id, sha256, state, object_version, receipt_sha256 FROM brand_proof_files WHERE proof_id = ? AND role = 'base_letter' AND state IN ('put_in_flight', 'reserved', 'stored') LIMIT 1")
     .bind(proofId)
     .first();
+  let replacement = null;
   if (existingBase) {
     if (existingBase.state === "stored" && existingBase.object_version && existingBase.sha256 === actualSha) {
       if (existingBase.receipt_sha256 !== receiptSha) return noStoreJson({ success: false, error: "RECEIPT_CONFLICT" }, 409);
@@ -1196,7 +1219,8 @@ async function handleWorkerBaseLetterUpload(db, env, request, waitUntil = null) 
       return noStoreJson({ success: false, error: "BASE_UPLOAD_IN_FLIGHT" }, 409);
     }
     // Lost-reply recovery on a new lease: if proof is still in certificate_check with no committed
-    // challenge yet, supersede the unattached old base_letter so retry never stalls (F07)!
+    // challenge yet, the unattached old base_letter is replaced so retry never stalls (F07). It is retired
+    // only in the batch that admits the new file, so a refused replacement keeps it.
     const existingChallenge = await db
       .prepare("SELECT challenge_hash FROM brand_proof_challenges WHERE proof_id = ? LIMIT 1")
       .bind(proofId)
@@ -1204,15 +1228,13 @@ async function handleWorkerBaseLetterUpload(db, env, request, waitUntil = null) 
     if (existingChallenge) {
       return noStoreJson({ success: false, error: "DUPLICATE_FILE_SLOT" }, 409);
     }
-    await db
-      .prepare(
-        `UPDATE brand_proof_files
-         SET state = 'superseded', purge_due_at = ?, updated_at = ?
-         WHERE id = ? AND state IN ('reserved', 'stored')
-           AND EXISTS (SELECT 1 FROM brand_proofs bp WHERE bp.id = ? AND bp.state = 'certificate_check' AND bp.lease_token = ?)`,
-      )
-      .bind(nowIso, nowIso, existingBase.id, proofId, leaseToken)
-      .run();
+    replacement = {
+      id: existingBase.id,
+      state: existingBase.state,
+      sha256: existingBase.sha256,
+      receiptSha256: existingBase.receipt_sha256,
+      objectVersion: existingBase.object_version,
+    };
   }
 
   const baseKey = `bp/${proof.id}/base_letter/${randomHex(16)}.pdf`;
@@ -1231,8 +1253,17 @@ async function handleWorkerBaseLetterUpload(db, env, request, waitUntil = null) 
     now,
     receiptSha256: receiptSha,
     requireCapacity: true,
+    replacement,
+    expected: {
+      state: "certificate_check",
+      requesterUserId: proof.requester_user_id,
+      identityId: proof.requester_identity_id,
+      targetOwnerUserId: proof.target_owner_user_id,
+      leaseToken,
+    },
   });
   if (!slotRes.ok) {
+    if (slotRes.reason === "stale_proof") return noStoreJson({ success: false, error: "REVISION_CANCELLED" }, 409);
     if (slotRes.reason === "duplicate_file_slot") {
       const winner = await db
         .prepare("SELECT id, sha256, object_version FROM brand_proof_files WHERE proof_id = ? AND role = 'base_letter' AND state = 'stored' AND sha256 = ? AND receipt_sha256 = ? LIMIT 1")

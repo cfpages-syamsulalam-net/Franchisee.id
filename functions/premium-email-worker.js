@@ -19,9 +19,9 @@ export async function onRequestPost({ request, env }) {
     });
     await logOperationEvent(env.franchise_db, {
       eventType: "premium.email_worker.run",
-      severity: summary.failed ? "warning" : "info",
+      severity: summary.failed || summary.unresolved ? "warning" : "info",
       route: "/premium-email-worker",
-      message: `sent=${summary.sent} failed=${summary.failed} renewal=${summary.renewal_reminders_queued} grace=${summary.grace_emails_queued} reports=${summary.annual_reports_queued}`,
+      message: `sent=${summary.sent} failed=${summary.failed} unresolved=${summary.unresolved} renewal=${summary.renewal_reminders_queued} grace=${summary.grace_emails_queued} reports=${summary.annual_reports_queued}`,
       metadata: summary,
     });
     return jsonResponse({ success: true, summary });

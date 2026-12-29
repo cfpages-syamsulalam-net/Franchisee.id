@@ -9,7 +9,7 @@
       return Boolean(options.isAdmin && options.isAdmin());
     }
 
-    function render(data) {
+    function render(data, details) {
       data = data || {};
       renderFunnel(data.funnel || {});
       renderPaymentMethod(data.payment_methods || []);
@@ -17,7 +17,13 @@
       renderNotifications(data.notifications || []);
       renderExpiring(data.expiring_subscriptions || []);
       renderAnnualReports(data.annual_reports || []);
-      renderEmailQueue(data.email_queue_rows || [], data.email_queue || []);
+      renderEmails(data, details);
+    }
+
+    // Only the mail list: a selected mail must not redraw the settings forms beside it.
+    function renderEmails(data, details, stale) {
+      data = data || {};
+      renderEmailQueue(data.email_queue_rows === undefined ? [] : data.email_queue_rows, data.email_queue || [], details || {}, stale);
     }
 
     function renderFunnel(funnel) {
@@ -103,11 +109,16 @@
       }).join("") : '<li><span>Belum ada laporan tahunan Premium.</span></li>';
     }
 
-    function renderEmailQueue(queueRows, queueSummary) {
+    function renderEmailQueue(queueRows, queueSummary, details, stale) {
       if (!options.premiumEmailQueue) return;
+      if (queueRows === null) {
+        options.premiumEmailQueue.innerHTML = '<li><span>Antrean email belum bisa dimuat. Muat ulang dashboard.</span></li>';
+        return;
+      }
       options.premiumEmailQueue.innerHTML = queueRows.length ? queueRows.slice(0, 8).map(function (item) {
         var status = item.status || "pending";
-        var actions = isAdmin() ? utils.renderActionToolbar([
+        var mark = stale ? utils.staleMark(stale, "email", item) : null;
+        var actions = !mark && isAdmin() ? utils.renderActionToolbar([
           status === "failed" || status === "cancelled" ? utils.renderActionButton({
             label: "Kirim ulang email",
             icon: "fas fa-redo",
@@ -127,9 +138,14 @@
             }
           }) : ""
         ], "Aksi email") : "";
+        var detail = details["email:" + item.id];
+        if (detail && detail.row_version !== item.version) detail = null;
+        var body = mark ? utils.renderStaleDetail(mark) : detail
+          ? '<span>' + utils.escapeHtml((detail.subject || "Email") + " untuk " + (detail.to_email || "-")) + '</span>' +
+            (detail.last_error ? '<span class="dash-muted">' + utils.escapeHtml(detail.last_error) + '</span>' : '')
+          : '<span>' + utils.escapeHtml(item.created_at || "") + ' <button type="button" class="dash-link-button" data-detail-id="' + utils.escapeAttr(item.id) + '" data-detail-version="' + utils.escapeAttr(item.version || "") + '">Lihat detail</button></span>';
         return '<li><strong>' + utils.escapeHtml(status + " - " + (item.category || "email")) + '</strong>' +
-          '<span>' + utils.escapeHtml((item.subject || "Email") + " untuk " + (item.to_email || "-")) + '</span>' +
-          (item.last_error ? '<span class="dash-muted">' + utils.escapeHtml(item.last_error) + '</span>' : '') +
+          body +
           actions +
           '</li>';
       }).join("") : queueSummary.length ? queueSummary.slice(0, 6).map(function (item) {
@@ -137,6 +153,16 @@
           utils.escapeHtml((item.count || 0) + " email") +
           '</span></li>';
       }).join("") : '<li><span>Belum ada antrean email 30 hari terakhir.</span></li>';
+      options.premiumEmailQueue.querySelectorAll("[data-detail-id]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          button.disabled = true;
+          Promise.resolve(options.loadDetail("email", button.getAttribute("data-detail-id"), button.getAttribute("data-detail-version")))
+            .then(function () { button.disabled = false; });
+        });
+      });
+      options.premiumEmailQueue.querySelectorAll("[data-refresh-dashboard]").forEach(function (button) {
+        button.addEventListener("click", function () { options.reloadDashboard(); });
+      });
       options.premiumEmailQueue.querySelectorAll("[data-email-action]").forEach(function (button) {
         button.addEventListener("click", function () {
           manageNotificationEmail(button);
@@ -205,13 +231,16 @@
       var uploadForm = new FormData();
       uploadForm.set("code", String(form.get("code") || "manual_bca"));
       uploadForm.set("qris_image", file);
+      var stillSignedIn = options.captureSignIn();
       var headers = await window.FranchiseAuth.getAuthHeaders();
+      if (!stillSignedIn()) throw new Error("Sesi login berubah. Muat ulang dashboard.");
       var response = await fetch("/payment-method-upload", {
         method: "POST",
         headers: headers,
         body: uploadForm
       });
       var result = await window.FranchiseFetch.readJson(response, "Gambar QRIS belum bisa diunggah.").catch(function () { return {}; });
+      if (!stillSignedIn()) throw new Error("Sesi login berubah. Muat ulang dashboard.");
       if (!response.ok || !result.success) throw new Error(result.message || "QRIS belum bisa diunggah.");
       return result.qris_image_url || "";
     }
@@ -256,6 +285,7 @@
 
     return {
       render: render,
+      renderEmails: renderEmails,
       submitPaymentMethod: submitPaymentMethod,
       submitPremiumSettings: submitPremiumSettings
     };

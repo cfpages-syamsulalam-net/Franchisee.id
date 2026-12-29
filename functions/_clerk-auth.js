@@ -218,14 +218,14 @@ export async function recordUserStatusEvent(db, userId, status, reason = null, a
 }
 
 /** The same insert as a statement, so a caller can commit it atomically with other work. */
-export function userStatusEventStatement(db, userId, status, reason = null, actorUserId = null, effectiveAt = null) {
+export function userStatusEventStatement(db, userId, status, reason = null, actorUserId = null, effectiveAt = null, id = null) {
   const recordedAt = nowSqlite();
   return db
     .prepare(
       `INSERT INTO user_status_events (id, user_id, status, reason, actor_user_id, effective_at, recorded_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
     )
-    .bind(`status_${randomId()}`, userId, status, reason, actorUserId, effectiveAt || recordedAt, recordedAt);
+    .bind(id || `status_${randomId()}`, userId, status, reason, actorUserId, effectiveAt || recordedAt, recordedAt);
 }
 
 export async function getCurrentUserStatus(db, userId) {
@@ -252,7 +252,7 @@ export function membershipEventStatement(db, input) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
-      `member_${randomId()}`,
+      input.id || `member_${randomId()}`,
       input.userId,
       input.status,
       input.reason || null,
@@ -327,6 +327,7 @@ export async function blockAccountStatements(db, input) {
          (id, user_id, email_hash, hash_algorithm, reason, request_source, acknowledged_at, acknowledgement_version)
        VALUES (?, ?, ?, 'sha256+salt-v1', ?, ?, ?, ?)
        ON CONFLICT (email_hash) DO UPDATE SET
+         user_id                  = COALESCE(user_blocks.user_id, excluded.user_id),
          revoked_at               = NULL,
          revoked_by_user_id       = NULL,
          revoke_note              = NULL,
@@ -363,7 +364,7 @@ export async function blockAccountStatements(db, input) {
              (id, user_id, email_hash, hash_algorithm, reason, request_source, acknowledged_at, acknowledgement_version)
            VALUES (?, ?, ?, 'sha256+salt-v1', ?, ?, ?, ?)
            ON CONFLICT (email_hash) DO UPDATE SET
-             user_id                  = excluded.user_id,
+             user_id                  = COALESCE(user_blocks.user_id, excluded.user_id),
              revoked_at               = NULL,
              revoked_by_user_id       = NULL,
              revoke_note              = NULL,
@@ -621,7 +622,7 @@ export function authErrorResponse(error) {
     }),
     {
       status: error.status,
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
     }
   );
 }

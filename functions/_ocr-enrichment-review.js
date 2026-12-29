@@ -2,6 +2,7 @@ import { SITE_ID } from "./_dashboard-schemas.js";
 import { EDITABLE_LISTING_FIELD_DEFS, sanitizeListingChanges } from "./_shared-schemas.js";
 import { auditStatement, assertAdmin, jsonResponse, randomId } from "./_dashboard-utils.js";
 import { sourceEvidence } from "./_proposal-evidence.js";
+import { unreservedObjectStatements } from "./_active-actor.js";
 
 const MAX_QUEUE_ROWS = 40;
 const MAX_SOURCE_ROWS = 600;
@@ -166,6 +167,8 @@ export async function handleCreateOcrEnrichmentSuggestion(db, auth, data) {
       fields: Object.keys(item.suggested_value),
       source_count: item.source_count,
     }, auth.id),
+    // The evidence snapshot names the documents it came from.
+    ...unreservedObjectStatements(db, [JSON.stringify(oldValueWithEvidence(item)), JSON.stringify(item.suggested_value)]),
   ]);
 
   return jsonResponse({

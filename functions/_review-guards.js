@@ -150,6 +150,23 @@ export function editReviewVersion(row) {
   });
 }
 
+// The columns a row version is computed from. Every list query and its detail query must select all of them.
+const VERSION_KEYS = Object.freeze({
+  brand: ["id", "status", "review_updated_at", "trademark_notice_set_at", "franchise_status", "franchise_updated_at",
+    "publication_status", "publication_updated_at", "profile_updated_at", "applicant_status", "has_declaration"],
+  claim: ["id", "status", "claim_updated_at", "franchise_status", "franchise_updated_at", "profile_updated_at", "claimant_status"],
+  report: ["id", "created_at", "handled_at", "publication_status", "held"],
+  edit: ["id", "status", "updated_at", "franchise_updated_at", "publication_status", "profile_updated_at"],
+  payment: ["id", "review_status", "updated_at", "order_status", "order_updated_at"],
+  email: ["id", "status", "updated_at", "attempt_count"],
+});
+
+export const REVIEW_ROW_VERSION_KINDS = Object.freeze(Object.keys(VERSION_KEYS));
+
+export function rowVersion(kind, row) {
+  return reviewVersion({ kind, values: VERSION_KEYS[kind].map((key) => row[key] ?? null) });
+}
+
 export function decisionToken() {
   return `decision_${randomId()}`;
 }
@@ -175,8 +192,26 @@ export function guardedAuditStatement(db, conditionSql, conditionParams, action,
     .bind(`audit_${randomId()}`, actorUserId || null, SITE_ID, action, entityType, entityId || null, JSON.stringify(metadata || {}), ...conditionParams);
 }
 
+export function networkAdminActorPredicate(alias = "actor") {
+  return `EXISTS (SELECT 1 FROM user_roles ${alias} JOIN users ${alias}_user ON ${alias}_user.id = ${alias}.user_id WHERE ${alias}.user_id = ? AND ${alias}_user.status = 'active' AND ${alias}.role = 'admin' AND ${alias}.scope_type = 'network' AND ${alias}.scope_id = 'network')`;
+}
+
+// Whether a role grant reaches this site: network scope on the network, or site scope on this site with no other
+// site named. The same reach as adminActorPredicate below.
+export function grantReachesThisSite(grant) {
+  if (!grant || typeof grant !== "object") return false;
+  if (grant.scope_type === "network") return grant.scope_id === "network";
+  return grant.scope_type === "site" && grant.scope_id === SITE_ID
+    && (grant.site_id === undefined || grant.site_id === null || grant.site_id === "" || grant.site_id === SITE_ID);
+}
+
+/** The one effective-admin test for reading, withdrawing and suspending brand proofs. */
+export function isEffectiveAdminGrant(grant) {
+  return grantReachesThisSite(grant) && grant.role === "admin";
+}
+
 export function adminActorPredicate(alias = "actor") {
-  return `EXISTS (SELECT 1 FROM user_roles ${alias} WHERE ${alias}.user_id = ? AND ${alias}.role = 'admin')`;
+  return `EXISTS (SELECT 1 FROM user_roles ${alias} JOIN users ${alias}_user ON ${alias}_user.id = ${alias}.user_id WHERE ${alias}.user_id = ? AND ${alias}_user.status = 'active' AND ${alias}.role = 'admin' AND ((${alias}.scope_type = 'network' AND ${alias}.scope_id = 'network') OR (${alias}.scope_type = 'site' AND ${alias}.scope_id = '${SITE_ID}' AND (${alias}.site_id IS NULL OR ${alias}.site_id = '' OR ${alias}.site_id = '${SITE_ID}'))))`;
 }
 
 export function isVersionMatch(expected, actual) {

@@ -1,5 +1,6 @@
 import { assertAdmin, jsonResponse, randomId, auditStatement } from "./_dashboard-utils.js";
-import { releaseStaleRunningJobs } from "./_ocr-job-claiming.js";
+import { EFFECT_PENDING, releaseStaleRunningJobs } from "./_ocr-job-claiming.js";
+import { unreservedObjectStatements } from "./_active-actor.js";
 import { preflightOcrScheduler, triggerOcrScheduler } from "./_ocr-scheduler-config.js";
 
 const MAX_BATCH_TARGET = 100;
@@ -147,15 +148,18 @@ export async function refreshBatchProgress(db, batchId, options = {}) {
   const releasedStale = await releaseStaleRunningJobs(db, id);
   const counts = await db
     .prepare(
-      `SELECT status, COUNT(*) count
+      `SELECT status, COUNT(*) count, SUM(error_message IS ?) held
        FROM ocr_jobs
        WHERE batch_id = ?
        GROUP BY status`,
     )
-    .bind(id)
+    .bind(EFFECT_PENDING, id)
     .all();
   const byStatus = Object.fromEntries((counts.results || []).map((row) => [row.status, Number(row.count || 0)]));
   const noText = Number(byStatus.no_text || 0);
+  const held = Number((counts.results || []).find((row) => row.status === "running")?.held || 0);
+  // Nothing is left that another run could take: only held jobs, which wait for a person.
+  const onlyHeld = held > 0 && !Number(byStatus.pending || 0) && Number(byStatus.running || 0) === held;
   const processed = Number(byStatus.succeeded || 0) + Number(byStatus.failed || 0) + Number(byStatus.needs_review || 0) + noText + Number(byStatus.cancelled || 0);
   const assigned = processed + Number(byStatus.pending || 0) + Number(byStatus.running || 0);
   const completed = assigned > 0 && processed >= assigned;
@@ -164,7 +168,9 @@ export async function refreshBatchProgress(db, batchId, options = {}) {
   const canPause = requestedStatus && PAUSED_BATCH_STATUSES.has(requestedStatus) && !completed;
   const overdue = isSchedulerOverdue(current) && ["queued", "running"].includes(current.status || "") && !completed && !Number(byStatus.running || 0);
   const nextStatus = canPause ? requestedStatus : completed ? (failed ? "failed" : "completed") : overdue ? "failed" : "running";
-  const message = options.message || (completed
+  const message = options.message || (onlyHeld
+    ? `Batch OCR menunggu pemeriksaan manual: ${held} job tertahan karena hasilnya belum pasti.`
+    : completed
     ? "Batch OCR selesai."
     : overdue
       ? "Scheduler tidak mengirim update setelah jadwal lewat. Klik Retry untuk menjadwalkan ulang, atau pakai Jalankan OCR beruntun dari dashboard."
@@ -195,7 +201,7 @@ export async function refreshBatchProgress(db, batchId, options = {}) {
     )
     .run();
   const batch = await db.prepare("SELECT * FROM ocr_batch_runs WHERE id = ? LIMIT 1").bind(id).first();
-  return batch ? maskBatchRow(batch) : null;
+  return batch ? { ...maskBatchRow(batch), held_count: held, only_held: onlyHeld } : null;
 }
 
 export function maskBatchRow(row) {
@@ -267,9 +273,10 @@ async function resetRetryableJobsInBatch(db, batchId, userId) {
            started_at = NULL, completed_at = NULL, requested_by_user_id = ?,
            updated_at = CURRENT_TIMESTAMP
        WHERE batch_id = ?
-         AND status IN ('failed', 'running')`,
+         AND status IN ('failed', 'running')
+         AND error_message IS NOT ?`,
     )
-    .bind(userId, batchId)
+    .bind(userId, batchId, EFFECT_PENDING)
     .run();
   return Number(result?.meta?.changes || 0);
 }
@@ -340,8 +347,11 @@ async function ensurePendingJobsForBatch(db, auth, targetCount) {
         ),
     );
   }
-  if (statements.length) await db.batch(statements);
-  return statements.length;
+  const queued = statements.length;
+  // A job is never queued for an object that cleanup holds or has removed.
+  const urls = (rows.results || []).map((row) => row.source_url).filter(isSafeExternalUrl);
+  if (queued) await db.batch([...statements, ...unreservedObjectStatements(db, urls)]);
+  return queued;
 }
 
 async function assignPendingJobsToBatch(db, auth, batchId, targetCount) {

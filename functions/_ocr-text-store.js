@@ -1,3 +1,5 @@
+import { putOnce, writeClock } from "./_object-writes.js";
+
 const TEXT_BUCKET_BINDING = "FRANCHISE_ASSETS";
 const TEXT_BUCKET_LABEL = "FRANCHISE_ASSETS";
 const TEXT_PREVIEW_CHARS = 1200;
@@ -34,8 +36,12 @@ export async function storeOcrTextObject(env, input = {}) {
     };
   }
 
-  const key = input.key || buildOcrTextKey(input);
-  await bucket.put(key, text, {
+  if (typeof input.reserve !== "function") throw new Error("OCR text storage needs a reservation");
+  // Allocated once, never reused; reserved before anything is stored. Both stages share the caller's deadline.
+  const run = input.run || writeClock();
+  const key = buildOcrTextKey(input);
+  const reservation = await run(() => input.reserve(key));
+  await run(() => putOnce(bucket, key, text, new TextEncoder().encode(text).length, {
     httpMetadata: {
       contentType: "text/plain; charset=utf-8",
       cacheControl: "private, max-age=31536000",
@@ -47,7 +53,7 @@ export async function storeOcrTextObject(env, input = {}) {
       kind: input.kind || "ocr",
       extraction_method: input.method,
     }),
-  });
+  }));
 
   return {
     bucket: TEXT_BUCKET_LABEL,
@@ -56,6 +62,7 @@ export async function storeOcrTextObject(env, input = {}) {
     length,
     legacyText: "",
     storedInR2: true,
+    reservation,
   };
 }
 
@@ -76,7 +83,7 @@ export function buildOcrTextKey(input = {}) {
   const kind = slugPart(input.kind || "ocr");
   const suffix = input.contentHash ? slugPart(input.contentHash).slice(0, 32) : randomId();
   const revision = input.revision ? `-${slugPart(input.revision)}` : "";
-  return `franchises/${franchise}/${TEXT_OBJECT_PREFIX}/${asset}-${kind}-${suffix}${revision}.txt`;
+  return `franchises/${franchise}/${TEXT_OBJECT_PREFIX}/${asset}-${kind}-${suffix}${revision}-${randomId().slice(0, 12)}.txt`;
 }
 
 function compactMetadata(input) {

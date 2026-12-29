@@ -12,6 +12,11 @@ const { onRequestPost, onRequestGet, onRequestDelete } = req("../functions/listi
   onRequestGet: () => Promise<Response>;
   onRequestDelete: () => Promise<Response>;
 };
+// Lists carry summaries only; reason, detail and slug come from the selected record, as in the dashboard.
+const { loadReviewDetail } = req("../functions/_dashboard-review-detail.js") as {
+  loadReviewDetail: (db: unknown, request: unknown) => Promise<Record<string, any>>;
+};
+const reportDetail = async (db: unknown, row: any) => (await loadReviewDetail(db, { kind: "report", id: row.id, version: row.version })).detail;
 const { getListingReports, getPublicationControls } = req("../functions/_dashboard-queries.js") as {
   getListingReports: (db: unknown, opts: Record<string, unknown>) => Promise<Record<string, any>>;
   getPublicationControls: (db: unknown) => Promise<Record<string, any>>;
@@ -158,15 +163,18 @@ async function main() {
     assert.equal(count(sqlite, "SELECT COUNT(*) AS n FROM notification_email_queue"), 0, "no outgoing mail is queued");
 
     // --- admin-only report queue ---
-    const queueStaff = { id: "staff-1", roles: [{ role: "staff" }] };
-    const queueAdmin = { id: "admin-1", roles: [{ role: "admin" }] };
+    const queueStaff = { id: "staff-1", roles: [{ role: "staff", scope_type: "network", scope_id: "network" }] };
+    const queueAdmin = { id: "admin-1", roles: [{ role: "admin", scope_type: "network", scope_id: "network" }] };
     await assert.rejects(() => handleResolveListingReport(db as never, queueStaff as never, { report_id: stored.id, decision: "hide" }));
     assert.equal(sqlite.prepare("SELECT handled_at FROM listing_reports WHERE id = ?").get(stored.id).handled_at, null, "staff refused before report access");
     await assert.rejects(() => handleRestoreModeratedListing(db as never, queueStaff as never, { publication_id: "pub-f-target" }));
     const adminQueue = await getListingReports(db as never, {});
     assert.equal(adminQueue.summary.pending_count, 5);
-    assert(adminQueue.pending.some((row: any) => row.id === stored.id && row.slug === "reported-brand"));
-    assert(JSON.stringify(adminQueue).includes("Merek saya dipakai tanpa izin."));
+    const storedSummary = adminQueue.pending.find((row: any) => row.id === stored.id);
+    assert(storedSummary && !JSON.stringify(adminQueue).includes("Merek saya dipakai tanpa izin."), "queue carries no report text");
+    const storedDetail = await reportDetail(db, storedSummary);
+    assert.equal(storedDetail.slug, "reported-brand");
+    assert.equal(storedDetail.detail, "Merek saya dipakai tanpa izin.");
 
     // --- find an old report beyond the 300-row control panel ---
     for (let index = 0; index < 305; index += 1) {
@@ -573,7 +581,7 @@ async function main() {
           },
           FranchiseFetch: { readJson: async (res: Response) => res.json() },
           FranchiseAuth: {
-            clerk: { session: { id: "sess-admin" } },
+            clerk: { session: { id: "sess-admin", status: "active" }, user: { id: "admin-1" } },
             init: async () => {},
             getAuthHeaders: async () => ({ Authorization: "Bearer fake-admin" }),
           },
@@ -627,7 +635,7 @@ async function main() {
         }
 
         // Hide from page 2 report and restore from page 2 hold
-        const page2Report = p2.pending[0];
+        const page2Report = await reportDetail(f4Db, p2.pending[0]);
         const hideP2 = await handleResolveListingReport(f4Db as never, queueAdmin as never, {
           report_id: page2Report.id, publication_id: page2Report.publication_id, slug: page2Report.slug, expected_publication_status: page2Report.publication_status, decision: "hide",
         });

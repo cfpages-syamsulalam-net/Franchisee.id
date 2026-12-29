@@ -1,6 +1,8 @@
 // D1 rejects a statement with more than 100 bound values. Profile pages count events for many listings.
 import assert from "node:assert/strict";
+// @ts-expect-error -- plain JavaScript module without declarations
 import { loadProductEventCounts } from "../functions/_analytics.js";
+// @ts-expect-error -- plain JavaScript module without declarations
 import { loadOwnerAnalytics } from "../functions/_profile-owner-analytics.js";
 
 let largest = 0;

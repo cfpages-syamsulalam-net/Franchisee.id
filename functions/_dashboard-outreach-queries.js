@@ -10,10 +10,16 @@ import {
   outreachPipelineStatusMeta,
   normalizeOutreachPipelineStatus,
 } from "../src/lib/outreach-pipeline.js";
+import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-predicate.mjs";
 
 const OUTREACH_QUEUE_LIMIT = 250;
 
-export async function getUnclaimedOutreachQueue(db) {
+// Staff work only from listings the public can already see.
+function staffScope(staff) {
+  return staff ? ` AND ${PUBLIC_LISTING_PREDICATE}` : "";
+}
+
+export async function getUnclaimedOutreachQueue(db, { staff = false } = {}) {
   const result = await db
     .prepare(
       `WITH active_subscriptions AS (
@@ -84,7 +90,7 @@ export async function getUnclaimedOutreachQueue(db) {
       LEFT JOIN latest_subscriptions ON latest_subscriptions.franchise_id = f.id
       LEFT JOIN claim_state ON claim_state.franchise_id = f.id
       LEFT JOIN pending_orders ON pending_orders.franchise_id = f.id
-      WHERE p.site_id = ?
+      WHERE p.site_id = ?${staffScope(staff)}
         AND COALESCE(p.publication_status, 'draft') != 'archived'
         AND (
           f.source_sheet = 'UNCLAIMED'
@@ -151,7 +157,7 @@ export async function getUnclaimedOutreachQueue(db) {
   });
 }
 
-export async function getUnclaimedOutreachSummary(db) {
+export async function getUnclaimedOutreachSummary(db, { staff = false } = {}) {
   const [row, statusRows] = await Promise.all([
     db
       .prepare(
@@ -161,7 +167,7 @@ export async function getUnclaimedOutreachSummary(db) {
           SUM(CASE WHEN COALESCE(f.phone, '') = '' THEN 1 ELSE 0 END) AS missing_phone
         FROM franchise_site_publications p
         JOIN franchises f ON f.id = p.franchise_id
-        WHERE p.site_id = ?
+        WHERE p.site_id = ?${staffScope(staff)}
           AND COALESCE(p.publication_status, 'draft') != 'archived'
           AND (
             f.source_sheet = 'UNCLAIMED'
@@ -198,7 +204,7 @@ export async function getUnclaimedOutreachSummary(db) {
       LEFT JOIN listing_outreach_statuses los ON los.franchise_id = f.id AND los.site_id = p.site_id
       LEFT JOIN active_subscriptions ON active_subscriptions.franchise_id = f.id
       LEFT JOIN latest_subscriptions ON latest_subscriptions.franchise_id = f.id
-      WHERE p.site_id = ?
+      WHERE p.site_id = ?${staffScope(staff)}
         AND COALESCE(p.publication_status, 'draft') != 'archived'
         AND COALESCE(f.phone, '') != ''
         AND (

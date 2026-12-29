@@ -100,9 +100,18 @@ class SqliteD1 {
     return api;
   }
 
-  /** D1 runs statement batches; the adapter needs it too, because expiry and removal both use it. */
+  /** A D1 batch is one transaction and answers with one result per statement. */
   async batch(statements: any[]) {
-    for (const statement of statements) await statement.run();
+    this.db.exec("SAVEPOINT d1_batch");
+    try {
+      const results = [];
+      for (const statement of statements) results.push({ success: true, ...(await statement.run()) });
+      this.db.exec("RELEASE d1_batch");
+      return results;
+    } catch (error) {
+      this.db.exec("ROLLBACK TO d1_batch; RELEASE d1_batch");
+      throw error;
+    }
   }
 
   rows(sql: string, ...values: any[]) {
@@ -440,7 +449,14 @@ async function main() {
   assert.deepEqual(decodedSignature.points, SIGN_POINTS, "and the points round-trip exactly");
   console.log("contract: the schema requires a signed contract, and path/v1 round-trips");
 
-  const actor = { id: unaffected.id, primary_email: "fine@example.invalid" };
+  // The signed-in person as the handler receives it: active, with the provider identity and its verified address.
+  const actor = {
+    id: unaffected.id,
+    status: "active",
+    primary_email: "fine@example.invalid",
+    clerk_user_id: "clerk_fine_1",
+    clerk_user: clerkUser("clerk_fine_1", "fine@example.invalid"),
+  };
 
   // Refused without the salt rather than half-done: a block we cannot reproduce would look enforced and be inert.
   const noSaltDeletion = await deleteAccount({}, anyDb, actor, deletionPayload);
@@ -464,7 +480,7 @@ async function main() {
     acknowledgement_version: DELETION_VERSION,
   });
   assert.equal(unsigned.status, 400, "a deletion without the signed contract is refused");
-  assert.equal((await unsigned.json()).error, "CONTRACT_REQUIRED", "with a code the page can act on");
+  assert.equal((await unsigned.json()).error, "VALIDATION_ERROR", "with a code the page can act on");
   assert.equal(
     (await getD1UserByClerkId(anyDb, "clerk_fine_1"))?.status,
     "active",
@@ -528,6 +544,9 @@ async function main() {
     .catch((error: any) => error);
   assert.equal(reEntry?.code, "ACCOUNT_BLOCKED", "and they cannot sign in again with that email");
   console.log("deletion: the account is blocked, the acknowledgement is recorded, and re-entry is refused");
+
+  // Loaded here, not at the top: the helper needs node:sqlite, which the UNVERIFIED gate above must be able to report.
+  const { erasureInputs } = await import("./_review-fixture.js");
 
   // 12. The erasure routine (0.7b), proven against the real schema.
   const plan = erasurePlan("usr_plan_only");
@@ -600,7 +619,7 @@ async function main() {
     assets: db.scalar("SELECT COUNT(*) AS n FROM franchise_assets").n,
   };
 
-  const erased = await eraseAccount(anyDb, erasable.id);
+  const erased = await eraseAccount(anyDb, erasable.id, await erasureInputs(anyDb, erasable.id, SALT));
   assert.equal(erased.placeholderEmail, erasedEmailPlaceholder(erasable.id), "the placeholder is per-user");
 
   // The shell: the row survives on purpose, because financial and audit rows point at it.
@@ -616,8 +635,8 @@ async function main() {
 
   // What the shell exists for: the records that must outlive the person still do.
   assert.equal(db.scalar("SELECT COUNT(*) AS n FROM premium_orders").n, beforeCounts.orders, "premium orders survive");
-  assert.equal(db.scalar("SELECT COUNT(*) AS n FROM user_membership_events").n, beforeCounts.membership, "the membership timeline survives");
-  assert.equal(db.scalar("SELECT COUNT(*) AS n FROM user_status_events").n, beforeCounts.status, "the status timeline survives");
+  assert.equal(db.scalar("SELECT COUNT(*) AS n FROM user_membership_events").n, beforeCounts.membership + 1, "the membership timeline survives and gains its closing event");
+  assert.equal(db.scalar("SELECT COUNT(*) AS n FROM user_status_events").n, beforeCounts.status + 1, "the status timeline survives and gains its closing event");
   assert.equal(db.scalar("SELECT COUNT(*) AS n FROM franchise_assets").n, beforeCounts.assets, "and so do brand assets, which the brand half will handle");
 
   // What erasure is for.
@@ -682,7 +701,7 @@ async function main() {
     },
   };
 
-  const brandErasure = await eraseAccount(anyDb, brandUser.id, { bucket: fakeBucket });
+  const brandErasure = await eraseAccount(anyDb, brandUser.id, await erasureInputs(anyDb, brandUser.id, SALT));
 
   assert.deepEqual(
     brandErasure.brandsRemoved,
@@ -699,9 +718,11 @@ async function main() {
   assert.equal(provenBrand.status, "archived", "the proven brand is delisted");
   assert.equal(provenBrand.owner_user_id, null, "its owner link is dropped");
   assert.equal(
-    db.scalar("SELECT COUNT(*) AS n FROM franchise_assets WHERE franchise_id = 'fch_proven'").n,
+    db.scalar(
+      "SELECT COUNT(*) AS n FROM franchise_assets WHERE franchise_id = 'fch_proven' AND (status <> 'deleted' OR r2_key IS NOT NULL)"
+    ).n,
     0,
-    "its media rows go"
+    "its media rows are retired and no longer name an object"
   );
   assert.equal(
     db.scalar("SELECT COUNT(*) AS n FROM franchise_removals WHERE franchise_id = 'fch_proven'").n,
@@ -733,8 +754,10 @@ async function main() {
     "still pointing at the owner, because ownership was never proven"
   );
 
-  assert.deepEqual(fakeBucket.deleted, ["brands/proven/logo.png"], "the media object is deleted from the bucket");
-  assert.equal(brandErasure.objectsDeleted, 1, "and counted");
+  assert.deepEqual(fakeBucket.deleted, [], "erasure itself deletes no object; the key is queued inside the same commit");
+  assert.equal(brandErasure.cleanupPending, 1, "and reported as outstanding");
+  await drainAssetCleanup(anyDb, fakeBucket);
+  assert.deepEqual(fakeBucket.deleted, ["brands/proven/logo.png"], "the queued cleanup then deletes it from the bucket");
   console.log("erasure: only a proven owner's brand is delisted, with its media; the rest is left and reported");
 
   // 14. E4: a failure to read block status must never read as "not blocked".
@@ -801,10 +824,11 @@ async function main() {
     },
   };
 
-  const stranded = await eraseAccount(explodingBatch as any, strandedUser.id, {
-    homeSiteId: "site_franchisor_id",
-    blockStatements: e2BlockStatements,
-  })
+  const stranded = await eraseAccount(
+    explodingBatch as any,
+    strandedUser.id,
+    await erasureInputs(explodingBatch, strandedUser.id, SALT, "site_franchisor_id")
+  )
     .then(() => null)
     .catch((error: any) => error);
 
@@ -833,13 +857,6 @@ async function main() {
     });
     await recordMembershipEvent(anyDb, { userId: f3User.id, status: "premium", reason: "test_seed", siteId: "site_franchisor_id" });
 
-    const { statements: f3Block } = await blockAccountStatements(anyDb, {
-      userId: f3User.id,
-      email: `${failingTable}@example.invalid`,
-      salt: SALT,
-      requestSource: "self_service",
-      acknowledgementVersion: "test",
-    });
     // Capture the batch the erasure would commit, without committing it: fail on the terminal table.
     let captured: any[] | null = null;
     const captureDb = {
@@ -849,16 +866,10 @@ async function main() {
         throw new Error(`D1_ERROR: injected ${failingTable} failure`);
       },
     };
-    const f3Terminal = [
-      membershipEventStatement(captureDb, { userId: f3User.id, status: "free", reason: "account_deleted", siteId: "site_franchisor_id" }),
-      userStatusEventStatement(captureDb, f3User.id, "blocked", "test", f3User.id),
-    ];
-    const f3 = await eraseAccount(captureDb as any, f3User.id, {
-      homeSiteId: "site_franchisor_id",
-      blockStatements: f3Block,
-      consentStatements: [],
-      terminalStatements: f3Terminal,
-    })
+    const f3Inputs = await erasureInputs(captureDb, f3User.id, SALT, "site_franchisor_id");
+    const f3Terminal = f3Inputs.terminal.statements;
+    const f3Block = f3Inputs.block.statements;
+    const f3 = await eraseAccount(captureDb as any, f3User.id, f3Inputs)
       .then(() => null)
       .catch((error: any) => error);
 
@@ -871,7 +882,7 @@ async function main() {
     }
     // The terminal writes come before the block write in batch order: with a non-transactional driver a failure
     // part-way still cannot leave the person blocked while their timeline was never moved.
-    const terminalIndexes = f3Terminal.map((terminal) => captured.indexOf(terminal));
+    const terminalIndexes = f3Terminal.map((terminal: any) => captured.indexOf(terminal));
     const blockIndexes = f3Block.map((statement) => captured.indexOf(statement));
     assert.ok(
       Math.max(...terminalIndexes) < Math.min(...blockIndexes),
@@ -916,36 +927,27 @@ async function main() {
     .bind("ast_e5", "fch_e5", cleanupUser.id, "brands/e5/logo.png")
     .run();
 
-  const flakyBucket = {
-    async delete(key: string) {
-      if (key === "brands/e5/logo.png") throw new Error("R2 unavailable");
+  const e5 = await eraseAccount(anyDb, cleanupUser.id, await erasureInputs(anyDb, cleanupUser.id, SALT, "site_franchisor_id"));
+  assert.equal(e5.cleanupPending, 1, "erasure only queues the object; it is reported as pending");
+  const jobRow = () =>
+    db.scalar("SELECT status, reason, attempts, last_error FROM asset_cleanup_outbox WHERE r2_key = ?", "brands/e5/logo.png");
+  assert.equal(jobRow().status, "pending", "and the key is recorded before anything that names it is cleared");
+
+  // A delete whose outcome is unknown is kept as evidence and never sent again on its own.
+  let sends = 0;
+  const failing = {
+    delete: async () => {
+      sends += 1;
+      throw new Error("R2 unavailable");
     },
   };
-
-  const e5 = await eraseAccount(anyDb, cleanupUser.id, { bucket: flakyBucket, homeSiteId: "site_franchisor_id" });
-  assert.equal(
-    e5.cleanupPending,
-    1,
-    "a failed object delete is reported as pending rather than counted as success"
-  );
-
-  const queued = db.scalar(
-    "SELECT status, attempts, last_error FROM asset_cleanup_outbox WHERE r2_key = ?",
-    "brands/e5/logo.png"
-  );
-  assert.equal(queued.status, "failed_retryable", "and the key stays queued, which is what was missing before");
-  assert.equal(queued.attempts, 1, "with the attempt recorded");
-  assert.ok(String(queued.last_error || "").length > 0, "and the reason, so a retry is diagnosable");
-
-  // Retrying is the point of the outbox.
-  const drain = await drainAssetCleanup(anyDb, { delete: async () => undefined });
-  assert.equal(drain.deleted, 1, "a retry clears it once the bucket recovers");
-  assert.equal(
-    db.scalar("SELECT COUNT(*) AS n FROM asset_cleanup_outbox WHERE status = 'failed_retryable'").n,
-    0,
-    "and nothing is left outstanding"
-  );
-  console.log("asset cleanup: a failed delete is durable and retryable, not a lost log line");
+  const first = await drainAssetCleanup(anyDb, failing);
+  assert.equal(first.deleted, 0, "a failed delete is not counted as success");
+  assert.equal(jobRow().reason, "erasure:v1:held", "the job is held for reconciliation");
+  assert.ok(String(jobRow().last_error || "").length > 0, "with a reason, so it is diagnosable");
+  await drainAssetCleanup(anyDb, failing);
+  assert.equal(sends, 1, "and is not dispatched a second time");
+  console.log("asset cleanup: a failed delete stays on record and is not blindly retried");
 
   // 17. E3: an address already owned by somebody else is refused BEFORE Clerk is touched.
   const emailOwner = await upsertD1User(anyDb, clerkUser("clerk_e3a", "e3-owner@example.invalid"), {
@@ -1135,62 +1137,60 @@ async function main() {
   // success:false code 10007, and neither is a 404.
   const cleanupDrain = await import("./asset-cleanup-drain.mjs");
   const restConfig = { account: "test-account", database: "test-db", token: "test-token", defaultBucket: "franchise-assets", limit: 50 };
-  const jsonResponse = (status: number, body: any) => async () => ({ status, ok: status >= 200 && status < 300, json: async () => body });
+  const jsonResponse = (status: number, body: any) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
-  assert.equal(cleanupDrain.resolveBucket("FRANCHISE_ASSETS", "franchise-assets"), "franchise-assets", "the historical binding label maps to the physical bucket");
-  assert.equal(cleanupDrain.resolveBucket("franchise-assets", "franchise-assets"), "franchise-assets", "the physical name passes through");
-  assert.equal(cleanupDrain.resolveBucket("SOMETHING_ELSE", "franchise-assets"), null, "an unknown name resolves to nothing rather than being guessed");
-  assert.equal(cleanupDrain.resolveBucket(null, "franchise-assets"), "franchise-assets", "a missing row value falls back to the configured default");
+  assert.equal(cleanupDrain.resolveBucket("FRANCHISE_ASSETS"), "franchise-assets", "the historical binding label maps to the physical bucket");
+  assert.equal(cleanupDrain.resolveBucket("franchise-assets"), "franchise-assets", "the physical name passes through");
+  assert.equal(cleanupDrain.resolveBucket("SOMETHING_ELSE"), null, "an unknown name resolves to nothing rather than being guessed");
+  assert.equal(cleanupDrain.resolveBucket(null), null, "a missing row value is never filled in with a default");
 
-  // Same consumer, same fixture: a row holding the historical label and an object in the physical bucket.
-  const r2Fetch = async (url: string, init: any) => {
-    if (url.includes("/d1/database/")) return jsonResponse(200, { success: true, result: [{ results: [{ id: "row_1", r2_bucket: "FRANCHISE_ASSETS", r2_key: "brands/f1/logo.png" }] }] })();
-    if (init?.method === "DELETE" && url.includes("/r2/buckets/franchise-assets/objects/")) {
-      assert.ok(!url.includes("FRANCHISE_ASSETS"), "the label is never sent to R2 as a bucket name");
-      return jsonResponse(200, { success: true, errors: [], messages: [], result: {} })();
-    }
-    return jsonResponse(200, { success: true, result: [{ results: [] }] })();
+  // One queued job; the database answers reads and writes by statement kind, and R2 answers the delete.
+  const drainTrial = async (bucket: string, status: number, body: any) => {
+    const sent: string[] = [];
+    const reply = (results: any[], changes: number) =>
+      jsonResponse(200, { success: true, result: [{ success: true, results, meta: { changes } }] });
+    const job = { id: "row_1", r2_bucket: bucket, r2_key: "brands/f1/logo.png", status: "pending", reason: "erasure:v1:ready", attempts: 0, source: null };
+    const fetchImpl = async (url: string, init: any) => {
+      if (init?.method === "DELETE") {
+        sent.push(url);
+        return jsonResponse(status, body);
+      }
+      const { sql } = JSON.parse(init.body);
+      if (sql.startsWith("SELECT id, r2_bucket")) return reply([job], 0);
+      // The real decision row has exactly these nine fields.
+      if (sql.startsWith("SELECT * FROM (WITH want")) {
+        const { id, r2_bucket, r2_key, status } = job;
+        return reply([{ id, r2_bucket, r2_key, status, reason: "erasure:v1:claimed", attempts: 1, referenced: 0, odd_count: 0, odd: null }], 0);
+      }
+      if (sql.startsWith("UPDATE")) return reply([], 1);
+      return reply([{ n: 0 }], 0);
+    };
+    const summary = await cleanupDrain.drainOnce(restConfig as any, fetchImpl as any, () => {});
+    return { summary, sent };
   };
-  const f1Outcome = await cleanupDrain.drainOnce(restConfig as any, r2Fetch as any, () => {});
-  assert.deepEqual(f1Outcome, { attempted: 1, deleted: 1, failed: 0 }, "the labelled row deletes the real object and closes");
+  const ok = { success: true, errors: [], messages: [], result: {} };
 
-  // The two absence shapes both close the row — the object is gone, which is the state we wanted.
+  // A row holding the historical label and an object in the physical bucket.
+  const labelled = await drainTrial("FRANCHISE_ASSETS", 200, ok);
+  assert.equal(labelled.summary.deleted, 1, "the labelled row deletes the real object and closes");
+  assert.equal(labelled.sent.length, 1);
+  assert.ok(labelled.sent[0].includes("/r2/buckets/franchise-assets/objects/"), "the label is never sent to R2 as a bucket name");
+
+  // Absence codes are not verified against the hosted platform, so they are held rather than counted as gone;
+  // the same holds for a wrong-bucket reply, where the object may still exist somewhere.
   for (const [label, status, body] of [
     ["bare 404", 404, null],
-    ["200 success:false 10007", 200, { success: false, errors: [{ code: 10007, message: "The specified key does not exist." }], messages: [], result: null }],
+    ["200 success:false 10007", 200, { success: false, errors: [{ code: 10007 }], messages: [], result: null }],
+    ["400 10005", 400, { success: false, errors: [{ code: 10005 }], messages: [], result: null }],
   ] as const) {
-    const absenceFetch = async (url: string) => {
-      if (url.includes("/d1/database/")) return jsonResponse(200, { success: true, result: [{ results: [{ id: "row_1", r2_bucket: "franchise-assets", r2_key: "brands/f1/logo.png" }] }] })();
-      return jsonResponse(status, body)();
-    };
-    assert.deepEqual(
-      await cleanupDrain.drainOnce(restConfig as any, absenceFetch as any, () => {}),
-      { attempted: 1, deleted: 1, failed: 0 },
-      `${label} counts as gone`
-    );
+    const held = await drainTrial("franchise-assets", status, body);
+    assert.equal(held.summary.deleted, 0, `${label} is not counted as deleted`);
+    assert.equal(held.summary.failed, 1, `${label} stays on record`);
   }
-
-  // The wrong-bucket shape must NOT close the row: the object may still exist somewhere, and closing the only
-  // retry record is how media outlives the account it belonged to. Unknown names never reach R2 at all.
-  const invalidBucketFetch = async (url: string) => {
-    if (url.includes("/d1/database/")) return jsonResponse(200, { success: true, result: [{ results: [{ id: "row_2", r2_bucket: "franchise-assets", r2_key: "brands/f1/logo.png" }] }] })();
-    return jsonResponse(400, { success: false, errors: [{ code: 10005, message: "The specified bucket name is not valid." }], messages: [], result: null })();
-  };
-  assert.deepEqual(
-    await cleanupDrain.drainOnce(restConfig as any, invalidBucketFetch as any, () => {}),
-    { attempted: 1, deleted: 0, failed: 1 },
-    "a 400/10005 stays queued with its code in the error"
-  );
-  const unknownBucketFetch = async (url: string) => {
-    if (url.includes("/d1/database/")) return jsonResponse(200, { success: true, result: [{ results: [{ id: "row_3", r2_bucket: "NO_SUCH_BUCKET", r2_key: "brands/f1/logo.png" }] }] })();
-    throw new Error("R2 must not be called for an unknown bucket");
-  };
-  assert.deepEqual(
-    await cleanupDrain.drainOnce(restConfig as any, unknownBucketFetch as any, () => {}),
-    { attempted: 1, deleted: 0, failed: 1 },
-    "an unknown bucket name is requeued without ever calling R2"
-  );
-  console.log("asset drain: the label maps to the physical bucket, absence closes the row, and bucket errors stay queued");
+  const unknownBucket = await drainTrial("NO_SUCH_BUCKET", 200, ok);
+  assert.equal(unknownBucket.summary.failed, 1, "an unknown bucket name stays on record");
+  assert.equal(unknownBucket.sent.length, 0, "and R2 is never called for it");
+  console.log("asset drain: the label maps to the physical bucket, and every other reply or bucket stays on record");
 
   // 20. F4/N6: consent proof is structurally validated before anything destructive runs. A fabricated version or
   // a malformed gesture must fail at the schema, never reach the erasure batch.
@@ -1253,23 +1253,10 @@ async function main() {
   });
   assert.deepEqual(appKeysOf(db, twoEmailUser.id).sort(), [APP_A, APP_B], "both identities are linked");
 
-  const { statements: twoEmailBlock } = await blockAccountStatements(anyDb, {
-    userId: twoEmailUser.id,
-    email: "two-a@example.invalid",
-    salt: SALT,
-    requestSource: "self_service",
-    acknowledgementVersion: "test",
-    // Both verified addresses, as `deleteAccount` collects them from the live Clerk record. Blocking only the
-    // arriving address would leave the sibling hash unblocked — and a fresh registration on it would pass the
-    // hash check with no user id yet to match against.
-    extraEmails: ["two-b@example.invalid"],
-  });
-  await eraseAccount(anyDb, twoEmailUser.id, {
-    homeSiteId: "site_franchisor_id",
-    blockStatements: twoEmailBlock,
-    consentStatements: [],
-    terminalStatements: [],
-  });
+  // The inputs carry both verified addresses, as `deleteAccount` collects them from the live Clerk record. Blocking
+  // only the arriving address would leave the sibling hash unblocked.
+  const twoEmailInputs = await erasureInputs(anyDb, twoEmailUser.id, SALT, "site_franchisor_id");
+  await eraseAccount(anyDb, twoEmailUser.id, twoEmailInputs);
 
   // The erased shell keeps its block rows pointing at the user id — one per verified address.
   assert.equal(

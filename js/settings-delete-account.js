@@ -38,6 +38,7 @@
 
   var points = [];
   var drawing = false;
+  var overflowed = false;
   var lastX = null;
   var lastY = null;
   var cssWidth = 1;
@@ -50,9 +51,9 @@
 
   function initPad() {
     var rect = canvas.getBoundingClientRect();
-    cssWidth = Math.max(1, Math.round(rect.width));
-    cssHeight = Math.max(1, Math.round(rect.height));
-    var ratio = Math.min(window.devicePixelRatio || 1, 2);
+    cssWidth = Math.max(1, Math.min(2000, Math.round(rect.width || 1)));
+    cssHeight = Math.max(1, Math.min(2000, Math.round(rect.height || 1)));
+    var ratio = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
     canvas.width = Math.round(cssWidth * ratio);
     canvas.height = Math.round(cssHeight * ratio);
     ctx = canvas.getContext("2d");
@@ -63,18 +64,35 @@
     ctx.strokeStyle = "#111";
   }
 
-  function clearPad() {
+  function resetPadState() {
     points = [];
+    drawing = false;
+    overflowed = false;
     lastX = null;
     lastY = null;
-    ctx.clearRect(0, 0, cssWidth, cssHeight);
+    if (ctx.clearRect) ctx.clearRect(0, 0, cssWidth, cssHeight);
+  }
+
+  function clearPad() {
+    resetPadState();
+    setStatus("", true);
     refresh();
   }
 
   function addPoint(event) {
+    if (overflowed) return;
     var rect = canvas.getBoundingClientRect();
-    var x = Math.round(event.clientX - rect.left);
-    var y = Math.round(event.clientY - rect.top);
+    if (!rect || !rect.width || !rect.height) return;
+    // Map pointer coordinates back into the canvas dimensions captured at init, so a CSS resize after signing
+    // cannot stretch new points outside the dimensions stored in the payload.
+    var x = Math.max(
+      0,
+      Math.min(cssWidth - 1, Math.round((event.clientX - rect.left) * (cssWidth / rect.width)))
+    );
+    var y = Math.max(
+      0,
+      Math.min(cssHeight - 1, Math.round((event.clientY - rect.top) * (cssHeight / rect.height)))
+    );
 
     if (lastX !== null) {
       var dx = x - lastX;
@@ -83,7 +101,16 @@
       // keeps the stored payload small without changing how the signature looks.
       if (dx * dx + dy * dy < MIN_DISTANCE * MIN_DISTANCE) return;
     }
-    if (points.length >= MAX_POINTS) return;
+    if (points.length >= MAX_POINTS) {
+      // Never truncate silently: a shortened gesture would look signed while missing its tail.
+      overflowed = true;
+      setStatus(
+        "Tanda tangan terlalu panjang untuk disimpan. Kosongkan kanvas lalu tanda tangani ulang dengan gerakan lebih singkat.",
+        false
+      );
+      refresh();
+      return;
+    }
 
     if (lastX !== null) {
       ctx.beginPath();
@@ -99,6 +126,17 @@
   }
 
   canvas.addEventListener("pointerdown", function (event) {
+    if (drawing) {
+      event.preventDefault();
+      return;
+    }
+    if (points.length > 0 && lastX === null) {
+      // A new stroke after a finished one is a second gesture. Joining it onto the first would fabricate a line
+      // the person never drew, so the pad is emptied and the person signs again as one continuous stroke.
+      resetPadState();
+      setStatus("Tanda tangan sebelumnya terputus. Silakan tanda tangani ulang dalam satu gerakan bersambung.", false);
+      refresh();
+    }
     drawing = true;
     lastX = null;
     lastY = null;
@@ -141,6 +179,8 @@
    * know what the layout was on the day it was signed, and a later redesign cannot silently distort old records.
    */
   function encodePath() {
+    if (cssWidth < 1 || cssWidth > 2000 || cssHeight < 1 || cssHeight > 2000) return null;
+    if (points.length < 2 || points.length > MAX_POINTS) return null;
     var buffer = new ArrayBuffer(4 + points.length * 4);
     var view = new DataView(buffer);
     view.setInt16(0, cssWidth, true);
@@ -168,31 +208,20 @@
     };
   }
 
-  /**
-   * The fallback, which should never run. WebP encoding is not universal, so the returned prefix is verified
-   * rather than assumed. Only the raw base64 is sent — never a full data URL, which would waste a third of the
-   * payload on a header the server does not need.
-   */
-  function encodeRaster() {
-    var webp = canvas.toDataURL("image/webp");
-    if (webp.indexOf("data:image/webp,") === 0) {
-      return { format: "image/webp", payload: webp.slice("data:image/webp,".length) };
-    }
-    var png = canvas.toDataURL("image/png");
-    return { format: "image/png", payload: png.slice("data:image/png;base64,".length) };
-  }
-
   function encodeSignature() {
+    // Raster evidence is never produced or uploaded: the server refuses it, and an unexpected encoding problem is
+    // surfaced as a typed redraw message with the account untouched instead of falling back to an image.
     try {
       return encodePath();
     } catch (error) {
-      return encodeRaster();
+      return null;
     }
   }
 
   // --- gating -------------------------------------------------------------------------
   function refresh() {
-    var signed = points.length > 0;
+    // Pointerdown alone is not a signature; at least one visible segment (two points) is required.
+    var signed = !overflowed && points.length >= 2;
     var named = nameInput.value.trim().length >= 3;
     submit.disabled = !(signed && named && input.value.trim() === phrase && ack.checked);
   }
@@ -207,6 +236,27 @@
     // The payload carries its own dimensions, so a resize after signing does not corrupt the evidence. Re-sizing
     // the canvas would only clear it, which is why this deliberately does not.
   });
+
+  // The account result, the media files and the public pages finish at different times, so each gets its own line.
+  // Deleting the data on this site says nothing about the sign-in provider, and no line here claims it.
+  function followUp(result) {
+    var lines = [];
+    var media = {
+      pending: "Berkas media: " + result.cleanupPending + " berkas masih menunggu dibersihkan.",
+      complete: "Berkas media: pembersihan selesai.",
+      none: "Berkas media: tidak ada yang perlu dibersihkan.",
+      unknown: "Berkas media: status pembersihan belum bisa dipastikan."
+    }[result.media];
+    var pages = {
+      pending: "Halaman publik: " + result.pagesPending + " pencabutan masih menunggu terbit ulang.",
+      complete: "Halaman publik: pencabutan sudah diterbitkan.",
+      none: "Halaman publik: tidak ada pencabutan yang menunggu.",
+      unknown: "Halaman publik: status pencabutan belum bisa dipastikan."
+    }[result.pages];
+    if (media) lines.push(media);
+    if (pages) lines.push(pages);
+    return lines;
+  }
 
   function setStatus(message, ok) {
     status.textContent = message || "";
@@ -228,6 +278,13 @@
       await window.FranchiseAuth.init();
       var headers = await window.FranchiseAuth.getAuthHeaders();
       var signature = encodeSignature();
+      if (!signature || signature.format !== "path/v1" || !signature.payload) {
+        setStatus(
+          "Tanda tangan belum bisa diproses. Kosongkan kanvas lalu tanda tangani ulang dalam satu gerakan.",
+          false
+        );
+        return;
+      }
 
       var body = {
         action: "delete_account",
@@ -236,9 +293,9 @@
         contract_version: contractVersion,
         signer_full_name: nameInput.value.trim(),
         signature_format: signature.format,
-        signature_payload: signature.payload
+        signature_payload: signature.payload,
+        signature_point_count: signature.pointCount
       };
-      if (signature.pointCount) body.signature_point_count = signature.pointCount;
 
       var response = await fetch("/profile-data", {
         method: "POST",
@@ -249,7 +306,10 @@
       var result = await window.FranchiseFetch.readJson(response, "Permintaan gagal diproses.");
 
       // The server owns the wording: only it knows whether the account was actually blocked and erased.
-      setStatus(result && result.message ? result.message : "Permintaan Anda sudah dicatat.", Boolean(result && result.success));
+      var message = result && result.message ? result.message : "Permintaan Anda sudah dicatat.";
+      if (result && result.success) message = [message].concat(followUp(result)).join("\n");
+      status.style.whiteSpace = "pre-line";
+      setStatus(message, Boolean(result && result.success));
 
       if (result && result.success) {
         input.value = "";

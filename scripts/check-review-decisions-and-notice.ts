@@ -24,6 +24,11 @@ const {
 } = dashboardActions;
 // @ts-ignore Pages Functions are JavaScript modules without generated declarations.
 import { getEditSuggestions, getPendingBrandSubmissions, getPendingClaims } from "../functions/_dashboard-queries.js";
+// @ts-expect-error -- plain JavaScript module without declarations
+import { loadReviewDetail } from "../functions/_dashboard-review-detail.js";
+// Lists carry summaries. A decision uses the selected record's detail and version, as the dashboard does.
+const selected = async (db: unknown, kind: string, row: any): Promise<any> =>
+  (await loadReviewDetail(db as never, { kind, id: row.id, version: row.version })).detail;
 // @ts-ignore Pages Functions are JavaScript modules without generated declarations.
 import { loadProfileData } from "../functions/_profile-read-model.js";
 // @ts-ignore Pages Functions are JavaScript modules without generated declarations.
@@ -164,7 +169,7 @@ async function main() {
     assert.equal(queue.summary.pending_count, 1);
     assert.equal(queue.pending.length, 1);
     assert.equal(queue.pending[0].has_declaration, 0);
-    const pendingVersion = queue.pending[0].version as string;
+    const pendingVersion = (await selected(db, "brand", queue.pending[0])).version as string;
 
     const blockedApprove = await response(handleReviewBrandSubmission(db as never, admin as never, { review_id: "review-legacy", decision: "approve", notes: "Manual", expected_version: pendingVersion }));
     assert.equal(blockedApprove.code, 409);
@@ -206,14 +211,14 @@ async function main() {
     assert.equal(sqlite.prepare("SELECT trademark_notice FROM franchise_submission_reviews WHERE id = 'review-legacy'").get().trademark_notice, CANONICAL_NOTICE, "arbitrary prompt text is not stored");
     assert.equal((await loadProfileData(db as never, applicantB as never)).applicant_notices.length, 1);
     const queueNotice = await getPendingBrandSubmissions(db as never);
-    const noticeVersion = queueNotice.pending[0].version as string;
+    const noticeVersion = (await selected(db, "brand", queueNotice.pending[0])).version as string;
     assert.equal((await response(handleClearTrademarkProof(db as never, admin as never, { review_id: "review-legacy", expected_version: noticeVersion }))).body.success, true);
     assert.equal((await loadProfileData(db as never, applicantB as never)).applicant_notices.length, 1, "automatic guidance stays after clearing the stored note");
 
     // Hidden draft cannot be approved; rejection still works and keeps the guidance applicable.
     sqlite.prepare("UPDATE franchise_site_publications SET publication_status = 'hidden' WHERE id = 'pub-review-legacy'").run();
     const hiddenQueue = await getPendingBrandSubmissions(db as never);
-    const hiddenPending = hiddenQueue.pending.find((row: any) => row.id === "review-legacy");
+    const hiddenPending = await selected(db, "brand", hiddenQueue.pending.find((row: any) => row.id === "review-legacy"));
     assert.equal((await response(handleReviewBrandSubmission(db as never, admin as never, { review_id: "review-legacy", decision: "approve", notes: "ok", expected_version: hiddenPending.version }))).body.error, "BRAND_REVIEW_CONFLICT");
     assert.equal((await response(handleReviewBrandSubmission(db as never, admin as never, { review_id: "review-legacy", decision: "reject", notes: "No proof", expected_version: hiddenPending.version }))).body.status, "rejected");
     assert.equal(sqlite.prepare("SELECT status FROM franchises WHERE id = 'listing-legacy'").get().status, "archived");
@@ -248,11 +253,11 @@ async function main() {
     assert.equal("evidence_text" in cProfile.claims[0], false);
     assert.equal("review_notes" in cProfile.claims[0], false);
     const claimQueue = await getPendingClaims(db as never);
-    const claimVersion = claimQueue.pending[0].version as string;
+    const claimVersion = (await selected(db, "claim", claimQueue.pending[0])).version as string;
     sqlite.prepare("UPDATE franchises SET status = 'suspended' WHERE id = 'f-claim'").run();
     assert.equal((await response(handleReviewClaim(db as never, admin as never, { claim_id: cClaim.body.claim_id, decision: "approve", notes: "Independent proof", expected_version: claimVersion }))).code, 409);
     sqlite.prepare("UPDATE franchises SET status = 'unclaimed' WHERE id = 'f-claim'").run();
-    const freshClaimVersion = (await getPendingClaims(db as never)).pending[0].version as string;
+    const freshClaimVersion = (await selected(db, "claim", (await getPendingClaims(db as never)).pending[0])).version as string;
     const approvedClaim = await response(handleReviewClaim(db as never, admin as never, { claim_id: cClaim.body.claim_id, decision: "approve", notes: "Independent proof", expected_version: freshClaimVersion }));
     assert.equal(approvedClaim.body.status, "approved");
     assert.equal(sqlite.prepare("SELECT owner_user_id FROM franchises WHERE id = 'f-claim'").get().owner_user_id, "applicant-c");
@@ -263,13 +268,13 @@ async function main() {
     const queued = await queueOwnerReview(db as never, applicantA as never, listing.id, { phone: "081299990000" }, { phone: "081200000001" }, "json_diff");
     assert.equal(queued.pending, true);
     const suggestions = await getEditSuggestions(db as never, true);
-    const row = suggestions.pending.find((item: any) => item.id === queued.suggestion_id);
+    const row = await selected(db, "edit", suggestions.pending.find((item: any) => item.id === queued.suggestion_id));
     assert.ok(row.version);
     sqlite.prepare("UPDATE franchises SET phone = '081277770000' WHERE id = ?").run(listing.id);
     assert.equal((await response(handleReviewEditSuggestion(db as never, admin as never, { suggestion_id: row.id, decision: "approve", notes: "Owner verified", approved_fields: ["phone"], expected_version: row.version }))).code, 409);
     assert.equal(sqlite.prepare("SELECT phone FROM franchises WHERE id = ?").get(listing.id).phone, "081277770000");
     sqlite.prepare("UPDATE franchises SET phone = '081200000001' WHERE id = ?").run(listing.id);
-    const refreshed = (await getEditSuggestions(db as never, true)).pending.find((item: any) => item.id === queued.suggestion_id);
+    const refreshed = await selected(db, "edit", (await getEditSuggestions(db as never, true)).pending.find((item: any) => item.id === queued.suggestion_id));
     const applied = await response(handleReviewEditSuggestion(db as never, admin as never, { suggestion_id: row.id, decision: "approve", notes: "Owner verified", approved_fields: ["phone"], expected_version: refreshed.version }));
     assert.equal(applied.body.status, "approved");
     assert.equal(sqlite.prepare("SELECT phone FROM franchises WHERE id = ?").get(listing.id).phone, "081299990000");
@@ -277,7 +282,7 @@ async function main() {
     const profileRow = sqlite.prepare("SELECT id, country_code, whatsapp FROM franchisor_profiles WHERE user_id = 'applicant-a'").get();
     const profileQueued = await queueOwnerReview(db as never, applicantA as never, listing.id, { profile_whatsapp: "081288880000" }, { profile_country_code: profileRow.country_code, profile_whatsapp: profileRow.whatsapp }, "franchisor_profile");
     assert.equal(profileQueued.pending, true);
-    const profileSuggestion = (await getEditSuggestions(db as never, true)).pending.find((item: any) => item.id === profileQueued.suggestion_id);
+    const profileSuggestion = await selected(db, "edit", (await getEditSuggestions(db as never, true)).pending.find((item: any) => item.id === profileQueued.suggestion_id));
     const profileApplied = await response(handleReviewEditSuggestion(db as never, admin as never, { suggestion_id: profileSuggestion.id, decision: "approve", notes: "Owner contact verified", expected_version: profileSuggestion.version }));
     assert.equal(profileApplied.body.status, "approved");
     assert.equal(sqlite.prepare("SELECT whatsapp FROM listing_contacts WHERE franchise_id = ?").get(listing.id).whatsapp, "6281288880000");
@@ -291,7 +296,7 @@ async function main() {
     // --- Concurrency: a same-second notice change blocks approval; stale notice edits refuse ---
     sqlite.prepare("INSERT INTO franchisor_profiles (id, user_id, company_name, pic_name, email_contact, whatsapp) VALUES ('profile-race', 'applicant-d', 'PT R', 'Person R', 'd-race@example.invalid', '628123456770')").run();
     await seedLegacyPending(sqlite, { id: "review-race", franchiseId: "listing-race", slug: "race-brand", brand: "Race Guard Brand", applicant: "applicant-d", profileId: "profile-race" });
-    const raceRow = (await getPendingBrandSubmissions(db as never)).pending.find((item: any) => item.id === "review-race");
+    const raceRow = await selected(db, "brand", (await getPendingBrandSubmissions(db as never)).pending.find((item: any) => item.id === "review-race"));
     const raceUpdatedAt = sqlite.prepare("SELECT updated_at FROM franchise_submission_reviews WHERE id = 'review-race'").get().updated_at;
     sqlite.prepare("UPDATE franchise_submission_reviews SET trademark_notice = ?, trademark_notice_set_at = ?, trademark_notice_set_by = ?, updated_at = ? WHERE id = 'review-race'")
       .run("Proof required before publish.", raceUpdatedAt, "admin-2", raceUpdatedAt);
@@ -307,7 +312,7 @@ async function main() {
     const raced = await response(handleReviewBrandSubmission(raceDb as never, admin as never, { review_id: "review-race", decision: "approve", notes: "Verified", expected_version: raceRow.version }));
     assert.equal(raced.code, 409);
     assert.equal(sqlite.prepare("SELECT status FROM franchise_submission_reviews WHERE id = 'review-race'").get().status, "pending");
-    const staleNoticeRow = { ...(await getPendingBrandSubmissions(db as never)).pending.find((item: any) => item.id === "review-race") };
+    const staleNoticeRow = await selected(db, "brand", (await getPendingBrandSubmissions(db as never)).pending.find((item: any) => item.id === "review-race"));
     const raceUpdatedAt2 = sqlite.prepare("SELECT updated_at FROM franchise_submission_reviews WHERE id = 'review-race'").get().updated_at;
     sqlite.prepare("UPDATE franchise_submission_reviews SET trademark_notice = ?, trademark_notice_set_at = ?, trademark_notice_set_by = ?, updated_at = ? WHERE id = 'review-race'")
       .run("Admin 1 notice saved earlier.", raceUpdatedAt2, "admin-2", raceUpdatedAt2);
@@ -327,7 +332,7 @@ async function main() {
     assert.equal(clearStale.code, 409);
 
     // --- L4: rejected draft publication can still be hidden ---
-    const rejectedRow = (await getPendingBrandSubmissions(db as never)).pending.find((item: any) => item.id === "review-race");
+    const rejectedRow = await selected(db, "brand", (await getPendingBrandSubmissions(db as never)).pending.find((item: any) => item.id === "review-race"));
     assert.equal((await response(handleReviewBrandSubmission(db as never, admin as never, { review_id: "review-race", decision: "reject", notes: "Rejected", expected_version: rejectedRow.version }))).body.status, "rejected");
     const hideRejected = await response(handleUpdatePublication(db as never, admin as never, { franchise_id: "listing-race", site_id: "site_franchisee_id", publication_status: "hidden" }));
     assert.equal(hideRejected.code, 200);

@@ -334,27 +334,7 @@ async function main() {
   assert.equal(await renewOcrJobClaim(raceDb as never, freshOwner), true, "the current owner can renew its claim");
   assert.equal(pendingJob.started_at, freshOwner.claimStartedAt, "the renewal writes its new timestamp fence");
 
-  const runnerSource = readFileSync("functions/_ocr-job-runner.js", "utf8");
-  assert.match(runnerSource, /SET status = 'succeeded'[\s\S]*?WHERE id = \? AND status = 'running' AND started_at = \?/);
-  assert.match(runnerSource, /SET status = 'failed'[\s\S]*?WHERE id = \? AND status = 'running' AND started_at = \?/);
-  assert.match(runnerSource, /SET status = 'pending'[\s\S]*?WHERE id = \? AND status = 'running' AND started_at = \?/);
-  assert.match(runnerSource, /SET status = 'needs_review'[\s\S]*?WHERE id = \? AND status = 'running' AND started_at = \?/);
-  assert.match(runnerSource, /\.bind\(result\.providerKey, result\.contentHash, job\.id, job\.claimStartedAt\)/);
-  assert.equal((runnerSource.match(/\.bind\(cleanError\(message\), job\.id, job\.claimStartedAt\)/g) || []).length, 2);
-  assert.match(runnerSource, /markJobNeedsReviewStatement\(db, job\.id, job\.claimStartedAt,/);
-  assert.match(runnerSource, /\.bind\(cleanError\(message\), userId, jobId, claimStartedAt\)/);
-  assert.match(claimingSource, /WHERE id = \? AND status = 'running' AND started_at = \?/);
-  assert.match(claimingSource, /\.bind\(cleanOcrError\(reason\), job\.id, job\.claimStartedAt\)/);
-  assert.match(claimingSource, /\.bind\(nextStartedAt, job\.id, previousStartedAt\)/);
-  const processSource = runnerSource.slice(runnerSource.indexOf("async function processJob("), runnerSource.indexOf("async function successStatements("));
-  assert.match(processSource, /if \(!await renewOcrJobClaim\(db, job\)\) return claimLostResult\(job\);\s*const storedText = await storeOcrTextObject/);
-  assert.match(processSource, /if \(!await renewOcrJobClaim\(db, job\)\) return claimLostResult\(job\);\s*const knowledgeStatements = await successStatements/);
-  const batchPositions = [...processSource.matchAll(/await db\.batch\(/g)].map((match) => match.index || 0);
-  assert.ok(batchPositions.length >= 5, "all result persistence batches remain in the runner path");
-  for (const position of batchPositions) {
-    const beforeBatch = processSource.slice(Math.max(0, position - 700), position);
-    assert.match(beforeBatch, /if \(!await renewOcrJobClaim\(db, job\)\) return claimLostResult\(job\);/, "each result batch must be preceded by a successful claim renewal");
-  }
+  // The claim fence on every job write is exercised against the real schema in check-object-handoff.ts.
 
   const batchSource = readFileSync("functions/_ocr-batch-runs.js", "utf8");
   assert.match(batchSource, /releaseStaleRunningJobs\(db, id\)/);

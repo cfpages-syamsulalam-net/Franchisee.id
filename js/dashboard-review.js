@@ -49,17 +49,22 @@
       if (options.brandProofPrev) {
         options.brandProofPrev.addEventListener("click", function () {
           var nextOff = Math.max(0, brandProofOffset - brandProofLimit);
-          searchBrandProofs(options.brandProofSearch ? options.brandProofSearch.value : "", { offset: nextOff, state: options.brandProofStateFilter ? options.brandProofStateFilter.value : "" });
+          searchBrandProofs(appliedProofFilters().query, { offset: nextOff, state: appliedProofFilters().state });
         });
       }
       if (options.brandProofNext) {
         options.brandProofNext.addEventListener("click", function () {
           var nextOff = brandProofOffset + brandProofLimit;
-          searchBrandProofs(options.brandProofSearch ? options.brandProofSearch.value : "", { offset: nextOff, state: options.brandProofStateFilter ? options.brandProofStateFilter.value : "" });
+          searchBrandProofs(appliedProofFilters().query, { offset: nextOff, state: appliedProofFilters().state });
         });
       }
       if (options.brandProofRows) {
         options.brandProofRows.addEventListener("click", function (event) {
+          var retry = event.target.closest("[data-bp-retry]");
+          if (retry) {
+            retryBrandProofs(retry);
+            return;
+          }
           var btn = event.target.closest("[data-bp-withdraw]");
           if (!btn) return;
           var proofId = btn.getAttribute("data-bp-withdraw") || "";
@@ -73,6 +78,130 @@
     var brandProofOffset = 0;
     var brandProofLimit = 20;
     var brandProofTotal = 0;
+    // The latest search number, the page on screen and the signed-in person and roles it was read for.
+    var brandProofSearchSeq = 0;
+    var brandProofPage = null;
+    var brandProofViewer = null;
+    // The latest submitted read, whether or not it has answered. Text only typed into the controls is not part of it.
+    var brandProofRead = null;
+
+    function submittedProofRead(dashboard) {
+      return brandProofRead && brandProofRead.dashboard === dashboard ? brandProofRead : null;
+    }
+
+    function proofViewer(data) {
+      var user = data && data.user;
+      return user ? String(user.id || "") + "|" + (user.roles || []).join(",") : "";
+    }
+
+    function appliedProofFilters() {
+      return (brandProofPage && brandProofPage.filters) || { query: "", state: "" };
+    }
+
+    // Only the enabled button now on screen may read, and everything it sends comes from the page it was drawn for.
+    function retryBrandProofs(button) {
+      var page = brandProofPage || {};
+      if (button.disabled || button !== options.brandProofRows.querySelector("[data-bp-retry]")
+        || button.getAttribute("data-bp-retry") !== String(page.seq || 0)) return;
+      var filters = page.filters || { query: "", state: "" };
+      searchBrandProofs(filters.query, { state: filters.state, offset: page.offset || 0, limit: page.limit || 20 });
+    }
+
+    // A read that a full reload dropped never fills its waiting view, so that view gets an enabled retry for it.
+    function restoreProofRetry(dashboard, page) {
+      if (!dashboard || dashboardState() !== dashboard || !isAdmin()
+        || !page || !page.loading || dashboard.brand_proofs !== page
+        || brandProofPage !== page || page.seq !== brandProofSearchSeq) return;
+      dashboard.brand_proofs = Object.assign({}, page, { loading: false });
+      renderBrandProofsPanel(dashboard.brand_proofs);
+    }
+
+    function clearProofControls() {
+      if (options.brandProofSearch) options.brandProofSearch.value = "";
+      if (options.brandProofStateFilter) options.brandProofStateFilter.value = "";
+    }
+
+    // Nothing read for one viewer stays for the next, and no request still under way may fill the panel.
+    function resetBrandProofs() {
+      brandProofSearchSeq += 1;
+      brandProofOffset = 0;
+      brandProofLimit = 20;
+      brandProofTotal = 0;
+      brandProofPage = null;
+      brandProofViewer = null;
+      brandProofRead = null;
+      clearProofControls();
+      if (options.brandProofReasonSelect) options.brandProofReasonSelect.value = "mark_cancelled_or_transferred";
+      if (options.brandProofRows) options.brandProofRows.innerHTML = "";
+      if (options.brandProofPrev) options.brandProofPrev.disabled = true;
+      if (options.brandProofNext) options.brandProofNext.disabled = true;
+      if (options.brandProofPageInfo) options.brandProofPageInfo.textContent = "-";
+      if (options.brandProofSection) options.brandProofSection.hidden = true;
+      var state = dashboardState();
+      if (state && state.brand_proofs) state.brand_proofs = null;
+    }
+
+    // Lists carry no private detail. It appears only after a record is selected, for the version that was listed.
+    function detailFor(kind, row) {
+      var state = dashboardState();
+      var detail = state && state.review_details && state.review_details[kind + ":" + row.id];
+      return detail && detail.row_version === row.version ? detail : null;
+    }
+
+    // Approval ticks the reviewer removed, by suggestion, for the version they were looking at.
+    var choices = {};
+
+    function rememberChoices(container) {
+      if (!container) return;
+      var seen = {};
+      container.querySelectorAll("[data-review-field-select]").forEach(function (box) {
+        var id = box.getAttribute("data-suggestion-id");
+        if (!seen[id]) seen[id] = choices[id] = { version: box.getAttribute("data-choice-version"), unchecked: {} };
+        if (!box.checked) seen[id].unchecked[box.getAttribute("value")] = true;
+      });
+    }
+
+    function isUnchecked(row, fieldName) {
+      var kept = choices[row.id];
+      if (kept && kept.version !== String(row.version || "")) {
+        delete choices[row.id];
+        return false;
+      }
+      return Boolean(kept && Object.prototype.hasOwnProperty.call(kept.unchecked, fieldName));
+    }
+
+    function detailRowAttr(kind, row) {
+      return ' data-detail-row="' + utils.escapeAttr(kind + ":" + row.id) + '"';
+    }
+
+    function staleFor(kind, row) {
+      var state = dashboardState();
+      return state && state.stale_details ? utils.staleMark(state.stale_details, kind, row) : null;
+    }
+
+    function detailButton(kind, row) {
+      var mark = staleFor(kind, row);
+      if (mark) return utils.renderStaleDetail(mark);
+      return '<button type="button" class="dash-pill-action" data-detail-kind="' + utils.escapeAttr(kind) +
+        '" data-detail-id="' + utils.escapeAttr(row.id) + '" data-detail-version="' + utils.escapeAttr(row.version || "") + '">Lihat detail</button>';
+    }
+
+    function bindDetailButtons(container) {
+      if (!container) return;
+      container.querySelectorAll("[data-refresh-dashboard]").forEach(function (button) {
+        button.addEventListener("click", function () { options.reloadDashboard(); });
+      });
+      container.querySelectorAll("[data-detail-kind]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          if (!options.loadDetail) return;
+          button.disabled = true;
+          // A read that fails leaves this button where it was, so it can be pressed again.
+          Promise.resolve(options.loadDetail(button.getAttribute("data-detail-kind"), button.getAttribute("data-detail-id"), button.getAttribute("data-detail-version")))
+            .catch(function (error) { if (options.setStatus) options.setStatus(error.message, true); })
+            .then(function () { if (button.isConnected !== false) button.disabled = false; });
+        });
+      });
+    }
 
     function render(data) {
       data = data || {};
@@ -85,23 +214,54 @@
       try { renderListingOptions(data.editable_listings || []); } catch (error) { reportPanelError(options.listingSelect, error); }
       try { ensureEditFieldRows(); } catch (_error) { /* optional editor */ }
       try { renderEditSuggestions(data.edit_suggestions || { summary: {}, pending: [] }); } catch (error) { reportPanelError(options.editRows, error); }
-      try { renderBrandProofsPanel(data.brand_proofs || []); } catch (error) { reportPanelError(options.brandProofRows, error); }
+      try { renderBrandProofsPanel(data.brand_proofs); } catch (error) { reportPanelError(options.brandProofRows, error); }
     }
 
     function renderBrandProofsPanel(payload) {
-      if (!options.brandProofRows) return;
+      var viewer = proofViewer(dashboardState());
       if (!isAdmin()) {
-        options.brandProofRows.innerHTML = '<tr><td colspan="5" class="dash-empty">Login admin dibutuhkan untuk mengelola bukti merek.</td></tr>';
+        resetBrandProofs();
+        return;
+      }
+      if (brandProofViewer !== null && brandProofViewer !== viewer) {
+        // The page handed in was read for this viewer; only what an earlier one left behind is dropped.
+        var state = dashboardState();
+        var fresh = state && state.brand_proofs;
+        resetBrandProofs();
+        if (state) state.brand_proofs = fresh;
+      }
+      brandProofViewer = viewer;
+      if (!options.brandProofRows) return;
+      if (options.brandProofSection) options.brandProofSection.hidden = false;
+      var list = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.items) ? payload.items : null);
+      var page = payload && !Array.isArray(payload) ? payload : null;
+      // A new page without filters is the default one: controls still naming an earlier search are cleared.
+      if (page !== brandProofPage && !(page && page.filters)) {
+        clearProofControls();
+        brandProofRead = null;
+      }
+      brandProofPage = page;
+      if (!list) {
+        brandProofTotal = 0;
         if (options.brandProofPrev) options.brandProofPrev.disabled = true;
         if (options.brandProofNext) options.brandProofNext.disabled = true;
         if (options.brandProofPageInfo) options.brandProofPageInfo.textContent = "-";
+        // The warning belongs to this view, so whatever replaces the view removes it. While a read is out there is
+        // nothing to retry: the view says it is loading, and under the warning the button is disabled.
+        var warned = Boolean(payload && payload.refreshFailed);
+        var loading = Boolean(payload && payload.loading);
+        var notice = warned ? "Label bukti merek sudah dicabut, tetapi daftar belum bisa dimuat ulang. "
+          : (loading ? "Memuat daftar bukti merek..." : "Daftar bukti merek belum bisa dimuat. ");
+        var retry = loading && !warned ? ""
+          : '<button type="button" class="dash-btn" data-bp-retry="' + Number((payload && payload.seq) || 0) + '"'
+            + (loading ? " disabled" : "") + '>Coba lagi</button>';
+        options.brandProofRows.innerHTML = '<tr><td colspan="5" class="dash-empty">' + notice + retry + '</td></tr>';
         return;
       }
-      var list = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.items) ? payload.items : []);
-      if (payload && !Array.isArray(payload)) {
-        brandProofLimit = Number(payload.limit || brandProofLimit || 20);
-        brandProofOffset = Number(payload.offset || 0);
-        brandProofTotal = Number(payload.total !== undefined ? payload.total : list.length);
+      if (page) {
+        brandProofLimit = Number(page.limit || brandProofLimit || 20);
+        brandProofOffset = Number(page.offset || 0);
+        brandProofTotal = Number(page.total !== undefined ? page.total : list.length);
       } else {
         brandProofTotal = list.length;
       }
@@ -132,19 +292,59 @@
     }
 
     async function searchBrandProofs(query, opts) {
-      if (!isAdmin()) return;
+      var dashboard = dashboardState();
+      if (!isAdmin() || !dashboard) return;
       opts = opts || {};
       var offset = Number.isInteger(opts.offset) && opts.offset >= 0 ? opts.offset : brandProofOffset;
       var limit = Number.isInteger(opts.limit) && opts.limit >= 1 && opts.limit <= 50 ? opts.limit : brandProofLimit;
-      var state = typeof opts.state === "string" ? opts.state.trim() : "";
-      var payload = await options.postDashboardAction({
-        action: "list_brand_proofs",
+      var filters = {
         query: String(query || "").trim().slice(0, 40),
-        state: state,
-        limit: limit,
-        offset: offset
-      });
-      renderBrandProofsPanel(payload || { items: [], total: 0, limit: limit, offset: offset });
+        state: typeof opts.state === "string" ? opts.state.trim() : ""
+      };
+      // Only the latest search, for the same dashboard and a sign-in that is still an admin, may change the panel.
+      var read = brandProofRead = {
+        dashboard: dashboard, seq: ++brandProofSearchSeq, query: filters.query, state: filters.state, limit: limit, offset: offset
+      };
+      var viewer = proofViewer(dashboard);
+      var signedIn = options.captureSignIn ? options.captureSignIn() : null;
+      function current() {
+        return read.seq === brandProofSearchSeq && (!signedIn || signedIn()) && isAdmin()
+          && dashboardState() === dashboard && proofViewer(dashboard) === viewer;
+      }
+      // A retry on screen, or an earlier waiting view, belongs to an earlier read: this one takes its place.
+      if (read.seq === brandProofSearchSeq && options.brandProofRows
+        && ((brandProofPage && brandProofPage.loading) || options.brandProofRows.querySelector("[data-bp-retry]"))) {
+        dashboard.brand_proofs = {
+          unavailable: true, unanswered: true, loading: true, offset: offset, limit: limit, seq: read.seq, filters: filters
+        };
+        renderBrandProofsPanel(dashboard.brand_proofs);
+      }
+      // A reload can drop this answer. If it arrives while its waiting view is still up, that view gets its retry.
+      function dropped() {
+        if (brandProofPage && brandProofPage.seq === read.seq) restoreProofRetry(dashboard, brandProofPage);
+      }
+      var page;
+      try {
+        var payload = await options.postDashboardAction({
+          action: "list_brand_proofs",
+          query: filters.query,
+          state: filters.state,
+          limit: limit,
+          offset: offset
+        });
+        if (!current()) return dropped();
+        if (!payload || !Array.isArray(payload.items) || !Number.isSafeInteger(payload.total)) {
+          throw new Error("Daftar bukti merek tidak bisa dibaca.");
+        }
+        page = { items: payload.items, total: payload.total, limit: limit, offset: offset, filters: filters };
+      } catch (error) {
+        if (!current()) return dropped();
+        page = { unavailable: true, offset: offset, limit: limit, seq: read.seq, filters: filters };
+        brandProofOffset = offset;
+        if (options.setStatus) options.setStatus((error && error.message) || "Daftar bukti merek gagal dimuat.", true);
+      }
+      dashboard.brand_proofs = page;
+      renderBrandProofsPanel(page);
     }
 
     async function withdrawBrandProofAction(proofId, expectedVersion, reasonCode) {
@@ -165,6 +365,12 @@
         var ok = window.confirm("Cabut tanda kepemilikan merek ini? Listing tetap tayang tanpa tanda.");
         if (!ok) return;
       }
+      // The answer may only change the dashboard it was sent from, for the same sign-in.
+      var dashboard = dashboardState();
+      var signedIn = options.captureSignIn ? options.captureSignIn() : null;
+      function current() {
+        return (!signedIn || signedIn()) && dashboardState() === dashboard;
+      }
       try {
         var res = await options.postDashboardAction({
           action: "withdraw_brand_proof",
@@ -172,14 +378,50 @@
           expected_version: expectedVersion,
           reason_code: reasonCode
         });
+        if (!current()) return;
         if (!res || res.success === false) {
           if (options.setStatus) options.setStatus((res && res.error) || "Pencabutan bukti merek gagal.", true);
           return;
         }
-        if (options.setStatus) options.setStatus("Label bukti merek berhasil dicabut. Listing tetap tayang.", false);
-        if (options.reloadDashboard) await options.reloadDashboard();
       } catch (error) {
+        if (!current()) return;
         if (options.setStatus) options.setStatus((error && error.message) || "Pencabutan bukti merek gagal.", true);
+        return;
+      }
+      if (options.setStatus) options.setStatus("Label bukti merek berhasil dicabut. Listing tetap tayang.", false);
+      await refreshAfterWithdrawal(dashboard);
+    }
+
+    // The withdrawal is already done, so a failed refresh offers a new read of the list and never a second send.
+    async function refreshAfterWithdrawal(dashboard) {
+      if (!options.reloadDashboard) return;
+      // Taken before the reload: the read last submitted, else the page on screen, which starts as the default list.
+      var shown = brandProofPage;
+      var applied = appliedProofFilters();
+      var before = submittedProofRead(dashboard)
+        || { query: applied.query, state: applied.state, limit: brandProofLimit, offset: brandProofOffset };
+      var sentBefore = brandProofSearchSeq;
+      try {
+        await options.reloadDashboard();
+      } catch (_error) {
+        // The reload throws only for the latest read by the same sign-in; the sign-in check taken before it cannot
+        // be used here, because starting a reload ends it. A reset or a newer dashboard says nothing.
+        if (dashboardState() !== dashboard) return;
+        // A later read that already answered owns both the page and the message.
+        if (brandProofPage !== shown && !(brandProofPage && brandProofPage.unanswered)) return;
+        // A search sent after the reload began is still out: it keeps its number, so its answer replaces this view,
+        // and there is nothing to retry until then. One sent earlier was dropped by the reload.
+        var read = submittedProofRead(dashboard) || before;
+        var pending = read.seq > sentBefore;
+        brandProofOffset = read.offset;
+        brandProofLimit = read.limit;
+        if (options.brandProofSearch) options.brandProofSearch.value = read.query;
+        if (options.brandProofStateFilter) options.brandProofStateFilter.value = read.state;
+        dashboard.brand_proofs = {
+          unavailable: true, refreshFailed: true, unanswered: pending, loading: pending,
+          offset: read.offset, limit: read.limit, seq: read.seq, filters: { query: read.query, state: read.state }
+        };
+        renderBrandProofsPanel(dashboard.brand_proofs);
       }
     }
 
@@ -281,6 +523,54 @@
       });
     }
 
+    function brandRowHtml(summaryRow) {
+      var waiting = 'Menunggu verifikasi kepemilikan. Diajukan ' + utils.escapeHtml(summaryRow.review_created_at || summaryRow.created_at) + ' (' + utils.escapeHtml(formatAge(summaryRow.age_minutes)) + ' lalu).';
+      var row = detailFor("brand", summaryRow);
+      if (!row) {
+        return '<li' + detailRowAttr("brand", summaryRow) + '><strong>' + utils.escapeHtml(summaryRow.brand_name) + '</strong><span>' + waiting + '</span>' + detailButton("brand", summaryRow) + '</li>';
+      }
+      var tools = [];
+      if (isAdmin() && row.status === "pending") {
+        if (Number(row.has_declaration || 0) === 1) {
+          tools.push(utils.renderActionButton({ label: "Setujui brand", icon: "fas fa-check", tone: "success", attrs: {
+            "data-review-brand": "", "data-review-id": row.id, "data-decision": "approve",
+            "data-review-version": row.version || ""
+          } }));
+        } else {
+          tools.push('<span class="dash-pill-action" data-declaration-pending>Menunggu pernyataan pemohon</span>');
+        }
+        tools.push(utils.renderActionButton({ label: "Tolak brand", icon: "fas fa-times", tone: "danger", attrs: {
+          "data-review-brand": "", "data-review-id": row.id, "data-decision": "reject",
+          "data-review-version": row.version || ""
+        } }));
+        tools.push(utils.renderPillActionButton({ label: "Minta bukti merek", icon: "fas fa-file-signature", tone: "warning", attrs: {
+          "data-trademark-action": "request", "data-review-id": row.id,
+          "data-review-version": row.version || ""
+        } }));
+        if (row.trademark_notice) {
+          tools.push(utils.renderPillActionButton({ label: "Hapus permintaan bukti merek", icon: "fas fa-eraser", tone: "danger", attrs: {
+            "data-trademark-action": "clear", "data-review-id": row.id,
+            "data-review-version": row.version || ""
+          } }));
+        }
+      }
+      var actions = tools.length ? utils.renderActionToolbar(tools, "Review brand baru") : '<span>Keputusan hanya untuk admin.</span>';
+      var fields = [
+        ["Pengaju", row.applicant_email || row.applicant_name], ["Perusahaan", row.company_name],
+        ["PIC", row.pic_name], ["Email", row.email_contact], ["WhatsApp", row.whatsapp],
+        ["NIB (pengakuan)", row.nib_number], ["HAKI (pengakuan)", row.haki_number],
+        ["Situs (pengakuan)", row.website_url]
+      ].filter(function (entry) { return entry[1]; }).map(function (entry) {
+        return '<span>' + utils.escapeHtml(entry[0]) + ': ' + utils.escapeHtml(entry[1]) + '</span>';
+      }).join('');
+      var notice = row.trademark_notice
+        ? '<span class="dash-review-notice"><strong>Permintaan bukti merek aktif:</strong> ' + utils.escapeHtml(row.trademark_notice) + '</span>'
+        : '';
+      return '<li' + detailRowAttr("brand", summaryRow) + '><strong>' + utils.escapeHtml(row.brand_name) + '</strong>' + fields +
+        '<span>' + waiting + '</span>' +
+        notice + actions + '</li>';
+    }
+
     function renderBrandSubmissions(payload) {
       if (!options.brandSubmissionRows) return;
       var review = normalizeReviewPayload(payload, "pending");
@@ -308,48 +598,7 @@
         bindBrandActions();
         return;
       }
-      var pendingHtml = rows.map(function (row) {
-        var tools = [];
-        if (isAdmin() && row.status === "pending") {
-          if (Number(row.has_declaration || 0) === 1) {
-            tools.push(utils.renderActionButton({ label: "Setujui brand", icon: "fas fa-check", tone: "success", attrs: {
-              "data-review-brand": "", "data-review-id": row.id, "data-decision": "approve",
-              "data-review-version": row.version || ""
-            } }));
-          } else {
-            tools.push('<span class="dash-pill-action" data-declaration-pending>Menunggu pernyataan pemohon</span>');
-          }
-          tools.push(utils.renderActionButton({ label: "Tolak brand", icon: "fas fa-times", tone: "danger", attrs: {
-            "data-review-brand": "", "data-review-id": row.id, "data-decision": "reject",
-            "data-review-version": row.version || ""
-          } }));
-          tools.push(utils.renderPillActionButton({ label: "Minta bukti merek", icon: "fas fa-file-signature", tone: "warning", attrs: {
-            "data-trademark-action": "request", "data-review-id": row.id,
-            "data-review-version": row.version || ""
-          } }));
-          if (row.trademark_notice) {
-            tools.push(utils.renderPillActionButton({ label: "Hapus permintaan bukti merek", icon: "fas fa-eraser", tone: "danger", attrs: {
-              "data-trademark-action": "clear", "data-review-id": row.id,
-              "data-review-version": row.version || ""
-            } }));
-          }
-        }
-        var actions = tools.length ? utils.renderActionToolbar(tools, "Review brand baru") : '<span>Keputusan hanya untuk admin.</span>';
-        var fields = [
-          ["Pengaju", row.applicant_email || row.applicant_name], ["Perusahaan", row.company_name],
-          ["PIC", row.pic_name], ["Email", row.email_contact], ["WhatsApp", row.whatsapp],
-          ["NIB (pengakuan)", row.nib_number], ["HAKI (pengakuan)", row.haki_number],
-          ["Situs (pengakuan)", row.website_url]
-        ].filter(function (entry) { return entry[1]; }).map(function (entry) {
-          return '<span>' + utils.escapeHtml(entry[0]) + ': ' + utils.escapeHtml(entry[1]) + '</span>';
-        }).join('');
-        var notice = row.trademark_notice
-          ? '<span class="dash-review-notice"><strong>Permintaan bukti merek aktif:</strong> ' + utils.escapeHtml(row.trademark_notice) + '</span>'
-          : '';
-        return '<li><strong>' + utils.escapeHtml(row.brand_name) + '</strong>' + fields +
-          '<span>Menunggu verifikasi kepemilikan. Diajukan ' + utils.escapeHtml(row.review_created_at || row.created_at) + ' (' + utils.escapeHtml(formatAge(row.age_minutes)) + ' lalu).</span>' +
-          notice + actions + '</li>';
-      }).join("");
+      var pendingHtml = rows.map(brandRowHtml).join("");
       var next = review.next_cursor
         ? '<li><button type="button" class="dash-pill-action" data-brand-next="' + utils.escapeAttr(review.next_cursor) + '">Muat pendaftaran berikutnya</button></li>'
         : '';
@@ -376,46 +625,62 @@
       bindListingReportActions();
     }
 
+    var REPORT_REASONS = {
+      merek_tanpa_izin: "Merek digunakan tanpa izin",
+      informasi_menyesatkan: "Informasi menyesatkan",
+      lainnya: "Lainnya"
+    };
+
+    function reportRowHtml(summaryRow) {
+      var row = detailFor("report", summaryRow);
+      if (!row) {
+        return '<li data-report-row="' + utils.escapeAttr(summaryRow.id) + '"' + detailRowAttr("report", summaryRow) + '>' +
+          '<strong>' + utils.escapeHtml(summaryRow.brand_name || summaryRow.franchise_id) + '</strong>' +
+          '<span>Diterima ' + utils.escapeHtml(summaryRow.created_at || "") + '</span>' +
+          (Number(summaryRow.held || 0) === 1 ? '<span><strong>Disembunyikan dari direktori.</strong></span>' : '') +
+          detailButton("report", summaryRow) + '</li>';
+      }
+      var held = Number(row.held || 0) === 1;
+      var tools = [];
+      var reportAttrs = {
+        "data-report-id": row.id,
+        "data-report-publication-id": row.publication_id || "",
+        "data-report-slug": row.slug || "",
+        "data-report-status": row.publication_status || ""
+      };
+      if (row.publication_status === "published" && !held) {
+        tools.push(utils.renderActionButton({ label: "Sembunyikan penawaran", icon: "fas fa-eye-slash", tone: "danger", attrs: Object.assign({ "data-report-action": "hide" }, reportAttrs) }));
+      }
+      tools.push(utils.renderActionButton({ label: "Tutup laporan", icon: "fas fa-check", tone: "warning", attrs: Object.assign({ "data-report-action": "dismiss" }, reportAttrs) }));
+      var heldCopy = held ? '<span><strong>Disembunyikan dari direktori.</strong></span>' : '';
+      return '<li data-report-row="' + utils.escapeAttr(row.id) + '"' + detailRowAttr("report", summaryRow) + '>' +
+        '<strong>' + utils.escapeHtml(row.brand_name || row.franchise_id) + '</strong>' +
+        '<span>Alasan: ' + utils.escapeHtml(REPORT_REASONS[row.reason] || row.reason) + '</span>' +
+        '<span>Penjelasan: ' + utils.escapeHtml(row.detail || "") + '</span>' +
+        '<span>Halaman: /peluang-usaha/' + utils.escapeHtml(row.slug || "") + ' · status ' + utils.escapeHtml(row.publication_status || "") + '</span>' +
+        heldCopy +
+        utils.renderActionToolbar(tools, "Laporan penawaran") +
+        '</li>';
+    }
+
+    function reportHistoryHtml(row) {
+      var detail = detailFor("report", row);
+      return '<span' + detailRowAttr("report", row) + '>' + utils.escapeHtml(row.brand_name || row.franchise_id) + ' · ' +
+        (detail ? utils.escapeHtml(REPORT_REASONS[detail.reason] || detail.reason || "") + ' · ' + utils.escapeHtml(detail.detail || "") + ' · ' : '') +
+        utils.escapeHtml(row.handled_at || "") + (detail ? '' : ' ' + detailButton("report", row)) + '</span>';
+    }
+
     function renderListingReportRows(payload) {
       if (!options.listingReportRows) return;
       var rows = (payload && Array.isArray(payload.pending)) ? payload.pending : [];
       var history = (payload && Array.isArray(payload.history)) ? payload.history : [];
-      var reasonLabels = {
-        merek_tanpa_izin: "Merek digunakan tanpa izin",
-        informasi_menyesatkan: "Informasi menyesatkan",
-        lainnya: "Lainnya"
-      };
       var rowsHtml = rows.length
-        ? rows.map(function (row) {
-          var held = Number(row.held || 0) === 1;
-          var tools = [];
-          var reportAttrs = {
-            "data-report-id": row.id,
-            "data-report-publication-id": row.publication_id || "",
-            "data-report-slug": row.slug || "",
-            "data-report-status": row.publication_status || ""
-          };
-          if (row.publication_status === "published" && !held) {
-            tools.push(utils.renderActionButton({ label: "Sembunyikan penawaran", icon: "fas fa-eye-slash", tone: "danger", attrs: Object.assign({ "data-report-action": "hide" }, reportAttrs) }));
-          }
-          tools.push(utils.renderActionButton({ label: "Tutup laporan", icon: "fas fa-check", tone: "warning", attrs: Object.assign({ "data-report-action": "dismiss" }, reportAttrs) }));
-          var heldCopy = held ? '<span><strong>Disembunyikan dari direktori.</strong></span>' : '';
-          return '<li data-report-row="' + utils.escapeAttr(row.id) + '">' +
-            '<strong>' + utils.escapeHtml(row.brand_name || row.franchise_id) + '</strong>' +
-            '<span>Alasan: ' + utils.escapeHtml(reasonLabels[row.reason] || row.reason) + '</span>' +
-            '<span>Penjelasan: ' + utils.escapeHtml(row.detail || "") + '</span>' +
-            '<span>Halaman: /peluang-usaha/' + utils.escapeHtml(row.slug || "") + ' · status ' + utils.escapeHtml(row.publication_status || "") + '</span>' +
-            heldCopy +
-            utils.renderActionToolbar(tools, "Laporan penawaran") +
-            '</li>';
-        }).join("")
+        ? rows.map(reportRowHtml).join("")
         : '<li><strong>Tidak ada laporan penawaran terbuka</strong></li>';
       var next = payload && payload.next_cursor
         ? '<li><button type="button" class="dash-pill-action" data-report-next="' + utils.escapeAttr(payload.next_cursor) + '">Muat laporan berikutnya</button></li>'
         : '';
-      var historyHtml = history.length ? '<li class="dash-review-history"><strong>Laporan selesai</strong>' + history.map(function (row) {
-        return '<span>' + utils.escapeHtml(row.brand_name || row.franchise_id) + ' · ' + utils.escapeHtml(row.reason || "") + ' · ' + utils.escapeHtml(row.handled_at || "") + '</span>';
-      }).join('') + '</li>' : '';
+      var historyHtml = history.length ? '<li class="dash-review-history"><strong>Laporan selesai</strong>' + history.map(reportHistoryHtml).join('') + '</li>' : '';
       options.listingReportRows.innerHTML = rowsHtml + next + historyHtml;
     }
 
@@ -451,11 +716,9 @@
     }
 
     function bindListingReportActions() {
+      if (options.listingReportRows) bindReportRow(options.listingReportRows);
       var containers = [options.listingReportRows, options.listingHoldRows].filter(Boolean);
       containers.forEach(function (container) {
-        container.querySelectorAll("[data-report-action]").forEach(function (button) {
-          button.addEventListener("click", function () { resolveListingReport(button); });
-        });
         container.querySelectorAll("[data-restore-hold]").forEach(function (button) {
           button.addEventListener("click", function () { restoreModeratedListing(button); });
         });
@@ -519,21 +782,20 @@
     function renderBrandHistory(history) {
       if (!history.length) return "";
       return '<li class="dash-review-history"><strong>Riwayat keputusan</strong>' +
-        history.map(function (row) {
-          return '<span>' + utils.escapeHtml(row.brand_name) + ' · ' + utils.escapeHtml(row.status) +
-            (row.review_notes ? ' · ' + utils.escapeHtml(row.review_notes) : '') +
-            ' · ' + utils.escapeHtml(row.reviewed_at || row.review_updated_at || row.review_created_at || '') + '</span>';
-        }).join("") + '</li>';
+        history.map(brandHistoryHtml).join("") + '</li>';
+    }
+
+    function brandHistoryHtml(row) {
+      var detail = detailFor("brand", row);
+      return '<span' + detailRowAttr("brand", row) + '>' + utils.escapeHtml(row.brand_name) + ' · ' + utils.escapeHtml(row.status) +
+        (detail && detail.review_notes ? ' · ' + utils.escapeHtml(detail.review_notes) : '') +
+        ' · ' + utils.escapeHtml(row.reviewed_at || row.review_updated_at || row.review_created_at || '') +
+        (detail ? '' : ' ' + detailButton("brand", row)) + '</span>';
     }
 
     function bindBrandActions() {
       if (!options.brandSubmissionRows) return;
-      options.brandSubmissionRows.querySelectorAll("[data-review-brand]").forEach(function (button) {
-        button.addEventListener("click", function () { reviewBrandSubmission(button); });
-      });
-      options.brandSubmissionRows.querySelectorAll("[data-trademark-action]").forEach(function (button) {
-        button.addEventListener("click", function () { trademarkAction(button); });
-      });
+      bindBrandRow(options.brandSubmissionRows);
       options.brandSubmissionRows.querySelectorAll("[data-brand-next]").forEach(function (button) {
         button.addEventListener("click", function () {
           if (options.loadMoreBrands) options.loadMoreBrands(button.getAttribute("data-brand-next"));
@@ -544,6 +806,67 @@
           if (options.loadMoreExceptions) options.loadMoreExceptions(button.getAttribute("data-exception-next"));
         });
       });
+    }
+
+    function bindBrandRow(container) {
+      bindDetailButtons(container);
+      container.querySelectorAll("[data-review-brand]").forEach(function (button) {
+        button.addEventListener("click", function () { reviewBrandSubmission(button); });
+      });
+      container.querySelectorAll("[data-trademark-action]").forEach(function (button) {
+        button.addEventListener("click", function () { trademarkAction(button); });
+      });
+    }
+
+    function bindReportRow(container) {
+      bindDetailButtons(container);
+      container.querySelectorAll("[data-report-action]").forEach(function (button) {
+        button.addEventListener("click", function () { resolveListingReport(button); });
+      });
+    }
+
+    function claimRowHtml(summaryRow) {
+      var waiting = 'Diajukan ' + utils.escapeHtml(summaryRow.claim_created_at || summaryRow.created_at) + ' (' + utils.escapeHtml(formatAge(summaryRow.age_minutes)) + ' lalu). Semua keterangan pengaju belum diverifikasi. Periksa kepemilikan melalui sumber independen sebelum menyetujui.';
+      var row = detailFor("claim", summaryRow);
+      if (!row) {
+        return '<li' + detailRowAttr("claim", summaryRow) + '><strong>' + utils.escapeHtml(summaryRow.brand_name) + '</strong><span>' + waiting + '</span>' + detailButton("claim", summaryRow) + '</li>';
+      }
+      var actions = isAdmin()
+        ? utils.renderActionToolbar([
+          utils.renderActionButton({
+            label: "Setujui claim",
+            icon: "fas fa-check",
+            tone: "success",
+            attrs: {
+              "data-review-claim": "",
+              "data-claim-id": row.id,
+              "data-decision": "approve",
+              "data-review-version": row.version || ""
+            }
+          }),
+          utils.renderActionButton({
+            label: "Tolak claim",
+            icon: "fas fa-times",
+            tone: "danger",
+            attrs: {
+              "data-review-claim": "",
+              "data-claim-id": row.id,
+              "data-decision": "reject",
+              "data-review-version": row.version || ""
+            }
+          })
+        ], "Review claim")
+        : '<span>Login admin dibutuhkan untuk approve/reject.</span>';
+      var fields = [
+        ['Pengaju', row.claimant_email || row.claimant_name], ['Perusahaan', row.company_name],
+        ['PIC', row.pic_name], ['Email kontak', row.email_contact], ['WhatsApp', row.whatsapp],
+        ['NIB (pengakuan)', row.nib_number], ['HAKI (pengakuan)', row.haki_number],
+        ['Situs (pengakuan)', row.website_url]
+      ].filter(function (item) { return item[1]; }).map(function (item) {
+        return '<span>' + utils.escapeHtml(item[0]) + ': ' + utils.escapeHtml(item[1]) + '</span>';
+      }).join('');
+      return '<li' + detailRowAttr("claim", summaryRow) + '><strong>' + utils.escapeHtml(row.brand_name) + '</strong>' + fields +
+        '<span>' + waiting + '</span>' + actions + '</li>';
     }
 
     function renderClaims(payload) {
@@ -560,44 +883,7 @@
         bindClaimActions();
         return;
       }
-      var pendingHtml = rows.map(function (row) {
-        var actions = isAdmin()
-          ? utils.renderActionToolbar([
-            utils.renderActionButton({
-              label: "Setujui claim",
-              icon: "fas fa-check",
-              tone: "success",
-              attrs: {
-                "data-review-claim": "",
-                "data-claim-id": row.id,
-                "data-decision": "approve",
-                "data-review-version": row.version || ""
-              }
-            }),
-            utils.renderActionButton({
-              label: "Tolak claim",
-              icon: "fas fa-times",
-              tone: "danger",
-              attrs: {
-                "data-review-claim": "",
-                "data-claim-id": row.id,
-                "data-decision": "reject",
-                "data-review-version": row.version || ""
-              }
-            })
-          ], "Review claim")
-          : '<span>Login admin dibutuhkan untuk approve/reject.</span>';
-        var fields = [
-          ['Pengaju', row.claimant_email || row.claimant_name], ['Perusahaan', row.company_name],
-          ['PIC', row.pic_name], ['Email kontak', row.email_contact], ['WhatsApp', row.whatsapp],
-          ['NIB (pengakuan)', row.nib_number], ['HAKI (pengakuan)', row.haki_number],
-          ['Situs (pengakuan)', row.website_url]
-        ].filter(function (item) { return item[1]; }).map(function (item) {
-          return '<span>' + utils.escapeHtml(item[0]) + ': ' + utils.escapeHtml(item[1]) + '</span>';
-        }).join('');
-        return '<li><strong>' + utils.escapeHtml(row.brand_name) + '</strong>' + fields +
-          '<span>Diajukan ' + utils.escapeHtml(row.claim_created_at || row.created_at) + ' (' + utils.escapeHtml(formatAge(row.age_minutes)) + ' lalu). Semua keterangan pengaju belum diverifikasi. Periksa kepemilikan melalui sumber independen sebelum menyetujui.</span>' + actions + '</li>';
-      }).join("");
+      var pendingHtml = rows.map(claimRowHtml).join("");
       var next = review.next_cursor
         ? '<li><button type="button" class="dash-pill-action" data-claim-next="' + utils.escapeAttr(review.next_cursor) + '">Muat claim berikutnya</button></li>'
         : '';
@@ -616,14 +902,19 @@
 
     function bindClaimActions() {
       if (!options.claimRows) return;
-      options.claimRows.querySelectorAll("[data-review-claim]").forEach(function (button) {
-        button.addEventListener("click", function () {
-          reviewClaim(button);
-        });
-      });
+      bindClaimRow(options.claimRows);
       options.claimRows.querySelectorAll("[data-claim-next]").forEach(function (button) {
         button.addEventListener("click", function () {
           if (options.loadMoreClaims) options.loadMoreClaims(button.getAttribute("data-claim-next"));
+        });
+      });
+    }
+
+    function bindClaimRow(container) {
+      bindDetailButtons(container);
+      container.querySelectorAll("[data-review-claim]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          reviewClaim(button);
         });
       });
     }
@@ -656,6 +947,50 @@
       }
     }
 
+    function suggestionRowHtml(summaryRow) {
+      var row = detailFor("edit", summaryRow);
+      if (!row) {
+        return '<tr data-suggestion-row="' + utils.escapeAttr(summaryRow.id) + '"' + detailRowAttr("edit", summaryRow) + '>' +
+          '<td class="dash-review-brand"><a href="' + utils.escapeAttr(summaryRow.public_url || "#") + '" target="_blank" rel="noopener">' + utils.escapeHtml(summaryRow.brand_name) + '</a>' + renderSuggestionType(summaryRow) + '</td>' +
+          '<td class="dash-review-diff-cell"><span class="dash-muted">Diajukan ' + utils.escapeHtml(summaryRow.created_at || "") + '</span></td>' +
+          '<td class="dash-review-reason">-</td>' +
+          '<td>' + detailButton("edit", summaryRow) + '</td>' +
+        '</tr>';
+      }
+      var actions = isAdmin()
+        ? utils.renderActionToolbar([
+          utils.renderActionButton({
+            label: "Setujui field terpilih",
+            icon: "fas fa-check",
+            tone: "success",
+            attrs: {
+              "data-review-edit": "",
+              "data-suggestion-id": row.id,
+              "data-decision": "approve",
+              "data-review-version": row.version || ""
+            }
+          }),
+          utils.renderActionButton({
+            label: "Tolak semua field",
+            icon: "fas fa-times",
+            tone: "danger",
+            attrs: {
+              "data-review-edit": "",
+              "data-suggestion-id": row.id,
+              "data-decision": "reject",
+              "data-review-version": row.version || ""
+            }
+          })
+        ], "Review edit")
+        : '<span class="dash-muted">Menunggu admin.</span>';
+      return '<tr data-suggestion-row="' + utils.escapeAttr(row.id) + '"' + detailRowAttr("edit", summaryRow) + '>' +
+        '<td class="dash-review-brand"><a href="' + utils.escapeAttr(row.public_url || "#") + '" target="_blank" rel="noopener">' + utils.escapeHtml(row.brand_name) + '</a>' + renderSuggestionActor(row) + renderSuggestionType(row) + '</td>' +
+        '<td class="dash-review-diff-cell">' + renderFieldDiff(row, row.old_value || {}, row.suggested_value || {}) + '</td>' +
+        '<td class="dash-review-reason">' + utils.escapeHtml(row.reason || "-") + '</td>' +
+        '<td>' + actions + '</td>' +
+      '</tr>';
+    }
+
     function renderSuggestionRows(target, pending, emptyCopy) {
       if (!target) return;
       if (!pending.length) {
@@ -663,42 +998,15 @@
         return;
       }
 
-      target.innerHTML = pending.map(function (row) {
-        var actions = isAdmin()
-          ? utils.renderActionToolbar([
-            utils.renderActionButton({
-              label: "Setujui field terpilih",
-              icon: "fas fa-check",
-              tone: "success",
-              attrs: {
-                "data-review-edit": "",
-                "data-suggestion-id": row.id,
-                "data-decision": "approve",
-                "data-review-version": row.version || ""
-              }
-            }),
-            utils.renderActionButton({
-              label: "Tolak semua field",
-              icon: "fas fa-times",
-              tone: "danger",
-              attrs: {
-                "data-review-edit": "",
-                "data-suggestion-id": row.id,
-                "data-decision": "reject",
-                "data-review-version": row.version || ""
-              }
-            })
-          ], "Review edit")
-          : '<span class="dash-muted">Menunggu admin.</span>';
-        return '<tr data-suggestion-row="' + utils.escapeAttr(row.id) + '">' +
-          '<td class="dash-review-brand"><a href="' + utils.escapeAttr(row.public_url || "#") + '" target="_blank" rel="noopener">' + utils.escapeHtml(row.brand_name) + '</a>' + renderSuggestionActor(row) + renderSuggestionType(row) + '</td>' +
-          '<td class="dash-review-diff-cell">' + renderFieldDiff(row, row.old_value || {}, row.suggested_value || {}) + '</td>' +
-          '<td class="dash-review-reason">' + utils.escapeHtml(row.reason || "-") + '</td>' +
-          '<td>' + actions + '</td>' +
-        '</tr>';
-      }).join("");
+      rememberChoices(target);
+      target.innerHTML = pending.map(suggestionRowHtml).join("");
 
-      target.querySelectorAll("[data-review-edit]").forEach(function (button) {
+      bindSuggestionRow(target);
+    }
+
+    function bindSuggestionRow(container) {
+      bindDetailButtons(container);
+      container.querySelectorAll("[data-review-edit]").forEach(function (button) {
         button.addEventListener("click", function () {
           reviewEditSuggestion(button);
         });
@@ -942,7 +1250,7 @@
         var fieldChoice = isAdmin()
           ? (isUnchangedPairMember
             ? '<span class="dash-muted">Tidak berubah (mengikuti pasangan)</span>'
-            : '<label class="dash-review-field-choice"><input type="checkbox" data-review-field-select data-suggestion-id="' + utils.escapeAttr(row.id) + '" value="' + utils.escapeAttr(fieldName) + '" checked><span>Approve field ini</span></label>')
+            : '<label class="dash-review-field-choice"><input type="checkbox" data-review-field-select data-suggestion-id="' + utils.escapeAttr(row.id) + '" value="' + utils.escapeAttr(fieldName) + '" data-choice-version="' + utils.escapeAttr(row.version || "") + '"' + (isUnchecked(row, fieldName) ? "" : " checked") + '><span>Approve field ini</span></label>')
           : "";
         return '<div class="dash-field-diff-row">' +
           '<div class="dash-field-diff-head"><strong><i class="fas fa-tag" aria-hidden="true"></i>' + utils.escapeHtml(field.label || fieldName) + '</strong>' + fieldChoice + '</div>' +
@@ -1261,11 +1569,76 @@
       }[type] || "area";
     }
 
+    // Where each kind of record is listed, how one row is drawn and how its controls are bound.
+    function rowSources(kind, data) {
+      if (kind === "brand") {
+        var brand = normalizeReviewPayload(data.pending_brand_submissions, "pending");
+        return [
+          { containers: [options.brandSubmissionRows], rows: brand.pending, html: brandRowHtml, bind: bindBrandRow },
+          { containers: [options.brandSubmissionRows], rows: brand.history, html: brandHistoryHtml, bind: bindBrandRow }
+        ];
+      }
+      if (kind === "claim") {
+        return [{ containers: [options.claimRows], rows: normalizeReviewPayload(data.pending_claims, "pending").pending, html: claimRowHtml, bind: bindClaimRow }];
+      }
+      if (kind === "report") {
+        var reports = data.listing_reports || {};
+        return [
+          { containers: [options.listingReportRows], rows: reports.pending || [], html: reportRowHtml, bind: bindReportRow },
+          { containers: [options.listingReportRows], rows: reports.history || [], html: reportHistoryHtml, bind: bindReportRow }
+        ];
+      }
+      if (kind === "edit") {
+        var suggestions = (data.edit_suggestions && data.edit_suggestions.pending) || [];
+        return [{ containers: [options.editRows, options.ocrReviewRows], rows: suggestions, html: suggestionRowHtml, bind: bindSuggestionRow }];
+      }
+      return [];
+    }
+
+    function findRowElement(containers, key) {
+      var found = null;
+      containers.filter(Boolean).forEach(function (container) {
+        Array.prototype.forEach.call(container.querySelectorAll("[data-detail-row]"), function (element) {
+          if (element.getAttribute("data-detail-row") === key) found = element;
+        });
+      });
+      return found;
+    }
+
+    // One selected record changed: replace its row only, so typed text, choices and focus elsewhere stay.
+    function renderDetail(kind, id, version) {
+      var data = dashboardState();
+      var detail = data && data.review_details && data.review_details[kind + ":" + id];
+      if (!(detail && detail.row_version === version) && !staleFor(kind, { id: id, version: version })) return false;
+      return rowSources(kind, data).some(function (source) {
+        var row = source.rows.filter(function (item) { return item.id === id && item.version === version; })[0];
+        var current = row && findRowElement(source.containers, kind + ":" + id);
+        if (!current) return false;
+        rememberChoices(current);
+        // Table rows can only be parsed inside a table section.
+        var holder = document.createElement(current.tagName === "TR" ? "tbody" : "div");
+        holder.innerHTML = source.html(row);
+        var fresh = holder.firstElementChild;
+        current.replaceWith(fresh);
+        source.bind(fresh);
+        if (window.FranchiseTooltip && typeof window.FranchiseTooltip.refresh === "function") window.FranchiseTooltip.refresh();
+        return true;
+      });
+    }
+
+    function reset() {
+      choices = {};
+      resetBrandProofs();
+    }
+
     return {
       bind: bind,
       render: render,
       searchBrandProofs: searchBrandProofs,
-      withdrawBrandProofAction: withdrawBrandProofAction
+      withdrawBrandProofAction: withdrawBrandProofAction,
+      renderDetail: renderDetail,
+      reset: reset,
+      restoreProofRetry: restoreProofRetry
     };
   }
 

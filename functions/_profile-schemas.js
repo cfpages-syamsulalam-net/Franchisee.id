@@ -102,60 +102,134 @@ const ListingLocationsSchema = z.object({
   locations: z.array(ListingLocationSchema).max(24).default([]),
 });
 
-const DeleteAccountSchema = z.object({
-  action: z.literal("delete_account"),
-  // The same literal the page tells the person to type, so a stray click or a replayed request cannot remove an
-  // account. Normalised because the phrase contains spaces and people paste it.
-  confirm: z.literal("HAPUS AKUN SAYA"),
-  // Which consequence text was on screen. Stored on the block row so we can show what they agreed to. Bound to
-  // the server-owned current version, not merely nonempty: a stale page or a direct request carrying a fabricated
-  // version would otherwise record consent against text the person never saw.
-  acknowledgement_version: z.literal(CURRENT_ACKNOWLEDGEMENT_VERSION),
+const SIGNATURE_BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const SIGNATURE_PAYLOAD_MAX = 8000;
+const SIGNATURE_MAX_POINTS = 512;
+const SIGNATURE_MAX_DIMENSION = 2000;
+const SIGNATURE_BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
-  // The signed contract, required from everyone rather than only paid members: the wording covers both cases, and
-  // a conditional requirement on the most destructive page in the application is exactly where the client and the
-  // server would end up disagreeing about whether a signature is needed.
-  contract_version: z.literal(CURRENT_CONTRACT_VERSION),
-  signer_full_name: z.string().trim().min(3).max(120),
-  signature_format: z.enum(["path/v1", "image/webp", "image/png"]),
-  // The cap is the point. This is a retained-for-years artefact in a database with a hard 500 MB ceiling shared
-  // with the whole network, so an unbounded payload is not an option — and a gesture encodes to well under a
-  // kilobyte, which makes 8 000 characters generous rather than tight.
-  signature_payload: z.string().trim().min(1).max(8000),
-  signature_point_count: z.number().int().positive().max(512).optional(),
-}).superRefine((data, context) => {
-  // Structural validation for the gesture format, before any destructive statement runs. A `path/v1` payload is
-  // width, height, then signed 16-bit deltas; the checks below are the decode failing loudly rather than the
-  // erasure proceeding on evidence nothing can read. Raster formats travel opaque — the page verifies their prefix
-  // client-side, and the server stores them as received.
-  if (data.signature_format !== "path/v1") return;
-  let buffer;
+/**
+ * Manual canonical base64 encoder. `Buffer` is absent on Workers, and `btoa` alone is only used to decode so a
+ * non-canonical alphabet or padding cannot be normalised away uncounted. Re-encoding with an explicit alphabet and
+ * comparing the result is what pins the stored payload to one byte-for-byte spelling.
+ */
+function encodeBase64(bytes) {
+  let encoded = "";
+  for (let index = 0; index < bytes.length; index += 3) {
+    const b0 = bytes[index];
+    const b1 = index + 1 < bytes.length ? bytes[index + 1] : 0;
+    const b2 = index + 2 < bytes.length ? bytes[index + 2] : 0;
+    encoded += SIGNATURE_BASE64_ALPHABET[b0 >> 2];
+    encoded += SIGNATURE_BASE64_ALPHABET[((b0 & 3) << 4) | (b1 >> 4)];
+    encoded += index + 1 < bytes.length ? SIGNATURE_BASE64_ALPHABET[((b1 & 15) << 2) | (b2 >> 6)] : "=";
+    encoded += index + 2 < bytes.length ? SIGNATURE_BASE64_ALPHABET[b2 & 63] : "=";
+  }
+  return encoded;
+}
+
+function decodeCanonicalBase64(value) {
+  if (typeof value !== "string" || value.length === 0 || value.length > SIGNATURE_PAYLOAD_MAX || value.length % 4 !== 0) return null;
+  if (!SIGNATURE_BASE64_PATTERN.test(value)) return null;
+  let binary;
   try {
-    buffer = Buffer.from(String(data.signature_payload || ""), "base64");
+    binary = atob(value);
   } catch {
-    buffer = null;
+    return null;
   }
-  if (!buffer || buffer.length < 4 || (buffer.length - 4) % 4 !== 0) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "signature_payload is not a whole number of path/v1 points", path: ["signature_payload"] });
-    return;
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return encodeBase64(bytes) === value ? bytes : null;
+}
+
+function validatePathSignature(payload, declaredPointCount) {
+  const bytes = decodeCanonicalBase64(payload);
+  if (!bytes) {
+    return { ok: false, field: "signature_payload", message: "signature_payload bukan base64 standar yang kanonik" };
   }
-  const width = buffer.readInt16LE(0);
-  const height = buffer.readInt16LE(2);
-  // Bounded because the renderer allocates width × height × 4 bytes: unbounded geometry is a memory-exhaustion
-  // input wearing a signature's clothes. The page's canvas is a few hundred pixels a side; 2 000 is generous.
-  if (width <= 0 || height <= 0 || width > 2000 || height > 2000) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "signature_payload canvas size is not usable", path: ["signature_payload"] });
-    return;
+  if (bytes.length < 4 || (bytes.length - 4) % 4 !== 0) {
+    return { ok: false, field: "signature_payload", message: "signature_payload is not a whole number of path/v1 points" };
   }
-  const points = (buffer.length - 4) / 4;
-  if (points < 1 || points > 512) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "signature_payload holds no usable gesture", path: ["signature_payload"] });
-    return;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const width = view.getInt16(0, true);
+  const height = view.getInt16(2, true);
+  if (width < 1 || height < 1 || width > SIGNATURE_MAX_DIMENSION || height > SIGNATURE_MAX_DIMENSION) {
+    return { ok: false, field: "signature_payload", message: "signature_payload canvas size is not usable" };
   }
-  if (data.signature_point_count != null && data.signature_point_count !== points) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "signature_point_count does not match the payload", path: ["signature_point_count"] });
+  const points = (bytes.length - 4) / 4;
+  if (points < 2 || points > SIGNATURE_MAX_POINTS) {
+    return { ok: false, field: "signature_payload", message: "signature_payload holds no usable gesture" };
   }
-});
+  if (declaredPointCount === undefined || declaredPointCount === null) {
+    return { ok: false, field: "signature_point_count", message: "signature_point_count must declare the number of signed points" };
+  }
+  if (declaredPointCount !== points) {
+    return { ok: false, field: "signature_point_count", message: "signature_point_count does not match the payload" };
+  }
+  let x = 0;
+  let y = 0;
+  let previousX = null;
+  let previousY = null;
+  let visibleSegments = 0;
+  for (let index = 0; index < points; index += 1) {
+    const offset = 4 + index * 4;
+    x += view.getInt16(offset, true);
+    y += view.getInt16(offset + 2, true);
+    if (x < 0 || y < 0 || x >= width || y >= height) {
+      return { ok: false, field: "signature_payload", message: "signature_payload point is outside the canvas" };
+    }
+    if (previousX !== null && (x !== previousX || y !== previousY)) visibleSegments += 1;
+    previousX = x;
+    previousY = y;
+  }
+  if (visibleSegments < 1) {
+    return { ok: false, field: "signature_payload", message: "signature_payload holds no visible stroke" };
+  }
+  return { ok: true };
+}
+
+export const DeleteAccountSchema = z
+  .object({
+    action: z.literal("delete_account"),
+    // The same literal the page tells the person to type, so a stray click or a replayed request cannot remove an
+    // account. Normalised because the phrase contains spaces and people paste it.
+    confirm: z.literal("HAPUS AKUN SAYA"),
+    // Which consequence text was on screen. Stored on the block row so we can show what they agreed to. Bound to
+    // the server-owned current version, not merely nonempty: a stale page or a direct request carrying a fabricated
+    // version would otherwise record consent against text the person never saw.
+    acknowledgement_version: z.literal(CURRENT_ACKNOWLEDGEMENT_VERSION),
+
+    // The signed contract, required from everyone rather than only paid members: the wording covers both cases, and
+    // a conditional requirement on the most destructive page in the application is exactly where the client and the
+    // server would end up disagreeing about whether a signature is needed.
+    contract_version: z.literal(CURRENT_CONTRACT_VERSION),
+    signer_full_name: z.string().trim().min(3).max(120),
+    signature_format: z.enum(["path/v1", "image/webp", "image/png"]),
+    // The cap is the point. This is a retained-for-years artefact in a database with a hard 500 MB ceiling shared
+    // with the whole network, so an unbounded payload is not an option — and a gesture encodes to well under a
+    // kilobyte, which makes 8 000 characters generous rather than tight. Untrimmed on purpose: canonical base64
+    // rejects whitespace rather than silently accepting a padded spelling.
+    signature_payload: z.string().min(1).max(SIGNATURE_PAYLOAD_MAX),
+    signature_point_count: z.number().int().min(2).max(SIGNATURE_MAX_POINTS).optional(),
+  })
+  .strict()
+  .superRefine((data, context) => {
+    // Structural validation for the gesture format, before any destructive statement runs. A `path/v1` payload is
+    // width, height, then signed 16-bit deltas; the checks below are the decode failing loudly rather than the
+    // erasure proceeding on evidence nothing can read. Opaque raster encodings are refused: the server cannot
+    // decode them without an image pipeline on the hot path, so a raster payload has to be redrawn as a path.
+    if (data.signature_format !== "path/v1") {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Format tanda tangan gambar tidak dapat diverifikasi secara aman. Tandatangani ulang dengan gerakan pada kanvas.",
+        path: ["signature_format"],
+      });
+      return;
+    }
+    const verdict = validatePathSignature(data.signature_payload, data.signature_point_count);
+    if (!verdict.ok) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: verdict.message, path: [verdict.field] });
+    }
+  });
 
 const AddPublicRoleSchema = z.object({
   action: z.literal("add_public_role"),
