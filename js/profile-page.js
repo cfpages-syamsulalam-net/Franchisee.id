@@ -22,6 +22,7 @@
     hasGoogleAccount,
     leadStatusOptions,
     passwordHelperText,
+    passwordHelperTip,
     readableClerkError,
     readonlyIdentity,
     roleBadges,
@@ -72,7 +73,7 @@
     ? PremiumClient.createProfileRenderer(state, { attr, escapeHtml, formatFullRupiah, emptyInline })
     : {};
   const AccountRenderer = AccountClient.createRenderer
-    ? AccountClient.createRenderer(state, { Auth, attr, escapeHtml, hasGoogleAccount, passwordHelperText })
+    ? AccountClient.createRenderer(state, { Auth, attr, escapeHtml, hasGoogleAccount, passwordHelperText, passwordHelperTip })
     : {};
   const accountPanel = AccountRenderer.accountPanel || function () {
     return errorBox("Pengaturan akun belum bisa ditampilkan. Muat ulang halaman.");
@@ -419,7 +420,6 @@
         <div>
           <p class="fr-profile-kicker">Profil Akun</p>
           <h1 class="fr-profile-title">${escapeHtml(data.user.display_name || "Akun")}</h1>
-          <p class="fr-profile-subtitle">Lanjutkan langkah yang paling berdampak untuk menemukan peluang tepat atau membuat brand lebih mudah dipilih calon mitra.</p>
         </div>
         <div class="fr-profile-badges">${roleBadges(data.user.roles)}</div>
       </div>

@@ -54,3 +54,49 @@
 .listing-report-actions a:focus-visible {
   color: #0f2f8a;
 }
+
+/* Directory cards: keep every warning visible, but compact so the card stays short. */
+#uc_post_grid_elementor_d0f4a5f .listing-disclosure-compact {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  border-left: 3px solid #f0ca00;
+  background: #fffaf0;
+  color: #303030;
+  font-size: 11px;
+  line-height: 1.35;
+}
+#uc_post_grid_elementor_d0f4a5f .listing-disclosure-compact .listing-offer-type {
+  margin: 0 0 3px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+#uc_post_grid_elementor_d0f4a5f .listing-disclosure-compact .listing-disclosure-list {
+  margin: 0;
+  padding-left: 1.05em;
+  font-size: 11px;
+  line-height: 1.35;
+  list-style: disc outside;
+}
+#uc_post_grid_elementor_d0f4a5f .listing-disclosure-compact .listing-disclosure-list li,
+#uc_post_grid_elementor_d0f4a5f .listing-disclosure-compact .listing-disclosure-item {
+  margin: 0;
+  padding: 0;
+  font-size: 11px;
+  line-height: 1.35;
+}
+#uc_post_grid_elementor_d0f4a5f .listing-buyer-tip,
+#uc_post_grid_elementor_d0f4a5f .listing-report-actions {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+/* Rules links inside the sign-up forms: the theme paints links white, which hides them on a light page. */
+#franchiseeForm a:not([class*="btn"]),
+#franchiseListingForm a:not([class*="btn"]),
+.registration-tabs-wrapper ~ * .text-muted a,
+.tab-content .text-muted a,
+.tab-content .helper-text-bottom a {
+  color: #1d4ed8;
+  text-decoration: underline;
+}

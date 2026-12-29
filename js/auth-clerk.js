@@ -32,13 +32,28 @@
     const variant = root.getAttribute("data-auth-variant") || "public";
     const isLoginOnly = variant === "staff";
     const defaultMode = root.getAttribute("data-auth-mode") || new URLSearchParams(window.location.search).get("mode") || "login";
-    root.innerHTML = authTemplate(normalizeAuthMode(defaultMode, isLoginOnly), {
+    const initialMode = normalizeAuthMode(defaultMode, isLoginOnly);
+    root.innerHTML = authTemplate(initialMode, {
       isLoginOnly,
     });
+    syncAuthHeading(initialMode);
     selectRoleFromLink(root);
     bindAuthEvents(root);
     showInitialAuthMessage(root);
     renderSessionState(root);
+  }
+
+  function syncAuthHeading(mode) {
+    const heading = document.querySelector(".elementor-2257 .elementor-element-0ccf104 .elementor-heading-title");
+    if (!heading) return;
+    const labels = {
+      register: "Buat akun",
+      "forgot-password": "Lupa password",
+      "forgot-email": "Lupa email",
+      "reset-password": "Password baru",
+      verify: "Verifikasi email",
+    };
+    heading.textContent = labels[mode] || "Masuk";
   }
 
   function selectRoleFromLink(root) {
@@ -122,7 +137,7 @@
         <div class="fr-auth-status ${privileged ? "is-inspectable" : ""}">
           <div>
             <strong><i class="fas fa-user-check" aria-hidden="true"></i> Anda sudah login.</strong>
-            ${user?.sync_pending ? '<p role="status">Layanan data akun sedang tidak tersedia. Anda tetap login; hak akses akan diperiksa saat layanan pulih.</p>' : ""}
+            ${user?.sync_pending ? '<p role="status">Data akun belum bisa dimuat. Anda tetap login.</p>' : ""}
             <div class="fr-auth-muted">${escapeHtml(user?.email || clerk.user?.primaryEmailAddress?.emailAddress || "")}</div>
           </div>
           <div class="fr-auth-actions">
@@ -145,7 +160,7 @@
     const next = new URLSearchParams(window.location.search).get("next") || "";
     if (next.startsWith("/daftar")) {
       showMessage(root, {
-        text: "Masuk atau buat akun dulu untuk melanjutkan ke form daftar mitra.",
+        text: "Masuk dulu untuk membuka form daftar mitra.",
         actions: [{ label: "Buat akun baru", switchMode: "register" }],
       }, "info");
       return;
@@ -218,8 +233,8 @@
     const emailInput = root.querySelector('[data-auth-form="register"] input[name="email"]');
     if (emailInput && email) emailInput.value = email;
     showMessage(root, {
-      text: "Email ini belum terdaftar, jadi login pertama Anda sekaligus membuat akunnya.",
-      hint: "Pilih peran Anda, lalu lanjutkan dengan Google atau buat password. Kami akan mengirim kode verifikasi ke email Anda.",
+      text: "Email ini belum punya akun. Lanjutkan untuk membuatnya.",
+      hint: "Pilih peran, lalu daftar dengan Google atau password.",
     }, "success");
     root.querySelector('[data-auth-form="register"] input[name="role"]')?.focus();
   }
@@ -238,8 +253,8 @@
       Auth.resetPasswordEmail = data.email;
       switchMode(root, "reset-password");
       showMessage(root, {
-        text: "Kode atur ulang password sudah dikirim ke email Anda.",
-        hint: "Buka email Anda, masukkan kode di form ini, lalu buat password baru.",
+        text: "Kode sudah dikirim ke email Anda.",
+        hint: "Masukkan kode, lalu buat password baru.",
         actions: [{ label: "Masukkan kode", switchMode: "reset-password" }],
       }, "success");
       root.querySelector('[data-auth-form="reset-password"] input[name="code"]')?.focus();
@@ -394,7 +409,7 @@
       switchMode(root, "verify");
       showMessage(root, {
         text: "Kode verifikasi sudah dikirim ke email " + email + ".",
-        hint: "Masukkan 6 digit kode dari email di form verifikasi ini untuk menyelesaikan pembuatan akun.",
+        hint: "Masukkan 6 digit kode dari email.",
       }, "success");
     } catch (error) {
       showMessage(root, clerkErrorMessage(error), "error");
@@ -442,6 +457,7 @@
 
   function switchMode(root, mode) {
     const nextMode = normalizeAuthMode(mode, root?.getAttribute("data-auth-variant") === "staff", { allowReset: true });
+    syncAuthHeading(nextMode);
     root.querySelector(".fr-auth-shell")?.setAttribute("data-current-mode", nextMode);
     root.querySelectorAll("[data-auth-switch]").forEach(function (button) {
       button.classList.toggle("is-active", button.getAttribute("data-auth-switch") === nextMode);

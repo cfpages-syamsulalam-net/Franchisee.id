@@ -1,3 +1,10 @@
+## 2026-12-29 — Less text, forms higher up, readable rules links
+
+- Login, register, sign-up, profile and signed-in account messages are much shorter; longer explanations moved into tooltips. Errors, warnings, declarations and rules links are unchanged.
+- The tall photo header on the login and sign-up pages is now a small title strip, so the form is visible on opening.
+- Rules links inside the sign-up forms were white on white; they are blue and underlined now.
+- Listing cards show their warnings in a more compact size.
+
 ## 2026-12-29 — Signed-in top bar
 
 - "Daftar Member" no longer shows to a signed-in person, and the name, role and logout button line up with the other top-bar links.

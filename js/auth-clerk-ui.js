@@ -27,9 +27,8 @@
             </div>
           ` : `
             <div class="fr-auth-context">
-              <h2>Masuk ke akun jaringan Anda</h2>
-              <p>Satu akun untuk seluruh jaringan. Gunakan email yang <strong>sama</strong> seperti di situs jaringan kami yang lain, supaya brand, langganan, dan pengaturan Anda langsung tersinkron.</p>
-              <p>Belum pernah mendaftar? Tidak perlu daftar terpisah &mdash; login pertama Anda sekaligus membuat akunnya.</p>
+              <h2>Masuk ke akun Anda</h2>
+              <p>Satu akun untuk semua situs jaringan. <button class="fr-auth-info" type="button" aria-label="Info akun jaringan" data-fr-tooltip="Gunakan email yang sama seperti di situs jaringan lain agar brand, langganan, dan pengaturan tersinkron. Login pertama dengan email baru otomatis membuat akun."><i class="fas fa-circle-info" aria-hidden="true"></i></button></p>
             </div>
           `}
           <div class="fr-auth-message" data-auth-message></div>
@@ -40,8 +39,8 @@
                 <span class="fr-auth-oauth-icon" aria-hidden="true">${GOOGLE_ICON}</span>
                 <span>Lanjutkan dengan Google</span>
               </button>
-              <p class="fr-auth-oauth-note"><i class="fas fa-circle-check" aria-hidden="true"></i> Paling disarankan. Lebih cepat, dan email Anda sudah terverifikasi Google sehingga data langsung tersinkron dengan situs jaringan kami yang lain.</p>
-              <div class="fr-auth-divider"><span>atau masuk dengan email</span></div>
+              <p class="fr-auth-oauth-note"><i class="fas fa-circle-check" aria-hidden="true"></i> <span>Paling disarankan</span> <button class="fr-auth-info" type="button" aria-label="Info masuk dengan Google" data-fr-tooltip="Email Google sudah terverifikasi, jadi data langsung tersinkron dengan situs jaringan lain."><i class="fas fa-circle-info" aria-hidden="true"></i></button></p>
+              <div class="fr-auth-divider"><span>atau</span></div>
             </div>
             <div class="fr-auth-field">
               <label for="fr-auth-login-email"><i class="fas fa-envelope" aria-hidden="true"></i> Email</label>
@@ -59,14 +58,13 @@
               <button class="fr-auth-inline-link" type="button" data-auth-switch="forgot-email"><i class="fas fa-envelope-circle-check" aria-hidden="true"></i> Lupa email?</button>
             </div>`}
             ${isLoginOnly ? "" : `<p class="fr-auth-switch-note">
-              Pertama kali di jaringan ini?
-              <button class="fr-auth-inline-link" type="button" data-auth-switch="register">Lengkapi pendaftaran di sini.</button>
+              Belum punya akun?
+              <button class="fr-auth-inline-link" type="button" data-auth-switch="register">Buat akun</button>
             </p>`}
           </form>
           ${isLoginOnly ? "" : `<form class="fr-auth-form" data-auth-form="register" ${!isRegister ? "hidden" : ""} aria-hidden="${!isRegister ? "true" : "false"}">
             <div class="fr-auth-context">
-              <h2><i class="fas fa-user-plus" aria-hidden="true"></i> Lengkapi pendaftaran Anda</h2>
-              <p>Belum punya akun? Pilih peran Anda, lalu lanjutkan dengan Google (lebih disarankan) atau buat password.</p>
+              <h2><i class="fas fa-user-plus" aria-hidden="true"></i> Pilih peran</h2>
             </div>
             <div class="fr-auth-role-control" aria-label="Daftar sebagai">
               <div class="fr-auth-role-title"><i class="fas fa-users" aria-hidden="true"></i> Daftar sebagai</div>
@@ -97,34 +95,33 @@
               <input id="fr-auth-register-password" name="password" type="password" autocomplete="new-password" minlength="8" required>
             </div>
             <div class="fr-auth-actions">
-              <button class="fr-auth-button" type="submit"><i class="fas fa-user-plus" aria-hidden="true"></i> Buat Akun</button>
+              <button class="fr-auth-button" type="submit"><i class="fas fa-user-plus" aria-hidden="true"></i> Buat akun</button>
             </div>
             <p class="fr-auth-switch-note">
               Sudah punya akun?
-              <button class="fr-auth-inline-link" type="button" data-auth-switch="login">Masuk di sini.</button>
+              <button class="fr-auth-inline-link" type="button" data-auth-switch="login">Masuk</button>
             </p>
           </form>
           <form class="fr-auth-form" data-auth-form="forgot-password" ${!isForgotPassword ? "hidden" : ""} aria-hidden="${isForgotPassword ? "false" : "true"}">
             <div class="fr-auth-context">
               <h2><i class="fas fa-key" aria-hidden="true"></i> Atur ulang password</h2>
-              <p>Masukkan email akun Anda. Kami akan mengirim kode untuk membuat password baru.</p>
+              <p>Kami kirim kode ke email Anda.</p>
             </div>
             <div class="fr-auth-field">
               <label for="fr-auth-forgot-email"><i class="fas fa-envelope" aria-hidden="true"></i> Email</label>
               <input id="fr-auth-forgot-email" name="email" type="email" autocomplete="email" required>
             </div>
             <div class="fr-auth-actions">
-              <button class="fr-auth-button" type="submit"><i class="fas fa-paper-plane" aria-hidden="true"></i> Kirim Kode</button>
+              <button class="fr-auth-button" type="submit"><i class="fas fa-paper-plane" aria-hidden="true"></i> Kirim kode</button>
             </div>
             <p class="fr-auth-switch-note">
               Sudah ingat?
-              <button class="fr-auth-inline-link" type="button" data-auth-switch="login">Masuk di sini.</button>
+              <button class="fr-auth-inline-link" type="button" data-auth-switch="login">Masuk</button>
             </p>
           </form>
           <form class="fr-auth-form" data-auth-form="reset-password" hidden aria-hidden="true">
             <div class="fr-auth-context">
               <h2><i class="fas fa-lock" aria-hidden="true"></i> Password baru</h2>
-              <p>Masukkan kode dari email dan buat password baru.</p>
             </div>
             <div class="fr-auth-field">
               <label for="fr-auth-reset-code"><i class="fas fa-key" aria-hidden="true"></i> Kode</label>
@@ -139,7 +136,7 @@
               <input id="fr-auth-reset-confirm" name="confirm_password" type="password" autocomplete="new-password" minlength="8" required>
             </div>
             <div class="fr-auth-actions">
-              <button class="fr-auth-button" type="submit"><i class="fas fa-check-circle" aria-hidden="true"></i> Simpan Password</button>
+              <button class="fr-auth-button" type="submit"><i class="fas fa-check-circle" aria-hidden="true"></i> Simpan password</button>
             </div>
             <p class="fr-auth-switch-note">
               Belum menerima kode?
@@ -149,7 +146,7 @@
           <div class="fr-auth-form" data-auth-form="forgot-email" ${!isForgotEmail ? "hidden" : ""} aria-hidden="${isForgotEmail ? "false" : "true"}">
             <div class="fr-auth-context">
               <h2><i class="fas fa-envelope-circle-check" aria-hidden="true"></i> Cari email akun</h2>
-              <p>Jika akun pernah dibuat dengan Google, masuk dengan Google. Jika memakai email dan password, cek inbox yang pernah menerima email dari Franchisee.id.</p>
+              <p>Coba masuk dengan Google, atau cek email dari Franchisee.id.</p>
             </div>
             <div class="fr-auth-oauth">
               <button class="fr-auth-oauth-button" type="button" data-auth-oauth="google" data-auth-oauth-mode="login">

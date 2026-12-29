@@ -5,12 +5,14 @@
     const escapeHtml = helpers.escapeHtml;
     const hasGoogleAccount = helpers.hasGoogleAccount;
     const passwordHelperText = helpers.passwordHelperText;
+    const passwordHelperTip = helpers.passwordHelperTip || function () { return ""; };
 
     function accountPanel() {
       const user = state.data.user;
       const clerkUser = state.clerk?.user || Auth.clerk?.user || {};
       const passwordEnabled = Boolean(clerkUser.passwordEnabled);
       const googleLinked = hasGoogleAccount(clerkUser);
+      const passwordTip = passwordHelperTip(passwordEnabled, googleLinked);
       return `
         <h2 class="fr-profile-section-title"><i class="fas fa-user-gear" aria-hidden="true"></i> Akun</h2>
         <p class="fr-profile-copy">Kelola nama, email, dan cara masuk akun Anda.</p>
@@ -43,7 +45,7 @@
                 <input id="profile-password-view" type="password" value="${passwordEnabled ? "********" : ""}" readonly placeholder="${passwordEnabled ? "" : "Belum ditambahkan"}">
                 ${state.accountEditingField === "password" ? "" : `<button class="fr-profile-icon-button" type="button" data-account-edit="password" aria-label="${passwordEnabled ? "Edit password" : "Tambah password"}" data-fr-tooltip="${passwordEnabled ? "Edit password" : "Tambah password"}"><i class="fas ${passwordEnabled ? "fa-pen" : "fa-plus"}" aria-hidden="true"></i></button>`}
               </div>
-              <p class="fr-profile-field-note">${escapeHtml(passwordHelperText(passwordEnabled, googleLinked))}</p>
+              <p class="fr-profile-field-note">${escapeHtml(passwordHelperText(passwordEnabled, googleLinked))}${passwordTip ? ` <button class="fr-profile-help" type="button" aria-label="Info cara masuk" data-fr-tooltip="${attr(passwordTip)}"><i class="fas fa-circle-info" aria-hidden="true"></i></button>` : ""}</p>
             </div>
             ${state.accountEditingField === "password" ? passwordEditForm(passwordEnabled) : ""}
           </section>

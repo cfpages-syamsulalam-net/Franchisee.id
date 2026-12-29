@@ -190,3 +190,12 @@ A plan for a new feature says what it costs against this table. If it cannot fit
 <!-- END ARTICLE PROGRESS REVIEW RULE -->
 
 - Feature status: every feature in `PRD.md` carries ✅, 🟡 or ❌. Update the symbol in the same commit as the change, and record any document/site disagreement in `CONFLICTS.md`.
+
+## UI rules (owner, 2026-12-29)
+
+- The next step is understood without reading: guide franchisee and franchisor step by step.
+- Little text. A long explanation goes into a tooltip (`data-fr-tooltip`, `js/shared-tooltip.js`) and shows only when needed. Never shorten away warnings, declarations, error messages or rules links.
+- On forms, the first field is visible without scrolling.
+- Navigation items are aligned.
+- Links must be readable: the theme's default link colour is white, so links on light backgrounds need their own colour.
+- Done work stays marked ✅ in `PRD.md`; read it before redoing anything.

@@ -87,10 +87,17 @@
   }
 
   function passwordHelperText(passwordEnabled, googleLinked) {
-    if (passwordEnabled && googleLinked) return "Google sudah terhubung. Anda juga bisa masuk dengan email dan password.";
-    if (passwordEnabled) return "Password sudah aktif. Klik edit untuk mengganti password.";
-    if (googleLinked) return "Anda menggunakan Google untuk masuk. Ingin tambahkan password? Klik tombol tambah di samping.";
-    return "Tambahkan password agar akun bisa masuk dengan email dan password.";
+    if (passwordEnabled && googleLinked) return "Google terhubung.";
+    if (passwordEnabled) return "Password aktif.";
+    if (googleLinked) return "Masuk dengan Google.";
+    return "Belum ada password.";
+  }
+
+  function passwordHelperTip(passwordEnabled, googleLinked) {
+    if (passwordEnabled && googleLinked) return "Anda juga bisa masuk dengan email dan password.";
+    if (googleLinked) return "Tambahkan password agar bisa masuk dengan email juga.";
+    if (!passwordEnabled) return "Tambahkan password agar bisa masuk dengan email.";
+    return "";
   }
 
   function readableClerkError(error) {
@@ -158,6 +165,7 @@
     hasGoogleAccount,
     leadStatusOptions,
     passwordHelperText,
+    passwordHelperTip,
     readableClerkError,
     readonlyIdentity,
     roleBadges,
