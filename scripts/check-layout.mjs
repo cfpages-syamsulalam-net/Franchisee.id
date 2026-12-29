@@ -31,6 +31,7 @@ const PAGES = [
 ];
 const VIEWPORTS = [
   { name: "laptop", width: 1366, height: 700 },
+  { name: "tablet", width: 600, height: 900 },
   { name: "phone", width: 390, height: 800 },
 ];
 const BLOCKS = ".elementor-section, .elementor-column, .elementor-widget-wrap, .e-con, .tab-content, " +
@@ -118,8 +119,9 @@ function findChrome() {
 
 function serve() {
   const server = createServer((req, res) => {
-    let file = path.join(ROOT, decodeURIComponent(new URL(req.url, "http://x").pathname));
-    if (!file.startsWith(ROOT)) { res.writeHead(403).end(); return; }
+    let file;
+    try { file = path.join(ROOT, decodeURIComponent(new URL(req.url, "http://x").pathname)); } catch { file = null; }
+    if (!file || (file !== ROOT && !file.startsWith(ROOT + path.sep))) { res.writeHead(403).end(); return; }
     if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, "index.html");
     // Cloudflare Pages serves public/ at the root.
     if (!fs.existsSync(file)) file = path.join(ROOT, "public", path.relative(ROOT, file));
@@ -196,7 +198,7 @@ async function run() {
         const loaded = new Promise((resolve) => {
           const done = (message) => { if (message.sessionId === sessionId && message.method === "Page.loadEventFired") resolve(); };
           chrome.listeners.push(done);
-          setTimeout(resolve, 20000);
+          setTimeout(resolve, 20000).unref();
         });
         await send("Page.navigate", { url: origin + page.url });
         await loaded;
@@ -206,6 +208,7 @@ async function run() {
         });
         if (evaluated.exceptionDetails) throw new Error(key + ": " + evaluated.exceptionDetails.text);
         const result = evaluated.result.value;
+        if (Object.keys(result.blocks).length <= 1) failures.push(key + ": nothing to measure; is the page missing?");
         results[key] = result.blocks;
         for (const problem of brokenRules(result, page)) failures.push(key + ": " + problem);
         if (shots) {
@@ -229,7 +232,9 @@ async function run() {
     return;
   }
   if (!update) {
+    if (!fs.existsSync(BASELINE)) throw new Error("no baseline yet: look at --shots, then run --update");
     const baseline = JSON.parse(fs.readFileSync(BASELINE, "utf8"));
+    for (const key of Object.keys(baseline)) if (!current[key]) failures.push(key + ": in the baseline but no longer checked");
     for (const key of Object.keys(current)) {
       if (!baseline[key]) { failures.push(key + ": no baseline (run --update after looking at it)"); continue; }
       const changes = differences(baseline[key], current[key]);
