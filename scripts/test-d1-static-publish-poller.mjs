@@ -307,6 +307,7 @@ function makeReceipt(attempt, overrides = {}) {
     source_revision: revision,
     generated_at: '2026-01-02T00:00:00.000Z',
     routes: ['/peluang-usaha/'],
+    listing_bindings: [],
     stub_routes: [],
     removed_routes: [],
     artifact_manifest: [{
@@ -1034,6 +1035,10 @@ await test('prepare-receipt requires an exact noindex stub for each previously p
     assert.deepEqual(template.stub_routes, ['/peluang-usaha/gone-brand']);
     assert.deepEqual(template.routes, ['/peluang-usaha/', '/peluang-usaha/public-brand']);
     assert.deepEqual(template.removed_routes, []);
+    assert.equal(template.listing_bindings.length, 1);
+    assert.equal(template.listing_bindings[0].route, '/peluang-usaha/public-brand');
+    assert.equal(template.listing_bindings[0].franchise_id, 'f-public');
+    assert.match(template.listing_bindings[0].content_digest, /^[0-9a-f]{64}$/);
     assert(!template.stub_routes.some((route) => route.includes('draft-brand')));
     fs.writeFileSync(stubPath, `${renderRemovedListingPage()}<script>alert(1)</script>`, 'utf8');
     await assert.rejects(() => sealDistribution(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id }), /canonical stub/);
@@ -1058,6 +1063,50 @@ await test('prepare-receipt requires an exact noindex stub for each previously p
     made.state.files['peluang-usaha/gone-brand.html'] = `${renderRemovedListingPage()}\n<p>Extra listing text</p><script>alert(1)</script>`;
     await assert.rejects(() => finalizeAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:04.500Z' }), /removed listing stub is invalid/);
     made.state.files['peluang-usaha/gone-brand.html'] = renderRemovedListingPage();
+    const finalized = await finalizeAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:05.000Z' });
+    assert.equal(finalized.verified, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('v2 receipts bind the public listing id and content digest and reject a reused-slug page from another listing', async () => {
+  const db = createDb();
+  seedState(db, { publish_mode: 'github_direct_deploy' });
+  db.prepare("INSERT INTO franchises (id, brand_name, slug, status, verification_tier, source_sheet) VALUES ('f-public', 'Public Brand', 'public-brand', 'free', 'free', 'FRANCHISOR')").run();
+  db.prepare("INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status, first_published_at) VALUES ('pub-public', 'f-public', ?, 'public-brand', 'published', '2026-01-01 00:00:00')").run(base.SITE_ID);
+  seedRequest(db, { id: 'req-public', franchise_id: 'f-public', created_at: '2026-01-01T00:00:01.000Z' });
+  const directConfig = { ...base, DEPLOY_HOOK_URL: '' };
+  const made = makeFetch(db);
+  const started = await run(directConfig, made.fetch, { now: '2026-01-02T10:00:00.000Z' });
+  await reserveAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:01.000Z', attemptId: started.attempt_id });
+  const projectedRows = db.prepare(buildListingSql(base.SITE_ID)).all();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-reused-slug-'));
+  try {
+    renderFixturePages(dir, projectedRows);
+    const prepared = await prepareReceiptTemplate(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
+    assert.equal(prepared.prepared, true);
+    const template = JSON.parse(fs.readFileSync(path.join(dir, 'publish-receipt.json'), 'utf8'));
+    assert.equal(template.listing_bindings.length, 1);
+    assert.equal(template.listing_bindings[0].route, '/peluang-usaha/public-brand');
+    assert.equal(template.listing_bindings[0].franchise_id, 'f-public');
+    assert.equal(template.listing_bindings[0].content_digest, listingProjectionDigest(projectedRows[0]));
+    await sealDistribution(directConfig, dir, { fetchImpl: made.fetch, now: '2026-01-02T10:00:02.000Z', attemptId: started.attempt_id });
+    const sealedReceipt = JSON.parse(fs.readFileSync(path.join(dir, 'publish-receipt.json'), 'utf8'));
+    const distFiles = {};
+    for (const name of fs.readdirSync(path.join(dir, 'peluang-usaha'))) {
+      const absolute = path.join(dir, 'peluang-usaha', name);
+      if (fs.statSync(absolute).isFile()) distFiles[`peluang-usaha/${name}`] = fs.readFileSync(absolute, 'utf8');
+    }
+    const genuinePage = distFiles['peluang-usaha/public-brand.html'];
+    made.state.receipt = sealedReceipt;
+    made.state.files = distFiles;
+    await dispatchDirect(directConfig, made.fetch, { distDir: dir, attemptId: started.attempt_id, now: '2026-01-02T10:00:03.000Z' });
+    made.state.files['peluang-usaha/public-brand.html'] = `<!doctype html><!-- astro-generated:d1-franchisee.id:v1 slug=public-brand franchise_id=f-old content_digest=${'0'.repeat(64)} -->\n<html>Previous listing at the reused slug</html>`;
+    await assert.rejects(() => finalizeAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:04.000Z' }), /does not show its listing/);
+    assert.equal(getAttempt(db).status, 'dispatched', 'a mismatched served listing must not finalize the attempt');
+    assert.notEqual(db.prepare("SELECT status FROM site_rebuild_requests WHERE id = 'req-public'").get().status, 'deployed');
+    made.state.files['peluang-usaha/public-brand.html'] = genuinePage;
     const finalized = await finalizeAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:05.000Z' });
     assert.equal(finalized.verified, true);
   } finally {
@@ -1170,6 +1219,7 @@ await test('receipt validation accepts a 200-character listing slug with the htm
     source_revision: revision,
     generated_at: '2026-01-02T00:00:00.000Z',
     routes: ['/peluang-usaha/'],
+    listing_bindings: [],
     stub_routes: [`/peluang-usaha/${longSlug}`],
     removed_routes: [],
     artifact_manifest: [stubEntry, indexEntry],

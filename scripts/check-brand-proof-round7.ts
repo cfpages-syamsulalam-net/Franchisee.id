@@ -9,7 +9,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 import { BUILD_LISTING_SQL } from "../src/lib/listing-projection-sql.mjs";
-import { renderDetailPage, renderListingPage } from "../src/lib/franchise-static";
+import { renderDetailPage, renderListingPage, renderRemovedListingPage } from "../src/lib/franchise-static";
 import { D1FranchiseRowSchema } from "../src/lib/shared-schemas";
 import { buildSyntheticDjkiCertPdf, generateRsa2048KeyPair, issueSyntheticCert, OID } from "./brand-proof-fixtures";
 import { PY_BIN, PY_VERIFIER, b64, hexSha, runPyVerifierBatch } from "./brand-proof-harness";
@@ -459,10 +459,11 @@ function files(dir: string, prefix = ""): Record<string, Buffer> {
   return out;
 }
 const buildRows = (w: World) => w.rows(BUILD_LISTING_SQL).map((row: any) => D1FranchiseRowSchema.parse(row));
-function writeDist(dir: string, rows: any[]) {
+function writeDist(dir: string, rows: any[], removedSlugs: string[] = ["merek-impostor"]) {
   mkdirSync(path.join(dir, "peluang-usaha"), { recursive: true });
   writeFileSync(path.join(dir, "peluang-usaha", "index.html"), renderListingPage(rows));
   for (const row of rows) writeFileSync(path.join(dir, "peluang-usaha", `${row.slug}.html`), renderDetailPage(row));
+  for (const slug of removedSlugs) writeFileSync(path.join(dir, "peluang-usaha", `${slug}.html`), renderRemovedListingPage());
   writeFileSync(path.join(dir, "404.html"), "<!doctype html><title>404</title>");
 }
 
@@ -578,7 +579,7 @@ async function f14() {
     assert.equal(await delivery(w, granted.proofId), "confirmed", "F14: grant confirmed by served bytes");
     const grantedSite = press.site.served;
     assert.ok(detail(grantedSite).includes("IDM000123456"), "F14: badge published");
-    assert.equal(grantedSite["peluang-usaha/merek-impostor.html"], undefined, "F14: held listing not published");
+    assert.ok(grantedSite["peluang-usaha/merek-impostor.html"]?.equals(Buffer.from(renderRemovedListingPage(), "utf8")), "F14: held listing shows the exact removed stub");
 
     const open = await toLetterLease(w, {
       user: "user_owner2", slug: "kopi-sintetis-dua",
@@ -602,7 +603,7 @@ async function f14() {
     assert.equal((await press.finalize(removal, later(5))).verified, true);
     assert.equal(await delivery(w, granted.proofId), "confirmed", "F14: removal confirmed by served bytes");
     assert.ok(!detail(press.site.served).includes("IDM000123456"), "F14: badge gone from the served page");
-    assert.equal(press.site.served["peluang-usaha/merek-impostor.html"], undefined, "F14: held route stays absent");
+    assert.ok(press.site.served["peluang-usaha/merek-impostor.html"]?.equals(Buffer.from(renderRemovedListingPage(), "utf8")), "F14: held route stays the exact removed stub");
     assert.equal(w.one("SELECT COUNT(*) AS n FROM listing_moderation_holds WHERE cleared_at IS NULL").n, 1);
     assert.ok(press.site.served["peluang-usaha/kopi-sintetis-dua.html"], "F14: a declaration-only listing still publishes");
 

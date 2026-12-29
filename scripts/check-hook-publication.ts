@@ -19,7 +19,7 @@ import {
   classifyHostBuild,
 } from "./d1-static-publish-poller.mjs";
 import { runHostPublishBuild } from "./host-publish-build.mjs";
-import { fetchPublicExportBounded, ORDINARY_D1_MAX_BYTES, PUBLIC_EXPORT_MAX_BYTES } from "./d1-public-export.mjs";
+import { fetchPublicExportBounded, ORDINARY_D1_MAX_BYTES, PUBLIC_EXPORT_MAX_BYTES, stagedRemovedListingSlugsPath } from "./d1-public-export.mjs";
 import { BUILD_SQL } from "./d1-build-core";
 import { renderDetailPage, renderListingPage } from "../src/lib/franchise-static";
 import { D1FranchiseRowSchema } from "../src/lib/shared-schemas";
@@ -513,6 +513,7 @@ async function main() {
           runSiteBuild: (buildEnv) => {
             if (buildEnv.PUBLISH_EXPORT_STAGING_FILE) {
               fs.writeFileSync(buildEnv.PUBLISH_EXPORT_STAGING_FILE, `${JSON.stringify(bigRes.rows)}\n`, "utf8");
+              fs.writeFileSync(stagedRemovedListingSlugsPath(buildEnv.PUBLISH_EXPORT_STAGING_FILE), "[]\n", "utf8");
             }
             writeRealDist(bigDb, bigDist, { overrideRows: bigRes.rows });
           },

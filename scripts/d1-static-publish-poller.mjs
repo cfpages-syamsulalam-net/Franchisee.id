@@ -64,7 +64,7 @@ const MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 15000;
 const RECEIPT_KEYS = [
   'schema_version', 'attempt_id', 'site_id', 'mode', 'target_ref', 'snapshot_digest',
-  'source_revision', 'generated_at', 'routes', 'stub_routes', 'removed_routes', 'artifact_manifest', 'artifact_digest',
+  'source_revision', 'generated_at', 'routes', 'listing_bindings', 'stub_routes', 'removed_routes', 'artifact_manifest', 'artifact_digest',
 ];
 const RECEIPT_KEYS_V1 = [
   'schema_version', 'attempt_id', 'site_id', 'mode', 'target_ref', 'snapshot_digest',
@@ -103,6 +103,10 @@ function hasControl(value) {
 
 function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
+}
+
+function escapeRegexLiteral(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 const REMOVED_LISTING_STUB_BYTES = Buffer.from(renderRemovedListingPage(), 'utf8');
@@ -590,6 +594,41 @@ function normalizeRoutes(value, label, { allowEmpty = false } = {}) {
   return routes;
 }
 
+function listingRouteSlug(route) {
+  const match = /^\/peluang-usaha\/([^/]+)\/?$/.exec(route);
+  if (!match || !isValidListingSlug(match[1])) return null;
+  return match[1];
+}
+
+function normalizeListingBindings(value, routes) {
+  if (!Array.isArray(value) || value.length > MAX_MANIFEST_FILES) throw new PollerError('invalid receipt listing bindings');
+  const bindings = new Map();
+  let previous = '';
+  for (const entry of value) {
+    if (!isRecord(entry) || !exactKeys(entry, ['route', 'franchise_id', 'content_digest'])) {
+      throw new PollerError('invalid receipt listing binding');
+    }
+    const route = normalizeRoute(entry.route, 'receipt listing binding route');
+    if (!listingRouteSlug(route)) throw new PollerError('invalid receipt listing binding route');
+    if (typeof entry.franchise_id !== 'string' || !entry.franchise_id || entry.franchise_id.length > 200 || hasControl(entry.franchise_id)) {
+      throw new PollerError('invalid receipt listing binding id');
+    }
+    if (typeof entry.content_digest !== 'string' || !/^[0-9a-f]{64}$/.test(entry.content_digest)) {
+      throw new PollerError('invalid receipt listing binding content digest');
+    }
+    if (previous && route <= previous) throw new PollerError('receipt listing bindings must be sorted and unique');
+    previous = route;
+    bindings.set(route, { route, franchise_id: entry.franchise_id, content_digest: entry.content_digest });
+  }
+  for (const route of routes) {
+    if (listingRouteSlug(route) && !bindings.has(route)) throw new PollerError('receipt listing route is missing its binding');
+  }
+  for (const route of bindings.keys()) {
+    if (!routes.includes(route)) throw new PollerError('receipt listing binding route is not declared');
+  }
+  return bindings;
+}
+
 function normalizeManifestEntry(value) {
   if (!exactKeys(value, ['path', 'sha256', 'size'])) throw new PollerError('invalid artifact manifest entry');
   const filePath = relativePathSafe(value.path, 'artifact path');
@@ -658,7 +697,14 @@ function canonicalReceiptBody(receipt) {
     source_revision: receipt.source_revision,
     generated_at: receipt.generated_at,
     routes: receipt.routes,
-    ...(receipt.schema_version === RECEIPT_VERSION_V1 ? {} : { stub_routes: receipt.stub_routes }),
+    ...(receipt.schema_version === RECEIPT_VERSION_V1 ? {} : {
+      listing_bindings: Array.isArray(receipt.listing_bindings)
+        ? receipt.listing_bindings.map((entry) => (isRecord(entry)
+          ? { route: entry.route, franchise_id: entry.franchise_id, content_digest: entry.content_digest }
+          : entry))
+        : receipt.listing_bindings,
+      stub_routes: receipt.stub_routes,
+    }),
     removed_routes: receipt.removed_routes,
     artifact_manifest: manifest,
   };
@@ -683,6 +729,9 @@ export function validateReceipt(receipt, expected, { template = false } = {}) {
   }
   parseTimestamp(receipt.generated_at, 'receipt generated');
   const routes = normalizeRoutes(receipt.routes, 'receipt route');
+  const listingBindings = schemaVersion === RECEIPT_VERSION_V1
+    ? new Map()
+    : normalizeListingBindings(receipt.listing_bindings, routes);
   const stubRoutes = schemaVersion === RECEIPT_VERSION_V1
     ? []
     : normalizeRoutes(receipt.stub_routes, 'receipt stub route', { allowEmpty: true });
@@ -707,7 +756,7 @@ export function validateReceipt(receipt, expected, { template = false } = {}) {
   }
   const digest = computeReceiptDigest(receipt);
   if (receipt.artifact_digest !== digest) throw new PollerError('receipt digest does not match');
-  return { routes, stubRoutes, removedRoutes, manifest, digest };
+  return { schemaVersion, routes, listingBindings, stubRoutes, removedRoutes, manifest, digest };
 }
 
 function expectedFromAttempt(attempt, cfg) {
@@ -821,7 +870,10 @@ async function fetchProductionReceipt(env, cfg, attempt, expected, fetchImpl) {
         if (error instanceof PollerError) throw error;
         throw new PollerError('published page could not be read');
       }
-      const marker = new RegExp(`<!--\\s*(?:astro-generated:d1-franchisee\\.id|d1-generated:franchisee\\.id):v1 slug=${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} franchise_id=`);
+      const binding = normalized.listingBindings.get(route);
+      const marker = binding
+        ? new RegExp(`<!--\\s*(?:astro-generated:d1-franchisee\\.id|d1-generated:franchisee\\.id):v1 slug=${escapeRegexLiteral(slug)} franchise_id=${escapeRegexLiteral(binding.franchise_id)} content_digest=${escapeRegexLiteral(binding.content_digest)} -->`)
+        : new RegExp(`<!--\\s*(?:astro-generated:d1-franchisee\\.id|d1-generated:franchisee\\.id):v1 slug=${escapeRegexLiteral(slug)} franchise_id=`);
       if (!marker.test(html)) throw new PollerError(`published page does not show its listing at ${route}`);
     }
   };
@@ -1736,6 +1788,13 @@ async function prepareReceiptForAttempt(env, cfg, active, distDir, now, fetchImp
   const sortedStubRoutes = [...stubRoutes].sort();
   const sortedRemoved = [...removedRoutes].sort();
   if (sortedRoutes.length === 0) throw new PollerError('distribution has no routes to publish');
+  const listingBindings = [...publicSlugs.entries()]
+    .map(([slug, info]) => ({
+      route: artifactRouteForFile(slugArtifacts.get(slug)),
+      franchise_id: info.id,
+      content_digest: info.digest,
+    }))
+    .sort((a, b) => a.route.localeCompare(b.route));
   const body = {
     schema_version: RECEIPT_VERSION,
     attempt_id: active.id,
@@ -1746,6 +1805,7 @@ async function prepareReceiptForAttempt(env, cfg, active, distDir, now, fetchImp
     source_revision: cfg.sourceRevision,
     generated_at: now.iso,
     routes: sortedRoutes,
+    listing_bindings: listingBindings,
     stub_routes: sortedStubRoutes,
     removed_routes: sortedRemoved,
     artifact_manifest: [],
@@ -1830,6 +1890,7 @@ function sealDistributionForAttempt(cfg, active, distDir) {
     source_revision: template.source_revision,
     generated_at: template.generated_at,
     routes,
+    listing_bindings: template.listing_bindings ?? [],
     stub_routes: template.stub_routes ?? [],
     removed_routes: template.removed_routes,
     artifact_manifest: manifest,
