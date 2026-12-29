@@ -49,7 +49,7 @@ authenticates, stores privately, queues, serves the private base letter, commits
 | Status | Job | Tool | Licence |
 |---|---|---|---|
 | 🟡 | Check DJKI certificate & signed letter, generate 1-page Indonesian base authorization letter (scheduled, isolated runner) | [pyHanko](https://github.com/MatthiasValvekens/pyHanko) 0.38.2 | MIT |
-| ❌ | Automatic approval & takedown switches | Off by default pending **O1–O4** (real licensed-provider signed letter sample & live service checks) | — |
+| ❌ | Automatic approval & takedown switches | Off by default. Not ready: the signed-letter check expects certificate details that commercial signing providers do not issue, so a real signed letter cannot pass yet. It needs a change after studying a real signed sample, then **O1–O4** | — |
 
 Full signing platforms (DocuSeal, Documenso, LibreSign, OpenSign) were not chosen: they need their own server and do not
 confirm the signer's identity.

@@ -1,3 +1,7 @@
+## 2026-12-29 — Note: the signed-letter check cannot accept a real letter yet
+
+- `PRD.md` now says the check expects certificate details that commercial signing providers do not issue. Tests passed with certificates made for testing. The feature stays switched off.
+
 ## 2026-12-29 — A submission waiting for confirmation loads again
 
 - The live database allows at most 100 columns in one result. The read for a submission waiting for review asked for 101, so the owner could not confirm it and the staff list could not show it. It now asks for 87 (`functions/_pending-declaration.js`, `functions/_dashboard-queries.js`).
