@@ -61,7 +61,7 @@ async function main() {
     sessionStorage: { getItem: (k: string) => store.get(k), setItem: (k: string,v: string) => store.set(k,v), removeItem: (k: string) => store.delete(k) },
     document: {querySelectorAll: () => [], title: "Test"},
     fetch: async (url: string) => {
-      if(url === "/auth-config") return {ok:true, status:200, json:async()=>({configured:true})};
+      if(url === "/auth-config") return {ok:true, status:200, json:async()=>({configured:true, publishableKey:"offline-test-setting"})};
       if(mode === "network") throw new TypeError("Failed to fetch");
       return { ok: mode === "ok", status: mode === "ok" ? 200 : mode === "forbidden" ? 403 : 503,
         json: async()=> mode === "ok" ? {success:true,user:{roles:["staff"]}} : {success:false,error:mode === "forbidden" ? "ROLE_FORBIDDEN" : "ACCOUNT_DATA_UNAVAILABLE",message:"Unavailable"} };
