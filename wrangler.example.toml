@@ -12,3 +12,8 @@ binding = "franchise_db"
 database_name = "franchise_db"
 database_id = "<cloudflare-d1-franchise_db-uuid>"
 migrations_dir = "migrations"
+
+# Payment receipts and other private files. No public address.
+[[r2_buckets]]
+binding = "FRANCHISE_ASSETS_PRIVATE"
+bucket_name = "franchise-assets-private"
