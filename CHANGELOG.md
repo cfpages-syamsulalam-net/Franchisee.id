@@ -1,3 +1,8 @@
+## 2026-12-29 — Brands without a registered trademark can submit again
+
+- Step 1 of the franchisor form refused "Masih Proses" and "Belum Daftar" with "Pilih salah satu status HAKI", so only brands with a registered trademark could go on. All three choices pass now.
+- New check: `scripts/check-step-radios.mjs`.
+
 ## 2026-12-29 — "Daftar sebagai franchisor" links start on Franchisor
 
 - Every link that asked to register as a franchisor opened the form with Franchisee selected. The form now starts on the role named in the link.

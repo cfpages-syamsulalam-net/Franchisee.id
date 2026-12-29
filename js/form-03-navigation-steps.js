@@ -135,10 +135,10 @@
         let firstInvalidField = null;
 
         // 1. Validate required radio button groups (e.g. haki_status)
+        // Only one button of a group carries `required`; any button of the group satisfies it.
         const radioGroups = {};
         currentStepDiv.querySelectorAll('input[type="radio"][required]').forEach((radio) => {
-            radioGroups[radio.name] = radioGroups[radio.name] || [];
-            radioGroups[radio.name].push(radio);
+            radioGroups[radio.name] = Array.from(currentStepDiv.querySelectorAll(`input[type="radio"][name="${radio.name}"]`));
         });
 
         Object.keys(radioGroups).forEach((groupName) => {
