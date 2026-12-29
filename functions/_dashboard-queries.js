@@ -1,15 +1,20 @@
 import { SITE_ID } from "./_dashboard-schemas.js";
-import { attachDocumentSuggestionEvidence } from "./_dashboard-review-evidence.js";
+import { EDITABLE_LISTING_FIELD_DEFS } from "./_shared-schemas.js";
+import {
+  BRAND_FLAG_COLUMNS,
+  BRAND_SUMMARY_COLUMNS,
+  CLAIM_SUMMARY_COLUMNS,
+  summaryItem,
+} from "./_dashboard-review-detail.js";
 import { PENDING_PROJECTION_COLUMNS_SQL, PROFILE_MISMATCH_MESSAGE, UNEXPECTED_CONTACT_MESSAGE, buildListingInput, expandPendingRow, fieldLabelId } from "./_pending-declaration.js";
 import { activePackageIdSubquerySql } from "../src/lib/listing-projection-sql.mjs";
 import { isTypedFormError, validateBrandSubmission } from "./_listing-declarations.js";
-import { brandReviewVersion, claimReviewVersion, editReviewVersion } from "./_review-guards.js";
 import { computeQualityChecks } from "./_quality-checks.js";
 import {
   normalizeGroupedCounts,
   normalizeNumberObject,
-  parseJson,
 } from "./_dashboard-utils.js";
+import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-predicate.mjs";
 export { getUnclaimedOutreachQueue, getUnclaimedOutreachSummary } from "./_dashboard-outreach-queries.js";
 import {
   loadAdminPremiumNotifications,
@@ -20,7 +25,6 @@ import {
   loadPremiumAnnualReports,
   loadPremiumFunnelSummary,
   loadPremiumSettings,
-  premiumReadinessForListing,
 } from "./_premium-ops.js";
 
 const LOCATION_QUERY_CHUNK_SIZE = 80;
@@ -48,13 +52,19 @@ export async function getOverview(db) {
   return normalizeNumberObject(row);
 }
 
-export async function getDataQuality(db) {
-  const persisted = await getPersistedDataQuality(db);
+export async function getDataQuality(db, options = {}) {
+  const staff = Boolean(options.staff);
+  const persisted = await getPersistedDataQuality(db, staff);
   if (persisted) return persisted;
-  return getComputedDataQuality(db);
+  return getComputedDataQuality(db, staff);
 }
 
-async function getPersistedDataQuality(db) {
+// Staff see quality warnings only for listings the public can already see. No message text or listing copy leaves here.
+function qualityScope(staff) {
+  return staff ? ` AND ${PUBLIC_LISTING_PREDICATE}` : "";
+}
+
+async function getPersistedDataQuality(db, staff) {
   try {
     const result = await db
       .prepare(
@@ -66,14 +76,13 @@ async function getPersistedDataQuality(db) {
           f.verification_tier,
           f.updated_at,
           GROUP_CONCAT(q.check_type) AS warning_list,
-          GROUP_CONCAT(q.message, '||') AS message_list,
           SUM(CASE WHEN q.severity = 'critical' THEN 1 ELSE 0 END) AS critical_count,
           COUNT(q.id) AS warning_count,
           MAX(q.last_seen_at) AS last_seen_at
          FROM franchise_quality_checks q
          JOIN franchises f ON f.id = q.franchise_id
-         LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = q.site_id
-         WHERE q.site_id = ? AND q.status = 'open'
+         ${staff ? "JOIN" : "LEFT JOIN"} franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = q.site_id
+         WHERE q.site_id = ? AND q.status = 'open'${qualityScope(staff)}
          GROUP BY f.id, p.slug
          ORDER BY critical_count DESC, warning_count DESC, last_seen_at DESC
          LIMIT 20`,
@@ -84,18 +93,17 @@ async function getPersistedDataQuality(db) {
     const rows = result.results || [];
     if (!rows.length) return null;
 
-    return rows.map((row) => ({
+    return rows.map(({ warning_list: warningList, ...row }) => ({
       ...row,
       public_url: row.slug ? `/peluang-usaha/${row.slug}` : "",
-      warnings: String(row.warning_list || "").split(",").filter(Boolean),
-      messages: String(row.message_list || "").split("||").filter(Boolean),
+      warnings: String(warningList || "").split(",").filter(Boolean),
     }));
   } catch (_error) {
     return null;
   }
 }
 
-async function getComputedDataQuality(db) {
+async function getComputedDataQuality(db, staff) {
   const result = await db
     .prepare(
       `SELECT
@@ -105,24 +113,13 @@ async function getComputedDataQuality(db) {
         f.category,
         f.verification_tier,
         f.updated_at,
-        f.phone,
-        f.office_address,
         f.logo_url,
         f.cover_url,
         f.short_desc,
-        f.full_desc,
-        fp.email_contact,
-        fp.whatsapp,
-        fp.website_url,
-        fp.instagram_url,
-        fp.facebook_url,
-        fp.tiktok_url,
-        fp.youtube_url,
-        fp.linkedin_url
+        f.full_desc
       FROM franchise_site_publications p
       JOIN franchises f ON f.id = p.franchise_id
-      LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
-      WHERE p.site_id = ?
+      WHERE p.site_id = ?${qualityScope(staff)}
       ORDER BY
         f.updated_at DESC
       LIMIT 80`,
@@ -132,16 +129,18 @@ async function getComputedDataQuality(db) {
 
   return (result.results || [])
     .map((row) => {
-      const checks = computeQualityChecks(row);
-      const warnings = checks.map((check) => check.check_type);
+      const warnings = computeQualityChecks(row).map((check) => check.check_type);
       return {
-        ...row,
+        id: row.id,
+        slug: row.slug,
+        brand_name: row.brand_name,
+        category: row.category,
+        verification_tier: row.verification_tier,
+        updated_at: row.updated_at,
         likely_all_caps: warnings.includes("likely_all_caps") ? 1 : 0,
-        full_desc: undefined,
-        short_desc: undefined,
         public_url: `/peluang-usaha/${row.slug}`,
         warnings,
-        messages: checks.map((check) => check.message),
+        warning_count: warnings.length,
       };
     })
     .sort((left, right) => {
@@ -224,57 +223,19 @@ export async function getPublicationControls(db) {
 }
 
 export async function getPendingPremiumPayments(db) {
-  try {
-    const result = await db
-      .prepare(
-        `SELECT
-          c.id,
-          c.order_id,
-          c.franchise_id,
-          c.user_id,
-          c.payer_name,
-          c.payer_bank,
-          c.submitted_amount,
-          c.submitted_paid_at,
-          c.proof_asset_id,
-          c.notes,
-          c.created_at,
-          o.payable_amount,
-          o.unique_code,
-          o.expires_at,
-          f.brand_name,
-          f.logo_url,
-          f.cover_url,
-          f.short_desc,
-          f.full_desc,
-          f.phone,
-          f.total_investment_idr,
-          f.min_investment_idr,
-          f.proposal_url,
-          fp.whatsapp,
-          fp.email_contact,
-          a.public_url AS proof_url,
-          a.mime_type AS proof_mime_type,
-          u.primary_email,
-          u.display_name
-         FROM premium_payment_confirmations c
-         JOIN premium_orders o ON o.id = c.order_id
-         JOIN franchises f ON f.id = c.franchise_id
-         LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
-         LEFT JOIN franchise_assets a ON a.id = c.proof_asset_id
-         LEFT JOIN users u ON u.id = c.user_id
-         WHERE c.review_status = 'pending'
-         ORDER BY c.created_at ASC
-         LIMIT 50`,
-      )
-      .all();
-    return (result.results || []).map((row) => ({
-      ...row,
-      readiness: premiumReadinessForListing(row),
-    }));
-  } catch (_error) {
-    return [];
-  }
+  const result = await db
+    .prepare(
+      `SELECT c.id, c.order_id, c.franchise_id, c.review_status, c.created_at, c.updated_at, c.submitted_paid_at,
+        o.expires_at, o.status AS order_status, o.updated_at AS order_updated_at, f.brand_name
+      FROM premium_payment_confirmations c
+      JOIN premium_orders o ON o.id = c.order_id
+      JOIN franchises f ON f.id = c.franchise_id
+      WHERE c.review_status = 'pending'
+      ORDER BY c.created_at ASC
+      LIMIT 50`,
+    )
+    .all();
+  return (result.results || []).map((row) => summaryItem("payment", row, { confirmation_id: row.id, status: row.review_status }));
 }
 
 export async function getPremiumOperations(db) {
@@ -334,17 +295,6 @@ function reviewAgeMinutes(oldestAt) {
   return Math.max(0, Math.floor((Date.now() - ms) / 60000));
 }
 
-const BRAND_REVIEW_COLUMNS = `r.id, r.franchise_id, r.applicant_user_id, r.status, r.review_notes,
-  r.created_at AS review_created_at, r.updated_at AS review_updated_at,
-  r.reviewed_by_user_id, r.reviewed_at,
-  r.trademark_notice, r.trademark_notice_set_by, r.trademark_notice_set_at,
-  f.brand_name, f.category, f.slug, f.status AS franchise_status, f.owner_user_id,
-  f.source_sheet, f.verification_tier,
-  p.id AS publication_id, p.site_id AS publication_site_id, p.slug AS publication_slug, p.publication_status,
-  fp.id AS profile_id, fp.company_name, fp.legal_name, fp.pic_name, fp.nib_number, fp.haki_status, fp.haki_number,
-  fp.email_contact, fp.whatsapp, fp.website_url, fp.instagram_url, fp.facebook_url, fp.tiktok_url, fp.youtube_url, fp.linkedin_url,
-  u.primary_email AS applicant_email, u.display_name AS applicant_name, u.status AS applicant_status`;
-
 export async function getPendingBrandSubmissions(db, options = {}) {
   const cursor = parseReviewCursor(options.cursor);
   const exceptionCursor = parseReviewCursor(options.exceptionCursor);
@@ -352,9 +302,7 @@ export async function getPendingBrandSubmissions(db, options = {}) {
   const pendingParams = [SITE_ID];
   const cursorSql = cursorFilter("r", cursor, pendingParams);
   const pendingSql = `
-    SELECT ${BRAND_REVIEW_COLUMNS},
-           EXISTS (SELECT 1 FROM listing_declarations ld WHERE ld.franchise_id = f.id AND ld.site_id = 'site_franchisee_id' AND ld.authority = 1 AND ld.truth = 1) AS has_declaration,
-           EXISTS (SELECT 1 FROM legacy_declaration_holds lh WHERE lh.franchise_id = f.id AND lh.site_id = 'site_franchisee_id') AS legacy_held
+    SELECT ${BRAND_SUMMARY_COLUMNS}, ${BRAND_FLAG_COLUMNS}
     FROM franchise_submission_reviews r
     JOIN franchises f ON f.id = r.franchise_id
     LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
@@ -368,9 +316,7 @@ export async function getPendingBrandSubmissions(db, options = {}) {
   const pendingResult = await db.prepare(pendingSql).bind(...pendingParams).all();
   const fetchedPending = pendingResult.results || [];
   const hasMore = fetchedPending.length > pageSize;
-  const pendingRows = fetchedPending.slice(0, pageSize).map((row) => ({
-    ...row,
-    version: brandReviewVersion(row),
+  const pendingRows = fetchedPending.slice(0, pageSize).map((row) => summaryItem("brand", row, {
     age_minutes: reviewAgeMinutes(row.review_created_at),
     cursor: encodeReviewCursor(row.review_created_at, row.id),
   }));
@@ -386,7 +332,7 @@ export async function getPendingBrandSubmissions(db, options = {}) {
     .first();
   const historyResult = await db
     .prepare(
-      `SELECT ${BRAND_REVIEW_COLUMNS}
+      `SELECT ${BRAND_SUMMARY_COLUMNS}, ${BRAND_FLAG_COLUMNS}
        FROM franchise_submission_reviews r
        JOIN franchises f ON f.id = r.franchise_id
        LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
@@ -399,10 +345,10 @@ export async function getPendingBrandSubmissions(db, options = {}) {
     .bind(SITE_ID, SITE_ID)
     .all();
   const activePkgIdSql = activePackageIdSubquerySql("f", "pkg2");
+  // Only what classification reads: the applicant's account name and email play no part in it.
   const candidateColumns = `r.id,
     ${PENDING_PROJECTION_COLUMNS_SQL},
-    CASE WHEN fp.user_id = r.applicant_user_id THEN fp.legal_name ELSE NULL END AS legal_name,
-    u.primary_email AS applicant_email, u.display_name AS applicant_name, u.status AS applicant_status`;
+    CASE WHEN fp.user_id = r.applicant_user_id THEN fp.legal_name ELSE NULL END AS legal_name`;
 
   // Walk home pending and unresolved legacy hold candidates in ordered chunks,
   // deduplicate by review ID, and run the exact same structural checks and
@@ -466,8 +412,15 @@ export async function getPendingBrandSubmissions(db, options = {}) {
                 : source === "hold" && row.review_status !== "pending"
                   ? "Pengajuan lama sudah diputuskan tanpa pernyataan"
                   : "Data pengajuan perlu diperiksa pengelola";
+    // The full projection is read only to classify the row. None of its values leave this function.
     return {
-      ...row,
+      id: row.id,
+      review_id: row.id,
+      kind: "brand",
+      franchise_id: row.franchise_id,
+      brand_name: row.brand_name,
+      title: row.brand_name || "",
+      review_created_at: row.review_created_at,
       status: row.review_status,
       exception_source: source,
       missing_fields: missingFields,
@@ -517,7 +470,6 @@ export async function getPendingBrandSubmissions(db, options = {}) {
          LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
          LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
          LEFT JOIN franchise_packages pkg ON pkg.id = (${activePkgIdSql})
-         LEFT JOIN users u ON u.id = r.applicant_user_id
          WHERE f.source_site_id = ? AND r.status = 'pending'${whereCursor}
          ORDER BY r.created_at ASC, r.id ASC
          LIMIT ?`,
@@ -541,7 +493,6 @@ export async function getPendingBrandSubmissions(db, options = {}) {
          LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = lh.site_id
          LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
          LEFT JOIN franchise_packages pkg ON pkg.id = (${activePkgIdSql})
-         LEFT JOIN users u ON u.id = r.applicant_user_id
          WHERE lh.site_id = ?
            AND NOT EXISTS (
              SELECT 1 FROM listing_declarations ld
@@ -605,7 +556,7 @@ export async function getPendingBrandSubmissions(db, options = {}) {
       oldest_age_minutes: reviewAgeMinutes(summary?.oldest_pending_at),
     },
     pending: pendingRows,
-    history: historyResult.results || [],
+    history: (historyResult.results || []).map((row) => summaryItem("brand", row)),
     next_cursor: nextCursor,
     exceptions: { count: exceptionTotal, items: exceptions, next_cursor: nextExceptionCursor },
   };
@@ -618,8 +569,8 @@ export async function getListingReports(db, options = {}) {
   const params = [SITE_ID];
   const cursorSql = cursorFilter("r", cursor, params);
   const pendingSql = `
-    SELECT r.id, r.site_id, r.franchise_id, r.publication_id, r.reason, r.detail, r.created_at, r.handled_at,
-           f.brand_name, p.slug, p.publication_status,
+    SELECT r.id, r.site_id, r.franchise_id, r.publication_id, r.created_at, r.handled_at,
+           f.brand_name, p.publication_status,
            EXISTS (SELECT 1 FROM listing_moderation_holds mh WHERE mh.publication_id = r.publication_id AND mh.site_id = r.site_id AND mh.cleared_at IS NULL) AS held
     FROM listing_reports r
     JOIN franchises f ON f.id = r.franchise_id
@@ -631,9 +582,8 @@ export async function getListingReports(db, options = {}) {
   const pendingResult = await db.prepare(pendingSql).bind(...params).all();
   const fetched = pendingResult.results || [];
   const hasMore = fetched.length > pageSize;
-  const rows = fetched.slice(0, pageSize).map((row) => ({
-    ...row,
-    version: `${row.created_at}|${row.id}`,
+  const rows = fetched.slice(0, pageSize).map((row) => summaryItem("report", row, {
+    status: row.held ? "held" : "open",
     cursor: encodeReviewCursor(row.created_at, row.id),
   }));
   const nextCursor = hasMore && rows.length ? rows[rows.length - 1].cursor : null;
@@ -646,8 +596,9 @@ export async function getListingReports(db, options = {}) {
     .first();
   const handledResult = await db
     .prepare(
-      `SELECT r.id, r.site_id, r.franchise_id, r.publication_id, r.reason, r.created_at, r.handled_at,
-              f.brand_name, p.slug, p.publication_status
+      `SELECT r.id, r.site_id, r.franchise_id, r.publication_id, r.created_at, r.handled_at,
+              f.brand_name, p.publication_status,
+              EXISTS (SELECT 1 FROM listing_moderation_holds mh WHERE mh.publication_id = r.publication_id AND mh.site_id = r.site_id AND mh.cleared_at IS NULL) AS held
        FROM listing_reports r
        JOIN franchises f ON f.id = r.franchise_id
        JOIN franchise_site_publications p ON p.id = r.publication_id AND p.site_id = r.site_id
@@ -666,8 +617,7 @@ export async function getListingReports(db, options = {}) {
   holdParams.push(pageSize + 1);
   const holdResult = await db
     .prepare(
-      `SELECT mh.publication_id, mh.site_id, mh.franchise_id, mh.report_id, mh.reason, mh.created_at, mh.created_by,
-              mh.operation_token,
+      `SELECT mh.publication_id, mh.site_id, mh.franchise_id, mh.report_id, mh.created_at,
               f.brand_name, p.slug, p.publication_status,
               sr.id AS removal_request_id,
               sr.status AS removal_status,
@@ -696,11 +646,12 @@ export async function getListingReports(db, options = {}) {
     return true;
   });
   const hasMoreHolds = fetchedHolds.length > pageSize;
-  const holdRows = fetchedHolds.slice(0, pageSize).map((row) => {
+  const holdRows = fetchedHolds.slice(0, pageSize).map((fetchedRow) => {
+    const { removal_receipt_digest: _digest, ...row } = fetchedRow;
     const removed = row.removal_status === "deployed"
       && Boolean(row.removal_deployed_at)
-      && typeof row.removal_receipt_digest === "string"
-      && row.removal_receipt_digest.length > 0;
+      && typeof fetchedRow.removal_receipt_digest === "string"
+      && fetchedRow.removal_receipt_digest.length > 0;
     return {
       ...row,
       delivery_state: removed ? "removed" : "processing",
@@ -721,21 +672,12 @@ export async function getListingReports(db, options = {}) {
       hold_count: Number(holdSummary?.hold_count || 0),
     },
     pending: rows,
-    history: handledResult.results || [],
+    history: (handledResult.results || []).map((row) => summaryItem("report", row, { status: "handled" })),
     next_cursor: nextCursor,
     holds: holdRows,
     next_hold_cursor: nextHoldCursor,
   };
 }
-
-const CLAIM_REVIEW_COLUMNS = `fc.id, fc.franchise_id, fc.claimant_user_id, fc.franchisor_profile_id,
-  fc.status, fc.evidence_text, fc.review_notes, fc.created_at AS claim_created_at, fc.updated_at AS claim_updated_at,
-  fc.reviewed_by_user_id, fc.reviewed_at,
-  f.brand_name, f.status AS franchise_status, f.owner_user_id, f.source_sheet, f.verification_tier,
-  p.slug,
-  fp.company_name, fp.pic_name, fp.nib_number, fp.haki_status, fp.haki_number,
-  fp.email_contact, fp.whatsapp, fp.website_url,
-  u.primary_email AS claimant_email, u.display_name AS claimant_name, u.status AS claimant_status`;
 
 export async function getPendingClaims(db, options = {}) {
   const cursor = parseReviewCursor(options.cursor);
@@ -743,7 +685,7 @@ export async function getPendingClaims(db, options = {}) {
   const pendingParams = [SITE_ID, SITE_ID];
   const cursorSql = cursorFilter("fc", cursor, pendingParams);
   const pendingSql = `
-    SELECT ${CLAIM_REVIEW_COLUMNS}
+    SELECT ${CLAIM_SUMMARY_COLUMNS}
     FROM franchise_claims fc
     JOIN franchises f ON f.id = fc.franchise_id
     LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
@@ -756,9 +698,7 @@ export async function getPendingClaims(db, options = {}) {
   const pendingResult = await db.prepare(pendingSql).bind(...pendingParams).all();
   const fetchedPending = pendingResult.results || [];
   const hasMore = fetchedPending.length > pageSize;
-  const pendingRows = fetchedPending.slice(0, pageSize).map((row) => ({
-    ...row,
-    version: claimReviewVersion(row),
+  const pendingRows = fetchedPending.slice(0, pageSize).map((row) => summaryItem("claim", row, {
     age_minutes: reviewAgeMinutes(row.claim_created_at),
     cursor: encodeReviewCursor(row.claim_created_at, row.id),
   }));
@@ -772,7 +712,7 @@ export async function getPendingClaims(db, options = {}) {
     .first();
   const historyResult = await db
     .prepare(
-      `SELECT ${CLAIM_REVIEW_COLUMNS}
+      `SELECT ${CLAIM_SUMMARY_COLUMNS}
        FROM franchise_claims fc
        JOIN franchises f ON f.id = fc.franchise_id
        LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
@@ -791,33 +731,105 @@ export async function getPendingClaims(db, options = {}) {
       oldest_age_minutes: reviewAgeMinutes(summary?.oldest_pending_at),
     },
     pending: pendingRows,
-    history: historyResult.results || [],
+    history: (historyResult.results || []).map((row) => summaryItem("claim", row)),
     next_cursor: nextCursor,
   };
 }
 
-export async function getEditableListings(db) {
-  const result = await db
-    .prepare(
-      `SELECT
-        f.*,
-        p.slug,
-        p.publication_status
+const EDITABLE_LISTING_COLUMN_SQL = Object.freeze({
+  brand_name: "brand_name",
+  category: "category",
+  subcategory: "subcategory",
+  label: "label",
+  status: "status",
+  verification_tier: "verification_tier",
+  year_established: "year_established",
+  city_origin: "city_origin",
+  brand_country: "brand_country",
+  outlet_type: "outlet_type",
+  target_market: "target_market",
+  location_requirement: "location_requirement",
+  min_area_sqm: "min_area_sqm",
+  min_staff_count: "min_staff_count",
+  setup_duration_days: "setup_duration_days",
+  rent_cost_text: "rent_cost_text",
+  contract_duration_months: "contract_duration_months",
+  fee_license_idr: "fee_license_idr",
+  fee_capex_idr: "fee_capex_idr",
+  fee_construction_idr: "fee_construction_idr",
+  working_capital_idr: "working_capital_idr",
+  additional_cost_notes: "additional_cost_notes",
+  total_investment_idr: "total_investment_idr",
+  min_investment_idr: "min_investment_idr",
+  max_investment_idr: "max_investment_idr",
+  estimated_bep_months: "estimated_bep_months",
+  estimated_bep_min_months: "estimated_bep_min_months",
+  estimated_bep_max_months: "estimated_bep_max_months",
+  omzet_monthly_idr: "omzet_monthly_idr",
+  omzet_monthly_min_idr: "omzet_monthly_min_idr",
+  omzet_monthly_max_idr: "omzet_monthly_max_idr",
+  hpp_percent: "hpp_percent",
+  net_profit_percent: "net_profit_percent",
+  net_profit_monthly_min_idr: "net_profit_monthly_min_idr",
+  net_profit_monthly_max_idr: "net_profit_monthly_max_idr",
+  royalty_percent: "royalty_percent",
+  royalty_basis: "royalty_basis",
+  royalty_period: "royalty_period",
+  short_desc: "short_desc",
+  full_desc: "full_desc",
+  support_system: "support_system",
+  phone: "phone",
+  office_address: "office_address",
+  outlets_location: "outlets_location",
+  logo_url: "logo_url",
+  cover_url: "cover_url",
+  gallery_urls: "gallery_urls",
+  video_url: "video_url",
+  proposal_url: "proposal_url",
+});
+
+// Fixed definition names mapped to their allowed SQL columns. Unknown names never
+// reach the query text; every selected value is read back under its definition name.
+const EDITABLE_LISTING_FIELDS = EDITABLE_LISTING_FIELD_DEFS.filter((field) =>
+  Object.prototype.hasOwnProperty.call(EDITABLE_LISTING_COLUMN_SQL, field.name));
+
+const EDITABLE_LISTING_SELECT_SQL = EDITABLE_LISTING_FIELDS
+  .map((field) => `f.${EDITABLE_LISTING_COLUMN_SQL[field.name]} AS ${field.name}`)
+  .join(", ");
+
+export async function getEditableListings(db, { staff = false } = {}) {
+  let sql;
+  const bindings = [SITE_ID];
+  if (staff) {
+    // Staff only see a public projection of published listings: no raw_payload, no owner IDs,
+    // no private snapshots and no review data. Listings are limited to the public predicate.
+    sql = `
+      SELECT f.id, ${EDITABLE_LISTING_SELECT_SQL}, f.slug, f.updated_at,
+             p.publication_status, p.slug AS publication_slug
+      FROM franchise_site_publications p
+      JOIN franchises f ON f.id = p.franchise_id
+      WHERE p.site_id = ? AND ${PUBLIC_LISTING_PREDICATE}
+      ORDER BY f.updated_at DESC, f.brand_name ASC
+      LIMIT 250`;
+  } else {
+    sql = `
+      SELECT
+        f.id, ${EDITABLE_LISTING_SELECT_SQL}, f.slug, f.updated_at,
+        p.publication_status, p.slug AS publication_slug
       FROM franchise_site_publications p
       JOIN franchises f ON f.id = p.franchise_id
       WHERE p.site_id = ?
       ORDER BY f.updated_at DESC, f.brand_name ASC
-      LIMIT 250`,
-    )
-    .bind(SITE_ID)
-    .all();
+      LIMIT 250`;
+  }
+  const result = await db.prepare(sql).bind(...bindings).all();
   const rows = result.results || [];
   const locationsByFranchise = await getStructuredLocationsForListings(db, rows.map((row) => row.id));
-  return (result.results || []).map((row) => ({
+  return rows.map((row) => ({
     ...row,
     structured_locations: locationsByFranchise.get(row.id) || [],
     location_override_active: (locationsByFranchise.get(row.id) || []).some((item) => item.source_field === "owner_profile"),
-    public_url: `/peluang-usaha/${row.slug}`,
+    public_url: `/peluang-usaha/${row.publication_slug || row.slug}`,
   }));
 }
 
@@ -915,31 +927,19 @@ export async function getEditSuggestions(db, canReviewProfiles = false) {
           les.id,
           les.franchise_id,
           les.site_id,
-          les.suggested_by_user_id,
           les.status,
           les.field_name,
-          les.old_value,
-          les.suggested_value,
-          les.reason,
-          les.review_notes,
           les.created_at,
-          les.created_at AS suggestion_created_at,
-          les.updated_at AS suggestion_updated_at,
+          les.updated_at,
           f.brand_name,
-          f.owner_user_id,
-          f.status AS franchise_status,
           f.updated_at AS franchise_updated_at,
           p.slug,
           p.publication_status,
-          fp.id AS profile_id,
-          fp.updated_at AS profile_updated_at,
-          u.display_name AS suggested_by_name,
-          u.primary_email AS suggested_by_email
+          fp.updated_at AS profile_updated_at
          FROM listing_edit_suggestions les
          JOIN franchises f ON f.id = les.franchise_id
          LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = les.site_id
          LEFT JOIN franchisor_profiles fp ON fp.id = f.franchisor_profile_id
-         LEFT JOIN users u ON u.id = les.suggested_by_user_id
          WHERE les.site_id = ? AND les.status = 'pending'
           AND (les.field_name <> 'franchisor_profile' OR ? = 1)
          ORDER BY les.created_at DESC
@@ -949,21 +949,16 @@ export async function getEditSuggestions(db, canReviewProfiles = false) {
       .all(),
   ]);
 
-  const pendingRows = (pending.results || []).map((row) => ({
-    ...row,
-    version: editReviewVersion(row),
-    old_value: parseJson(row.old_value, {}),
-    suggested_value: parseJson(row.suggested_value, {}),
-    public_url: row.slug ? `/peluang-usaha/${row.slug}` : "",
-  }));
-
   return {
     summary: normalizeGroupedCounts(summary.results || [], "status"),
-    pending: await attachDocumentSuggestionEvidence(db, pendingRows),
+    pending: (pending.results || []).map((row) => summaryItem("edit", row, {
+      public_url: row.slug ? `/peluang-usaha/${row.slug}` : "",
+    })),
   };
 }
 
-export async function getLeadSummary(db) {
+export async function getLeadSummary(db, options = {}) {
+  const staff = Boolean(options.staff);
   const [statusRows, recentRows] = await Promise.all([
     db
       .prepare(
@@ -974,29 +969,31 @@ export async function getLeadSummary(db) {
       )
       .bind(SITE_ID)
       .all(),
-    db
-      .prepare(
-        `SELECT
-          fl.id,
-          fl.status,
-          fl.name,
-          fl.email,
-          fl.whatsapp,
-          fl.created_at,
-          f.brand_name
-         FROM franchise_leads fl
-         LEFT JOIN franchises f ON f.id = fl.franchise_id
-         WHERE fl.source_site_id = ?
-         ORDER BY fl.created_at DESC
-         LIMIT 10`,
-      )
-      .bind(SITE_ID)
-      .all(),
+    staff
+      ? { results: [] }
+      : db
+          .prepare(
+            `SELECT
+              fl.id,
+              fl.status,
+              fl.name,
+              fl.email,
+              fl.whatsapp,
+              fl.created_at,
+              f.brand_name
+             FROM franchise_leads fl
+             LEFT JOIN franchises f ON f.id = fl.franchise_id
+             WHERE fl.source_site_id = ?
+             ORDER BY fl.created_at DESC
+             LIMIT 10`,
+          )
+          .bind(SITE_ID)
+          .all(),
   ]);
 
   return {
     by_status: normalizeGroupedCounts(statusRows.results || [], "status"),
-    recent: recentRows.results || [],
+    recent: staff ? [] : (recentRows.results || []),
   };
 }
 
@@ -1122,15 +1119,20 @@ function getTrafficGuardrails(env = {}) {
   };
 }
 
-export async function getListingSnapshot(db, franchiseId) {
+export async function getListingSnapshot(db, franchiseId, { publicOnly = false } = {}) {
   return db
     .prepare(
       `SELECT
-        f.*,
-        p.slug AS public_slug
+        f.id,
+        ${EDITABLE_LISTING_SELECT_SQL},
+        f.owner_user_id,
+        f.slug,
+        f.updated_at,
+        p.slug AS public_slug,
+        p.publication_status
        FROM franchises f
        LEFT JOIN franchise_site_publications p ON p.franchise_id = f.id AND p.site_id = ?
-       WHERE f.id = ?
+       WHERE f.id = ?${publicOnly ? ` AND ${PUBLIC_LISTING_PREDICATE}` : ""}
        LIMIT 1`,
     )
     .bind(SITE_ID, franchiseId)

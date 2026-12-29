@@ -4,7 +4,8 @@
     "https://cdn.jsdelivr.net/npm/@clerk/clerk-js@6.17.0/dist/clerk.browser.js",
     "https://unpkg.com/@clerk/clerk-js@6.17.0/dist/clerk.browser.js",
   ];
-  const PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsuZnJhbmNoaXNlZS5pZCQ";
+  // Comes from the Cloudflare Pages variable of the same name (served by /auth-config).
+  const PUBLIC_CLERK_PUBLISHABLE_KEY = "";
   const PENDING_ROLE_KEY = "franchise_auth_pending_role";
   const PENDING_NEXT_KEY = "franchise_auth_pending_next";
   const SSO_CALLBACK_PATH = "/sso-callback/";

@@ -14,3 +14,8 @@ migrations_dir = "migrations"
 [[r2_buckets]]
 binding = "FRANCHISE_ASSETS"
 bucket_name = "franchise-assets"
+
+# Payment receipts and other private files. No public address.
+[[r2_buckets]]
+binding = "FRANCHISE_ASSETS_PRIVATE"
+bucket_name = "franchise-assets-private"

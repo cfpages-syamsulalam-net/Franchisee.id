@@ -345,6 +345,12 @@
         return;
       }
 
+      const downloadReceipt = event.target.closest("[data-download-receipt]");
+      if (downloadReceipt) {
+        await downloadPremiumReceipt(downloadReceipt.getAttribute("data-download-receipt"), downloadReceipt);
+        return;
+      }
+
       const createPremium = event.target.closest("[data-create-premium-order]");
       if (createPremium) {
         await createPremiumOrder(createPremium.getAttribute("data-create-premium-order"));
@@ -1728,6 +1734,57 @@
     }
   }
 
+  function receiptDownloadName(headerValue, confirmationId) {
+    const match = /filename="([^"]+)"/i.exec(headerValue || "");
+    if (match && match[1]) return match[1].replace(/[^A-Za-z0-9._-]/g, "_");
+    return "bukti-transfer-" + String(confirmationId || "receipt").replace(/[^A-Za-z0-9_-]/g, "_") + ".bin";
+  }
+
+  // Identifies the active sign-in, or "" when there is none.
+  function signInKey() {
+    const clerk = Auth.clerk;
+    const session = clerk && clerk.session;
+    return session && session.status === "active" && clerk.user ? clerk.user.id + "|" + session.id : "";
+  }
+
+  async function downloadPremiumReceipt(confirmationId, trigger) {
+    if (!confirmationId) return;
+    // The receipt is only handed to the sign-in that asked for it: checked after every await.
+    const owner = signInKey();
+    const stillSignedIn = () => Boolean(owner) && signInKey() === owner;
+    if (trigger) trigger.disabled = true;
+    let objectUrl = "";
+    try {
+      if (!owner) throw new Error("Sesi login tidak aktif. Masuk lagi untuk mengunduh bukti.");
+      const headers = await Auth.getAuthHeaders();
+      if (!stillSignedIn()) return;
+      const response = await fetch("/premium-receipt-upload?confirmation_id=" + encodeURIComponent(confirmationId), { headers, cache: "no-store" });
+      if (!stillSignedIn()) return;
+      if (!response.ok) {
+        let message = "Bukti transfer belum bisa diunduh.";
+        try { const payload = await response.json(); if (payload && payload.message) message = payload.message; } catch (_error) {}
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      if (!stillSignedIn()) return;
+      objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = receiptDownloadName(response.headers && response.headers.get ? response.headers.get("Content-Disposition") : "", confirmationId);
+      anchor.rel = "noopener";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    } catch (error) {
+      if (owner && !stillSignedIn()) return;
+      state.premiumMessage = { type: "error", text: error.message || "Bukti transfer belum bisa diunduh." };
+      render();
+    } finally {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (trigger && trigger.isConnected) trigger.disabled = false;
+    }
+  }
+
   async function submitPremiumConfirmation(form) {
     const message = form.querySelector("[data-profile-message]");
     const formData = new FormData(form);
@@ -1752,7 +1809,13 @@
         });
         const uploadPayload = await readProfileJson(uploadResponse, "Bukti transfer belum bisa diunggah.");
         if (!uploadPayload.success) throw new Error(uploadPayload.message || "Bukti transfer belum bisa diunggah.");
-        body.proof_asset_id = uploadPayload.asset && uploadPayload.asset.id;
+        const uploadedAsset = uploadPayload.asset || {};
+        const uploadedId = typeof uploadedAsset.id === "string" ? uploadedAsset.id.trim() : "";
+        if (!uploadedId) throw new Error("Bukti transfer belum bisa diunggah.");
+        if (uploadedAsset.order_id && String(uploadedAsset.order_id) !== String(body.order_id || "")) {
+          throw new Error("Bukti transfer tidak cocok dengan tagihan ini.");
+        }
+        body.proof_asset_id = uploadedId;
       }
       setMessage(message, "Mengirim konfirmasi...", "");
       const response = await fetch("/profile-data", {

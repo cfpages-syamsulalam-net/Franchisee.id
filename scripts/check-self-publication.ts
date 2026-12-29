@@ -22,6 +22,7 @@ const { queueOwnerReview, reviewedProfileStatements } = req("../functions/_profi
   queueOwnerReview: (db: unknown, actor: unknown, franchiseId: string, changes: Record<string, unknown>, previous: Record<string, unknown>, fieldName: string) => Promise<Record<string, any>>;
   reviewedProfileStatements: (db: unknown, suggestion: Record<string, any>, selected: Record<string, unknown>, reviewerId: string, guard?: Record<string, any> | null) => Promise<unknown[] | { conflict: true } | null>;
 };
+const { erasureInputs } = req("./_review-fixture.ts") as { erasureInputs: (db: unknown, userId: string, salt: string) => Promise<Record<string, unknown>> };
 const { eraseAccount, findErasureBrands } = req("../functions/_account-erasure.js") as {
   eraseAccount: (db: unknown, userId: string, options?: Record<string, unknown>) => Promise<Record<string, any>>;
   findErasureBrands: (db: unknown, userId: string) => Promise<{ proven: string[]; ambiguous: string[] }>;
@@ -916,7 +917,8 @@ async function main() {
     const proven = await findErasureBrands(db as never, "applicant-1");
     assert(proven.proven.includes(franchiseId), "self-published brand is recognised for erasure");
     assert(proven.proven.includes(second.body.franchise_id as string));
-    const erasure = await eraseAccount(db as never, "applicant-1", {});
+    const erasure = await eraseAccount(db as never, "applicant-1", await erasureInputs(db, "applicant-1", "dummy-salt"));
+    assert.equal(erasure.state, "committed", JSON.stringify(erasure));
     assert(erasure.brandsRemoved.includes(franchiseId));
     assert.equal(sqlite.prepare("SELECT status FROM franchises WHERE id = ?").get(franchiseId).status, "archived");
     assert.equal(sqlite.prepare("SELECT publication_status FROM franchise_site_publications WHERE franchise_id = ? AND site_id = 'site_franchisee_id'").get(franchiseId).publication_status, "hidden");
@@ -941,7 +943,7 @@ async function main() {
         const actorC = seedR5User("r5-acct-c", ["franchisor"]);
         const actorD = seedR5User("r5-acct-d", ["franchisor"]);
         const actorE = seedR5User("r5-acct-e", ["franchisor"]);
-        const actorAdmin = seedR5User("r5-admin", ["admin"]);
+        const actorAdmin = { ...seedR5User("r5-admin", ["admin"]), roles: [{ role: "admin", scope_type: "network", scope_id: "network" }] };
         const postSubmit = async (actor: Record<string, any>, body: Record<string, unknown>, headers: Record<string, string> = {}) => {
           activeFakeSubmitActor = actor;
           try {

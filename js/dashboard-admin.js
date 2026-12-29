@@ -23,8 +23,13 @@
   var ocrClient = window.FranchiseDashboardOcr;
   var DASHBOARD_CACHE_KEY = "franchise_dashboard_state_v1";
   var DASHBOARD_CACHE_TTL_MS = 90 * 1000;
-  var dashboardState = null;
-  var currentUserIsAdmin = false;
+var dashboardState = null;
+var currentUserIsAdmin = false;
+var dashboardGeneration = 0;
+// The sign-in whose data is on screen. Nothing is merged, rendered or downloaded for any other.
+var dashboardOwner = null;
+  var DASHBOARD_READ_TIMEOUT_MS = 15000;
+  var PROOF_ACTIONS = ["withdraw_brand_proof", "suspend_brand_proof_policy"];
   var dashboardUtils = window.FranchiseDashboardUtils;
   var escapeHtml = dashboardUtils.escapeHtml;
   var DASHBOARD_DEEP_LINK_TABS = {
@@ -58,6 +63,8 @@
     isAdmin: function () { return currentUserIsAdmin; },
     postDashboardAction: postDashboardAction,
     reloadDashboard: reloadDashboard,
+    loadDetail: loadDetail,
+    captureSignIn: captureSignIn,
     setStatus: setStatus
   });
   var premiumOperations = window.FranchiseDashboardPremium.createOperations({
@@ -69,6 +76,8 @@
     paymentMethodForm: paymentMethodForm,
     premiumSettingsForm: premiumSettingsForm,
     isAdmin: function () { return currentUserIsAdmin; },
+    loadDetail: loadDetail,
+    captureSignIn: captureSignIn,
     postDashboardAction: postDashboardAction,
     reloadDashboard: reloadDashboard,
     setStatus: setStatus
@@ -82,6 +91,7 @@
     listingReportCount: document.querySelector("[data-listing-report-count]"),
     listingHoldRows: document.querySelector("[data-listing-hold-rows]"),
     listingHoldCount: document.querySelector("[data-listing-hold-count]"),
+    brandProofSection: document.querySelector("#dash-brand-proofs"),
     brandProofRows: document.querySelector("[data-brand-proof-rows]"),
     brandProofSearch: document.querySelector("[data-bp-search]"),
     brandProofStateFilter: document.querySelector("[data-bp-state-filter]"),
@@ -118,6 +128,8 @@
     loadMoreClaims: loadMoreClaims,
     loadMoreReports: loadMoreReports,
     loadMoreHolds: loadMoreHolds,
+    loadDetail: loadDetail,
+    captureSignIn: captureSignIn,
     setStatus: setStatus
   });
   var ocrOperations = ocrClient.createOperations({
@@ -267,38 +279,112 @@
     }, 0);
   }
 
+  function captureAuth() {
+    var clerk = window.FranchiseAuth && window.FranchiseAuth.clerk;
+    var session = clerk && clerk.session;
+    return {
+      generation: dashboardGeneration,
+      user: (clerk && clerk.user && clerk.user.id) || null,
+      session: (session && session.id) || null,
+      active: Boolean(session && session.status === "active")
+    };
+  }
+
+  function sameSignIn(ticket, other) {
+    return Boolean(ticket && other && ticket.active && other.active && ticket.user && ticket.session
+      && ticket.user === other.user && ticket.session === other.session);
+  }
+
+  function ticketCurrent(ticket) {
+    var now = captureAuth();
+    return ticket.generation === now.generation && sameSignIn(ticket, now);
+  }
+
+  // For panels that make their own request: returns a check to run again after every await.
+  function captureSignIn() {
+    var ticket = captureAuth();
+    var rendered = sameSignIn(ticket, dashboardOwner);
+    if (!rendered) endDashboardSession("Sesi login berubah. Data dashboard ditutup.");
+    return function () {
+      if (rendered && ticketCurrent(ticket)) return true;
+      discardStale(ticket);
+      return false;
+    };
+  }
+
+  // A late answer for an older load is dropped. If the sign-in itself changed, what is on screen goes too.
+  function discardStale(ticket) {
+    if (ticket.generation === dashboardGeneration && !sameSignIn(ticket, captureAuth())) {
+      endDashboardSession("Sesi login berubah. Data dashboard ditutup.");
+    }
+    return null;
+  }
+
+  function endDashboardSession(message) {
+    var hadData = dashboardState !== null;
+    clearDashboardCache();
+    invalidateDashboardState();
+    showLoginPanel(message, true);
+    // The panels were emptied with their data; a fresh page rebuilds them for whoever is signed in now.
+    if (hadData && window.location && typeof window.location.reload === "function") window.location.reload();
+  }
+
+  function watchSignIn() {
+    var clerk = window.FranchiseAuth && window.FranchiseAuth.clerk;
+    if (!clerk || typeof clerk.addListener !== "function") return;
+    clerk.addListener(function () {
+      if (dashboardState && !sameSignIn(dashboardOwner, captureAuth())) {
+        endDashboardSession("Sesi login berubah. Data dashboard ditutup.");
+      }
+    });
+  }
+
   async function boot() {
+    var ticket = null;
     try {
       if (!window.FranchiseAuth) throw new Error("Auth runtime belum tersedia.");
       showLoadingPanel("Memeriksa sesi admin/staff...");
+      clearDashboardCache();
       renderAuthDebug("boot:start");
       await window.FranchiseAuth.init();
       window.FranchiseDashboardAccount.setSession(Boolean(window.FranchiseAuth.clerk?.session));
       renderAuthDebug("boot:after_init");
+      // Capture session, user and generation before anything is awaited for this load.
+      dashboardGeneration += 1;
+      ticket = captureAuth();
       // Cached roles cannot authorize access during a database outage.
       var headers = await window.FranchiseAuth.getAuthHeaders({ skipPendingRoleSync: true });
       renderAuthDebug("boot:after_headers", { hasAuthorization: Boolean(headers.Authorization) });
       if (!headers.Authorization) {
         clearDashboardCache();
+        invalidateDashboardState();
         showLoginPanel(window.FranchiseAuth.clerk?.session ? "Sesi login tidak dapat dipakai. Gunakan Ganti akun di atas untuk masuk lagi." : "Login dengan akun admin/staff untuk membuka dashboard.", false);
         return;
       }
+      if (!ticketCurrent(ticket)) return discardStale(ticket);
 
       var response = await fetch("/dashboard-data", { headers: headers, cache: "no-store" });
       renderAuthDebug("dashboard_data:response", { status: response.status, ok: response.ok });
+      if (!ticketCurrent(ticket)) return discardStale(ticket);
+
       if (response.status === 401) {
         clearDashboardCache();
+        invalidateDashboardState();
         showLoginPanel("Sesi login kedaluwarsa. Gunakan Ganti akun di atas untuk masuk lagi.", true);
         return;
       }
       var data = await readDashboardJson(response, "Dashboard gagal dimuat.");
+      if (!ticketCurrent(ticket)) return discardStale(ticket);
       if (!response.ok || !data.success) throw dashboardLoadError(response, data, "Dashboard gagal dimuat.");
-      renderDashboard(data);
-      writeDashboardCache(data);
+
+      dashboardOwner = ticket;
+      renderDashboard(data, { generation: ticket.generation });
+      watchSignIn();
     } catch (error) {
+      // A failure that belongs to an earlier sign-in says nothing about the current one.
+      if (ticket && !ticketCurrent(ticket)) return discardStale(ticket);
       clearDashboardCache();
-      dashboardState = null;
-      currentUserIsAdmin = false;
+      invalidateDashboardState();
       if (mainEl) mainEl.setAttribute("data-dashboard-protected", "locked");
       if (window.FranchiseAuth?.clerk?.session) {
         window.FranchiseDashboardAccount.setSession(true);
@@ -321,7 +407,10 @@
 
   function renderDashboard(data, options) {
     options = options || {};
+    // Discard late results if a newer load is in progress.
+    if (options.generation !== undefined && options.generation !== dashboardGeneration) return;
     dashboardState = data;
+    dashboardState.review_details = {};
     currentUserIsAdmin = (data.user.roles || []).indexOf("admin") >= 0;
     if (mainEl) mainEl.setAttribute("data-dashboard-protected", "ready");
     if (loadingEl) loadingEl.hidden = true;
@@ -341,7 +430,7 @@
     try { dashboardOperations.render(data); } catch (error) { setStatus((error && error.message) || "Panel operasional gagal dimuat.", true); }
     try { reviewOperations.render(data); } catch (error) { setStatus((error && error.message) || "Panel review gagal dimuat.", true); }
     if (data.review_error) setStatus("Sebagian data review belum bisa dimuat. Gunakan tombol muat ulang untuk mencoba lagi.", true);
-    try { premiumOperations.render(data.premium_operations || {}); } catch (_error) { /* independent optional tab */ }
+    try { premiumOperations.render(data.premium_operations || {}, data.review_details); } catch (_error) { /* independent optional tab */ }
     try { ocrOperations.render(data.ocr_providers || {}, data.ocr_jobs || {}, data.ocr_schedulers || {}); } catch (_error) { /* independent optional tab */ }
     if (window.FranchiseTooltip && typeof window.FranchiseTooltip.refresh === "function") {
       window.FranchiseTooltip.refresh();
@@ -350,13 +439,76 @@
     consumeGoogleContactsCallbackStatus();
   }
 
+  // One path for every read: the sign-in on screen must be the one that asked, before and after every await.
+  async function dashboardRead(url, fallbackMessage) {
+    var ticket = captureAuth();
+    if (!sameSignIn(ticket, dashboardOwner)) {
+      endDashboardSession("Sesi login berubah. Data dashboard ditutup.");
+      return null;
+    }
+    // One time limit over sign-in headers, request and body. After it ends nothing from this read is used.
+    var controller = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = null;
+    var expiry = new Promise(function (_resolve, reject) {
+      timer = window.setTimeout(function () {
+        if (controller) controller.abort();
+        reject(new Error("Dashboard tidak merespons. Coba lagi."));
+      }, DASHBOARD_READ_TIMEOUT_MS);
+    });
+    function within(step) { return Promise.race([step, expiry]); }
+    try {
+      var headers = await within(window.FranchiseAuth.getAuthHeaders());
+      if (!ticketCurrent(ticket)) return discardStale(ticket);
+      var response = await within(fetch(url, { headers: headers, cache: "no-store", signal: controller ? controller.signal : undefined }));
+      if (!ticketCurrent(ticket)) return discardStale(ticket);
+      var data = await within(readDashboardJson(response, fallbackMessage));
+      if (!ticketCurrent(ticket)) return discardStale(ticket);
+      if (response.status === 401 || response.status === 403) {
+        endDashboardSession(dashboardErrorMessage(response, data, fallbackMessage));
+        return null;
+      }
+      if (!response.ok || !data.success) throw dashboardLoadError(response, data, fallbackMessage);
+      return data;
+    } catch (error) {
+      if (!ticketCurrent(ticket)) return discardStale(ticket);
+      throw error;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  function renderRecord(kind, id, version) {
+    if (kind === "payment") dashboardOperations.renderPayments(dashboardState);
+    else if (kind === "email") premiumOperations.renderEmails(dashboardState.premium_operations || {}, dashboardState.review_details, dashboardState.stale_details);
+    else reviewOperations.renderDetail(kind, id, version);
+  }
+
+  async function loadDetail(kind, id, version) {
+    var generation = dashboardGeneration;
+    try {
+      var data = await dashboardRead("/dashboard-data?detail_kind=" + encodeURIComponent(kind) + "&detail_id=" + encodeURIComponent(id) + "&detail_version=" + encodeURIComponent(version), "Detail gagal dimuat.");
+      if (!data || !dashboardState) return;
+      dashboardState.review_details[kind + ":" + id] = data.detail;
+      renderRecord(kind, id, version);
+    } catch (error) {
+      // A failure for another sign-in or an older page never gets here or changes nothing.
+      if (generation !== dashboardGeneration || !dashboardState) return;
+      // Gone or changed since it was listed: only that record is marked. A reload would drop everything typed.
+      if (error.dashboardStatus === 404 || error.dashboardStatus === 409) {
+        delete dashboardState.review_details[kind + ":" + id];
+        dashboardState.stale_details = dashboardState.stale_details || {};
+        dashboardState.stale_details[kind + ":" + id] = { version: String(version || ""), gone: error.dashboardStatus === 404 };
+        renderRecord(kind, id, version);
+      }
+      statusEl.textContent = error.message;
+      statusEl.classList.toggle("dash-error", true);
+    }
+  }
+
   async function loadMoreBrands(cursor) {
     if (!cursor) return;
-    var headers = await window.FranchiseAuth.getAuthHeaders();
-    var response = await fetch("/dashboard-data?brand_cursor=" + encodeURIComponent(cursor), { headers: headers, cache: "no-store" });
-    var data = await readDashboardJson(response, "Halaman review brand gagal dimuat.");
-    if (!response.ok || !data.success) throw dashboardLoadError(response, data, "Halaman review brand gagal dimuat.");
-    if (dashboardState) {
+    var data = await dashboardRead("/dashboard-data?brand_cursor=" + encodeURIComponent(cursor), "Halaman review brand gagal dimuat.");
+    if (data && dashboardState) {
       var current = dashboardState.pending_brand_submissions || {};
       var next = data.pending_brand_submissions || {};
       dashboardState.pending_brand_submissions = {
@@ -372,11 +524,8 @@
 
   async function loadMoreExceptions(cursor) {
     if (!cursor) return;
-    var headers = await window.FranchiseAuth.getAuthHeaders();
-    var response = await fetch("/dashboard-data?exception_cursor=" + encodeURIComponent(cursor), { headers: headers, cache: "no-store" });
-    var data = await readDashboardJson(response, "Halaman pengecualian gagal dimuat.");
-    if (!response.ok || !data.success) throw dashboardLoadError(response, data, "Halaman pengecualian gagal dimuat.");
-    if (dashboardState) {
+    var data = await dashboardRead("/dashboard-data?exception_cursor=" + encodeURIComponent(cursor), "Halaman pengecualian gagal dimuat.");
+    if (data && dashboardState) {
       var current = dashboardState.pending_brand_submissions || {};
       var currentEx = current.exceptions || { count: 0, items: [], next_cursor: null };
       var nextEx = (data.pending_brand_submissions && data.pending_brand_submissions.exceptions) || { count: currentEx.count || 0, items: [], next_cursor: null };
@@ -405,11 +554,8 @@
 
   async function loadMoreClaims(cursor) {
     if (!cursor) return;
-    var headers = await window.FranchiseAuth.getAuthHeaders();
-    var response = await fetch("/dashboard-data?claim_cursor=" + encodeURIComponent(cursor), { headers: headers, cache: "no-store" });
-    var data = await readDashboardJson(response, "Halaman review claim gagal dimuat.");
-    if (!response.ok || !data.success) throw dashboardLoadError(response, data, "Halaman review claim gagal dimuat.");
-    if (dashboardState) {
+    var data = await dashboardRead("/dashboard-data?claim_cursor=" + encodeURIComponent(cursor), "Halaman review claim gagal dimuat.");
+    if (data && dashboardState) {
       var current = dashboardState.pending_claims || {};
       var next = data.pending_claims || {};
       dashboardState.pending_claims = {
@@ -424,11 +570,8 @@
 
   async function loadMoreReports(cursor) {
     if (!cursor) return;
-    var headers = await window.FranchiseAuth.getAuthHeaders();
-    var response = await fetch("/dashboard-data?report_cursor=" + encodeURIComponent(cursor), { headers: headers, cache: "no-store" });
-    var data = await readDashboardJson(response, "Halaman laporan penawaran gagal dimuat.");
-    if (!response.ok || !data.success) throw dashboardLoadError(response, data, "Halaman laporan penawaran gagal dimuat.");
-    if (dashboardState) {
+    var data = await dashboardRead("/dashboard-data?report_cursor=" + encodeURIComponent(cursor), "Halaman laporan penawaran gagal dimuat.");
+    if (data && dashboardState) {
       var current = dashboardState.listing_reports || {};
       var next = data.listing_reports || {};
       dashboardState.listing_reports = Object.assign({}, current, {
@@ -445,11 +588,8 @@
 
   async function loadMoreHolds(cursor) {
     if (!cursor) return;
-    var headers = await window.FranchiseAuth.getAuthHeaders();
-    var response = await fetch("/dashboard-data?hold_cursor=" + encodeURIComponent(cursor), { headers: headers, cache: "no-store" });
-    var data = await readDashboardJson(response, "Halaman penahanan aktif gagal dimuat.");
-    if (!response.ok || !data.success) throw dashboardLoadError(response, data, "Halaman penahanan aktif gagal dimuat.");
-    if (dashboardState) {
+    var data = await dashboardRead("/dashboard-data?hold_cursor=" + encodeURIComponent(cursor), "Halaman penahanan aktif gagal dimuat.");
+    if (data && dashboardState) {
       var current = dashboardState.listing_reports || {};
       var next = data.listing_reports || {};
       dashboardState.listing_reports = Object.assign({}, current, {
@@ -465,22 +605,107 @@
   }
 
   async function reloadDashboard() {
-    var headers = await window.FranchiseAuth.getAuthHeaders();
-    var response = await fetch("/dashboard-data", { headers: headers, cache: "no-store" });
-    var data = await readDashboardJson(response, "Dashboard gagal dimuat ulang.");
-    if (!response.ok || !data.success) throw dashboardLoadError(response, data, "Dashboard gagal dimuat ulang.");
-    renderDashboard(data);
-    writeDashboardCache(data);
+    var dashboard = dashboardState;
+    var proofPage = dashboard && dashboard.brand_proofs;
+    dashboardGeneration += 1;
+    var ticket = captureAuth();
+    try {
+      var data = await dashboardRead("/dashboard-data", "Dashboard gagal dimuat ulang.");
+      if (data) renderDashboard(data, { generation: dashboardGeneration });
+    } catch (error) {
+      // Starting this reload dropped any proof list read still out. Having failed, it replaces nothing, so the view
+      // that was waiting for that read gets its retry back without depending on the dropped answer.
+      if (ticketCurrent(ticket) && dashboard !== null && dashboardState === dashboard && currentUserIsAdmin
+        && proofPage && proofPage.loading) reviewOperations.restoreProofRetry(dashboard, proofPage);
+      throw error;
+    }
   }
 
   async function postDashboardAction(payload) {
-    var headers = await window.FranchiseAuth.getAuthHeaders();
-    var response = await fetch("/dashboard-data", {
-      method: "POST",
-      headers: Object.assign({ "Content-Type": "application/json" }, headers),
-      body: JSON.stringify(payload)
-    });
-    var result = await readDashboardJson(response, "Aksi dashboard gagal.").catch(function () { return {}; });
+    var ticket = captureAuth();
+    var actionDashboard = dashboardState;
+    var isProofList = payload.action === "list_brand_proofs";
+    function requireSignIn() {
+      // A list read belongs to one dashboard. Once that is closed or replaced, its result is dropped before anything
+      // here can touch what is on screen now.
+      if (isProofList && dashboardState !== actionDashboard) throw new Error("Daftar bukti merek sudah tidak dipakai.");
+      if (sameSignIn(ticket, dashboardOwner) && sameSignIn(ticket, captureAuth())) return;
+      // A dashboard that has already closed keeps the message that closed it.
+      if (dashboardState !== null) endDashboardSession("Sesi login berubah. Data dashboard ditutup.");
+      throw new Error("Sesi login berubah. Muat ulang dashboard.");
+    }
+    requireSignIn();
+    // The proof list only reads, so it has the read limit over sign-in headers, request and body. Actions that change
+    // something are never cut off here, and nothing is sent again by itself.
+    var controller = null;
+    var timer = null;
+    var expiry = null;
+    var expired = null;
+    if (isProofList) {
+      controller = typeof AbortController === "function" ? new AbortController() : null;
+      expiry = new Promise(function (_resolve, reject) {
+        timer = window.setTimeout(function () {
+          expired = new Error("Dashboard tidak merespons. Coba lagi.");
+          // Reject before aborting, so this message wins over the abort error.
+          reject(expired);
+          if (controller) controller.abort();
+        }, DASHBOARD_READ_TIMEOUT_MS);
+      });
+    }
+    function within(step) { return expiry ? Promise.race([step, expiry]) : step; }
+    // The list route answers 401 and 403 only for access, so the status decides and the body is never waited for.
+    // Only the dashboard that sent the read is closed, whichever search or reload is under way.
+    function refuseProofList(status, message) {
+      var denied = new Error(message);
+      denied.dashboardStatus = status;
+      if (controller) controller.abort();
+      if (actionDashboard !== null && dashboardState === actionDashboard) endDashboardSession(message);
+      throw denied;
+    }
+    var response;
+    var bodyFinished = false;
+    var result;
+    try {
+      var headers = await within(window.FranchiseAuth.getAuthHeaders());
+      requireSignIn();
+      if (expired) throw expired;
+      response = await within(fetch("/dashboard-data", {
+        method: "POST",
+        headers: Object.assign({ "Content-Type": "application/json" }, headers),
+        body: JSON.stringify(payload),
+        signal: controller ? controller.signal : undefined
+      }));
+      if (isProofList && (response.status === 401 || response.status === 403)) {
+        // The sign-in is checked only for the dashboard still on screen; a replaced one's refusal changes nothing.
+        if (dashboardState === actionDashboard) requireSignIn();
+        refuseProofList(response.status, response.status === 401
+          ? "Sesi login kedaluwarsa. Gunakan Ganti akun di atas untuk masuk lagi."
+          : "Akses admin Anda sudah berubah. Data dashboard ditutup.");
+      }
+      requireSignIn();
+      result = await within(readDashboardJson(response, "Aksi dashboard gagal.").catch(function () { return {}; }));
+      bodyFinished = true;
+      requireSignIn();
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
+      // A list answer left unread would outlive the time limit just cleared, so its transfer is stopped here.
+      if (isProofList && response && !bodyFinished) {
+        if (controller) {
+          if (!controller.signal.aborted) controller.abort();
+        } else if (response.body && !response.body.locked && typeof response.body.cancel === "function") {
+          try { response.body.cancel().catch(function () {}); } catch (_) {}
+        }
+      }
+    }
+    if (response.status === 401 || result.error === "DASHBOARD_ACCESS_DENIED" || result.error === "ROLE_FORBIDDEN") {
+      endDashboardSession(dashboardErrorMessage(response, result, "Aksi dashboard gagal."));
+    }
+    // A refused proof action means the admin grant is gone, whichever search is on screen by now. A reload under way
+    // has replaced nothing yet; a refusal meant for a dashboard that has since been replaced changes nothing.
+    if (response.status === 403 && result.error === "ADMIN_REQUIRED" && PROOF_ACTIONS.indexOf(payload.action) !== -1
+      && actionDashboard !== null && dashboardState === actionDashboard) {
+      endDashboardSession("Akses admin Anda sudah berubah. Data dashboard ditutup.");
+    }
     if (!response.ok || !result.success) {
       var actionError = new Error(result.message || result.error || "Dashboard action failed.");
       actionError.dashboardResult = result;
@@ -560,44 +785,10 @@
   }
 
   function mountDeferredLogin() {
-    var root = document.getElementById("franchise-auth-root");
+    var root = document.getElementById && document.getElementById("franchise-auth-root");
     if (!root || root.getAttribute("data-auth-rendered") === "true") return;
     if (window.FranchiseAuth && typeof window.FranchiseAuth.mountAuthPage === "function") {
       window.FranchiseAuth.mountAuthPage({ force: true });
-    }
-  }
-
-  function readDashboardCache() {
-    try {
-      if (!window.sessionStorage || !window.FranchiseAuth || !window.FranchiseAuth.clerk) return null;
-      var raw = sessionStorage.getItem(DASHBOARD_CACHE_KEY);
-      if (!raw) return null;
-      var envelope = JSON.parse(raw);
-      if (!envelope || !envelope.data || !envelope.clerk_user_id || !envelope.cached_at) return null;
-      if (Date.now() - Number(envelope.cached_at || 0) > DASHBOARD_CACHE_TTL_MS) return null;
-      var clerkUserId = window.FranchiseAuth.clerk.user && window.FranchiseAuth.clerk.user.id;
-      var hasSession = Boolean(window.FranchiseAuth.clerk.session);
-      if (!hasSession) return null;
-      if (!clerkUserId || envelope.clerk_user_id !== clerkUserId) return null;
-      return envelope.data;
-    } catch (_error) {
-      return null;
-    }
-  }
-
-  function writeDashboardCache(data) {
-    try {
-      if (!window.sessionStorage || !window.FranchiseAuth || !window.FranchiseAuth.clerk || !data || !data.success) return;
-      if (!window.FranchiseAuth.clerk.session) return;
-      var clerkUserId = window.FranchiseAuth.clerk.user && window.FranchiseAuth.clerk.user.id;
-      if (!clerkUserId) return;
-      sessionStorage.setItem(DASHBOARD_CACHE_KEY, JSON.stringify({
-        clerk_user_id: clerkUserId,
-        cached_at: Date.now(),
-        data: data
-      }));
-    } catch (_error) {
-      // Cache is an optional speed-up only.
     }
   }
 
@@ -607,6 +798,24 @@
     } catch (_error) {
       // Ignore cache cleanup failures.
     }
+  }
+
+  function invalidateDashboardState() {
+    dashboardState = null;
+    currentUserIsAdmin = false;
+    dashboardOwner = null;
+    if (reviewOperations) reviewOperations.reset();
+    dashboardGeneration += 1;
+    // Clear rendered panels, in-memory rows and details, and old storage. Download URLs are revoked where made.
+    dashboardPanels.forEach(function (panel) {
+      panel.innerHTML = "";
+    });
+    try {
+      if (window.sessionStorage) sessionStorage.removeItem(DASHBOARD_CACHE_KEY);
+    } catch (_error) {
+      // Ignore cache cleanup failures.
+    }
+    if (mainEl) mainEl.setAttribute("data-dashboard-protected", "locked");
   }
 
   function renderAuthDebug(stage, extra) {

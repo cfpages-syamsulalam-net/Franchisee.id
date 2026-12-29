@@ -1,5 +1,9 @@
+import { activeActorStatements, ownedListingStatements } from "./_active-actor.js";
 import { z } from "zod";
 import { ownableFranchiseSql } from "./_ownership.js";
+import { RECEIPT_BUCKET, receiptAssetKey, verifyReceiptAsset } from "./_receipt-assets.js";
+import { commitGuardStatements } from "./_review-guards.js";
+import { SITE_FRANCHISEE_ID } from "./_site-publish-queue.js";
 import {
   PREMIUM_BASE_AMOUNT,
   PREMIUM_ORDER_WINDOW_HOURS,
@@ -118,6 +122,8 @@ export async function createPremiumOrder(db, actor, data) {
       discount_reason: pricing.discount_reason,
       renewal_for_subscription_id: active?.id || null,
     }, actor.id),
+    ...activeActorStatements(db, actor.id),
+    ...ownedListingStatements(db, listing.id, actor.id),
   ]);
 
   await recordPremiumEvent(db, {
@@ -148,7 +154,8 @@ export async function confirmPremiumPayment(db, actor, data) {
 
   const order = await db
     .prepare(
-      `SELECT o.*, f.brand_name
+      `SELECT o.*, f.brand_name,
+              CASE WHEN o.expires_at > CURRENT_TIMESTAMP THEN 1 ELSE 0 END AS is_unexpired
        FROM premium_orders o
        JOIN franchises f ON f.id = o.franchise_id
        WHERE o.id = ? AND o.user_id = ?
@@ -160,11 +167,34 @@ export async function confirmPremiumPayment(db, actor, data) {
   if (!["pending_payment", "confirmation_submitted"].includes(order.status)) {
     return jsonResponse({ success: false, message: "Order ini sudah selesai atau tidak aktif." }, { status: 409 });
   }
+  if (Number(order.is_unexpired) !== 1) {
+    return jsonResponse({ success: false, code: "PREMIUM_ORDER_EXPIRED", message: "Order ini sudah kedaluwarsa. Buat tagihan baru terlebih dahulu." }, { status: 409 });
+  }
 
   const proofAssetId = textOrNull(data.proof_asset_id);
+  let proof = null;
+  let proofKey = null;
   if (proofAssetId) {
-    const asset = await loadOwnedReceiptAsset(db, actor, order, proofAssetId);
-    if (!asset) return jsonResponse({ success: false, message: "Bukti pembayaran tidak ditemukan untuk akun ini." }, { status: 400 });
+    const asset = await db
+      .prepare(
+        `SELECT id, franchise_id, uploaded_by_user_id, asset_type, r2_bucket, r2_key,
+                public_url, legacy_url, status, mime_type, file_size_bytes
+         FROM franchise_assets
+         WHERE id = ?
+         LIMIT 1`,
+      )
+      .bind(proofAssetId)
+      .first();
+    const verdict = verifyReceiptAsset(asset, {
+      orderId: order.id,
+      franchiseId: order.franchise_id,
+      uploaderUserId: actor.id,
+    });
+    if (!verdict.ok) {
+      return jsonResponse({ success: false, code: "PREMIUM_PROOF_INVALID", message: "Bukti pembayaran tidak valid untuk tagihan ini." }, { status: 400 });
+    }
+    proof = verdict;
+    proofKey = receiptAssetKey(order.id, proofAssetId, verdict.extension);
   }
 
   const existing = await db
@@ -177,41 +207,163 @@ export async function confirmPremiumPayment(db, actor, data) {
     .bind(order.id)
     .first();
   if (existing) {
-    return jsonResponse({ success: false, message: "Konfirmasi pembayaran sudah masuk dan sedang dicek." }, { status: 409 });
+    return jsonResponse({ success: false, code: "PREMIUM_CONFIRMATION_PENDING", message: "Konfirmasi pembayaran sudah masuk dan sedang dicek." }, { status: 409 });
   }
 
   const confirmationId = premiumConfirmationId(randomId);
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO premium_payment_confirmations (
-          id, order_id, user_id, franchise_id, payer_name, payer_bank,
-          submitted_amount, submitted_paid_at, proof_asset_id, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        confirmationId,
-        order.id,
-        actor.id,
-        order.franchise_id,
-        textOrNull(data.payer_name),
-        textOrNull(data.payer_bank),
-        amount,
-        textOrNull(data.submitted_paid_at),
-        proofAssetId,
-        textOrNull(data.notes),
-      ),
-    db
-      .prepare("UPDATE premium_orders SET status = 'confirmation_submitted', updated_at = CURRENT_TIMESTAMP WHERE id = ?")
-      .bind(order.id),
-    auditStatement(db, "premium.payment.confirm", "premium_orders", order.id, {
-      confirmation_id: confirmationId,
-      franchise_id: order.franchise_id,
-      submitted_amount: amount,
-      expected_amount: order.payable_amount,
-      has_proof: Boolean(proofAssetId),
-    }, actor.id),
-  ]);
+  const baseWhere = `EXISTS (
+      SELECT 1 FROM premium_orders o
+      JOIN users u ON u.id = o.user_id
+      WHERE o.id = ? AND o.user_id = ? AND o.franchise_id = ?
+        AND u.status = 'active'
+        AND o.status IN ('pending_payment', 'confirmation_submitted')
+        AND o.expires_at > CURRENT_TIMESTAMP
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM premium_payment_confirmations pc
+      WHERE pc.order_id = ? AND pc.review_status = 'pending'
+    )`;
+  const proofWhere = `EXISTS (
+      SELECT 1 FROM franchise_assets a
+      WHERE a.id = ? AND a.uploaded_by_user_id = ? AND a.franchise_id = ?
+        AND a.asset_type = 'document' AND a.r2_bucket = ?
+        AND a.r2_key = ? AND a.public_url IS NULL AND a.legacy_url IS NULL
+        AND a.status = 'active' AND a.mime_type = ? AND a.file_size_bytes = ?
+    )`;
+  const versionWhere = `EXISTS (
+      SELECT 1 FROM premium_orders o
+      JOIN users u ON u.id = o.user_id
+      WHERE o.id = ? AND o.user_id = ? AND o.franchise_id = ?
+        AND o.status = ? AND o.updated_at IS ?
+        AND o.expires_at > CURRENT_TIMESTAMP
+        AND u.status = 'active'
+    )`;
+  const versionParams = [order.id, actor.id, order.franchise_id, order.status, order.updated_at];
+  const insertSql = proof
+    ? `INSERT INTO premium_payment_confirmations (
+         id, order_id, user_id, franchise_id, payer_name, payer_bank,
+         submitted_amount, submitted_paid_at, proof_asset_id, notes
+       )
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE ${baseWhere} AND ${proofWhere}`
+    : `INSERT INTO premium_payment_confirmations (
+         id, order_id, user_id, franchise_id, payer_name, payer_bank,
+         submitted_amount, submitted_paid_at, proof_asset_id, notes
+       )
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE ${baseWhere}`;
+  const insertParams = [
+    confirmationId,
+    order.id,
+    actor.id,
+    order.franchise_id,
+    textOrNull(data.payer_name),
+    textOrNull(data.payer_bank),
+    amount,
+    textOrNull(data.submitted_paid_at),
+    proofAssetId,
+    textOrNull(data.notes),
+    order.id,
+    actor.id,
+    order.franchise_id,
+    order.id,
+    ...(proof
+      ? [proofAssetId, actor.id, order.franchise_id, RECEIPT_BUCKET, proofKey, proof.mimeType, proof.fileSizeBytes]
+      : []),
+  ];
+  const updateOrder = db
+    .prepare(
+      `UPDATE premium_orders
+       SET status = 'confirmation_submitted', updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND user_id = ? AND franchise_id = ?
+         AND status = ? AND updated_at IS ?
+         AND status IN ('pending_payment', 'confirmation_submitted')
+         AND expires_at > CURRENT_TIMESTAMP
+         AND EXISTS (SELECT 1 FROM users u WHERE u.id = premium_orders.user_id AND u.status = 'active')`,
+    )
+    .bind(...versionParams);
+  const auditId = `audit_${randomId()}`;
+  const audit = db
+    .prepare(
+      `INSERT INTO audit_events (id, actor_user_id, source_site_id, action, entity_type, entity_id, metadata)
+       SELECT ?, ?, ?, 'premium.payment.confirm', 'premium_orders', ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM premium_payment_confirmations c
+         JOIN premium_orders o ON o.id = c.order_id
+         WHERE c.id = ? AND c.order_id = ? AND c.user_id = ? AND o.status = 'confirmation_submitted'
+       )`,
+    )
+    .bind(
+      auditId,
+      actor.id,
+      SITE_FRANCHISEE_ID,
+      order.id,
+      JSON.stringify({
+        confirmation_id: confirmationId,
+        franchise_id: order.franchise_id,
+        submitted_amount: amount,
+        expected_amount: order.payable_amount,
+        has_proof: Boolean(proofAssetId),
+      }),
+      confirmationId,
+      order.id,
+      actor.id,
+    );
+  const commitToken = `premium_confirm_${confirmationId}`;
+  const invariantSql = proof ? `${versionWhere} AND ${baseWhere} AND ${proofWhere}` : `${versionWhere} AND ${baseWhere}`;
+  const invariantParams = [
+    ...versionParams,
+    order.id,
+    actor.id,
+    order.franchise_id,
+    order.id,
+    ...(proof ? [proofAssetId, actor.id, order.franchise_id, RECEIPT_BUCKET, proofKey, proof.mimeType, proof.fileSizeBytes] : []),
+  ];
+  // Checked again after the writes: this one pending confirmation, the submitted order and the audit all exist,
+  // or none of them is kept.
+  const committedSql = `EXISTS (
+      SELECT 1 FROM premium_payment_confirmations c
+      WHERE c.id = ? AND c.order_id = ? AND c.user_id = ? AND c.franchise_id = ?
+        AND c.submitted_amount = ? AND c.proof_asset_id IS ? AND c.review_status = 'pending'
+    )
+    AND (SELECT COUNT(*) FROM premium_payment_confirmations pc WHERE pc.order_id = ? AND pc.review_status = 'pending') = 1
+    AND EXISTS (
+      SELECT 1 FROM premium_orders o
+      WHERE o.id = ? AND o.user_id = ? AND o.franchise_id = ? AND o.status = 'confirmation_submitted'
+    )
+    AND EXISTS (
+      SELECT 1 FROM audit_events e
+      WHERE e.id = ? AND e.action = 'premium.payment.confirm' AND e.entity_type = 'premium_orders'
+        AND e.entity_id = ? AND e.actor_user_id = ?
+    )${proof ? ` AND ${proofWhere}` : ""}`;
+  const committedParams = [
+    confirmationId, order.id, actor.id, order.franchise_id, amount, proofAssetId,
+    order.id,
+    order.id, actor.id, order.franchise_id,
+    auditId, order.id, actor.id,
+    ...(proof ? [proofAssetId, actor.id, order.franchise_id, RECEIPT_BUCKET, proofKey, proof.mimeType, proof.fileSizeBytes] : []),
+  ];
+  let results;
+  try {
+    results = await db.batch([
+      ...commitGuardStatements(db, commitToken, invariantSql, invariantParams),
+      db.prepare(insertSql).bind(...insertParams),
+      updateOrder,
+      audit,
+      ...commitGuardStatements(db, `${commitToken}_done`, committedSql, committedParams),
+    ]);
+  } catch (error) {
+    if (/review_commit_guards|CHECK constraint|constraint failed/i.test(String(error?.message || ""))) {
+      return jsonResponse({ success: false, code: "PREMIUM_CONFIRMATION_CONFLICT", message: "Status tagihan berubah. Muat ulang halaman lalu coba lagi." }, { status: 409 });
+    }
+    throw error;
+  }
+  const inserted = Number(results?.[2]?.meta?.changes) === 1;
+  const updated = Number(results?.[3]?.meta?.changes) === 1;
+  const audited = Number(results?.[4]?.meta?.changes) === 1;
+  if (!inserted || !updated || !audited) {
+    return jsonResponse({ success: false, code: "PREMIUM_CONFIRMATION_CONFLICT", message: "Status tagihan berubah. Muat ulang halaman lalu coba lagi." }, { status: 409 });
+  }
 
   await Promise.all([
     recordPremiumEvent(db, {
@@ -290,15 +442,13 @@ export async function loadPremiumMembershipData(db, userId, franchiseIds) {
                     c.id AS confirmation_id,
                     c.review_status AS confirmation_status,
                     c.submitted_amount,
-                    c.proof_asset_id,
                     c.created_at AS confirmation_created_at,
-                    a.public_url AS proof_url
+                    CASE WHEN c.proof_asset_id IS NOT NULL THEN 1 ELSE 0 END AS proof_available
              FROM premium_orders o
              JOIN franchises f ON f.id = o.franchise_id
              LEFT JOIN premium_payment_confirmations c
                ON c.order_id = o.id
               AND c.review_status = 'pending'
-             LEFT JOIN franchise_assets a ON a.id = c.proof_asset_id
              WHERE o.user_id = ?
                AND o.franchise_id IN (${placeholders})
                AND o.status IN ('pending_payment', 'confirmation_submitted', 'paid')
@@ -380,21 +530,6 @@ async function loadOwnedListingForPremium(db, actor, franchiseId) {
 
 async function loadFranchisorProfile(db, userId) {
   return await db.prepare("SELECT id FROM franchisor_profiles WHERE user_id = ? LIMIT 1").bind(userId).first();
-}
-
-async function loadOwnedReceiptAsset(db, actor, order, assetId) {
-  return await db
-    .prepare(
-      `SELECT id
-       FROM franchise_assets
-       WHERE id = ?
-         AND uploaded_by_user_id = ?
-         AND franchise_id = ?
-         AND status = 'active'
-       LIMIT 1`,
-    )
-    .bind(assetId, actor.id, order.franchise_id)
-    .first();
 }
 
 async function serializePremiumOrder(db, order, method = null) {

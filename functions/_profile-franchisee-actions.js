@@ -1,6 +1,7 @@
 import { recordProductEvent } from "./_analytics.js";
 import { auditStatement, isMissingSavedTableError, jsonResponse, normalizeWhatsapp, randomId, textOrNull } from "./_profile-utils.js";
 import { SITE_FRANCHISEE_ID } from "./_site-publish-queue.js";
+import { activeActorStatements } from "./_active-actor.js";
 import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-listing.js";
 
 export async function updateFranchiseeProfile(db, actor, data, loaders) {
@@ -31,6 +32,7 @@ export async function updateFranchiseeProfile(db, actor, data, loaders) {
         actor.id,
       ),
     auditStatement(db, "profile.franchisee.update", "franchisee_profiles", existing.id, { source: "profile" }, actor.id),
+    ...activeActorStatements(db, actor.id),
   ]);
 
   return jsonResponse({ success: true, profile: await loaders.loadFranchiseeProfile(db, actor.id) });
@@ -109,6 +111,7 @@ export async function createFranchiseInquiry(db, actor, data, loaders) {
         JSON.stringify({ source: "profile_opportunity", franchise_slug: franchise.slug, buyer_context: buyerContext }),
       ),
     auditStatement(db, "profile.franchisee.inquiry", "franchise_leads", leadId, { franchise_id: franchise.id, brand_name: franchise.brand_name }, actor.id),
+    ...activeActorStatements(db, actor.id),
   ]);
   await recordProductEvent(db, {
     franchise_id: franchise.id,
@@ -170,6 +173,7 @@ export async function saveFranchiseOpportunity(db, actor, data, loaders) {
         )
         .bind(savedId, actor.id, franchise.id, SITE_FRANCHISEE_ID, textOrNull(data.note)),
       auditStatement(db, "profile.franchisee.save_opportunity", "franchises", franchise.id, { brand_name: franchise.brand_name }, actor.id),
+      ...activeActorStatements(db, actor.id),
     ]);
     await recordProductEvent(db, {
       franchise_id: franchise.id,

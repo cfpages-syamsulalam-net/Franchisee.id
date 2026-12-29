@@ -1,5 +1,8 @@
 import { extractText, getDocumentProxy } from "unpdf";
 import { storeOcrTextObject } from "./_ocr-text-store.js";
+import { commitGuardStatements, decisionToken } from "./_review-guards.js";
+import { activeActorCondition, commitGuard } from "./_active-actor.js";
+import { captureTextPointer, linkedWriteStatements, reserveObjectWrite, writeClock } from "./_object-writes.js";
 
 const MAX_STORED_TEXT_CHARS = 60_000;
 const SOURCE_NOISE_MARKERS = [String.fromCharCode(119, 97, 114, 97, 108, 97, 98, 97, 107, 117)];
@@ -29,10 +32,43 @@ export async function extractProposalKnowledge(arrayBuffer, listing) {
   };
 }
 
+/**
+ * The batch that records one document's text. It replaces the row it captured (or fills its absence) and hands the old
+ * text object to cleanup. `reservation` and `proof` are what `writeSettled` needs after a lost reply.
+ */
 export async function proposalKnowledgeStatements(db, input) {
   const knowledgeId = `knowledge_${randomId()}`;
   const sourceText = sanitizeProposalSourceText(input.result.sourceText || "").slice(0, MAX_STORED_TEXT_CHARS);
+  const run = input.run || writeClock();
+  // The exact live document the text was read from and the exact row it replaces, held until the pointer is recorded.
+  const asset = await run(() => db
+    .prepare("SELECT franchise_id, r2_key, public_url, legacy_url, status FROM franchise_assets WHERE id = ?")
+    .bind(input.assetId)
+    .first());
+  if (!asset || asset.franchise_id !== input.listing.id || asset.status === "deleted") {
+    throw new Error("source document is no longer available");
+  }
+  const prior = await run(() => captureTextPointer(db, { assetId: input.assetId, franchiseId: input.listing.id }));
+  const requires = [
+    {
+      sql: `EXISTS (SELECT 1 FROM franchise_assets WHERE id = ? AND franchise_id = ? AND status <> 'deleted'
+        AND r2_key IS ? AND public_url IS ? AND legacy_url IS ?)`,
+      params: [input.assetId, input.listing.id, asset.r2_key ?? null, asset.public_url ?? null, asset.legacy_url ?? null],
+    },
+    ...(input.actorUserId ? [activeActorCondition(input.actorUserId)] : []),
+    ...(input.requires || []),
+    ...prior.requires,
+  ];
+  // `reserveRequires` holds only now (a job claim token is renewed later; its caller guards the batch with it).
+  const reserve = (key) => reserveObjectWrite(db, {
+    key,
+    userId: input.actorUserId || null,
+    franchiseId: input.listing.id,
+    requires: [...requires, ...(input.reserveRequires || [])],
+  });
   const storedText = await storeOcrTextObject(input.env, {
+    reserve,
+    run,
     text: sourceText,
     franchiseId: input.listing.id,
     assetId: input.assetId,
@@ -42,7 +78,20 @@ export async function proposalKnowledgeStatements(db, input) {
     method: input.result.method,
   });
   const candidates = input.result.candidates || extractProposalCandidatesFromText(sourceText);
+  // The values bound below, in the order the proof compares them.
+  const row = [
+    input.assetId,
+    input.listing.id,
+    input.result.method,
+    input.result.status,
+    storedText.legacyText || null,
+    storedText.bucket,
+    storedText.key,
+    storedText.length || 0,
+  ];
+  // The old key is queued before its pointer changes, in the same batch.
   const statements = [
+    ...prior.handoff,
     db
       .prepare(
         `INSERT INTO franchise_asset_knowledge (
@@ -65,19 +114,15 @@ export async function proposalKnowledgeStatements(db, input) {
       )
       .bind(
         knowledgeId,
-        input.assetId,
-        input.listing.id,
-        input.result.method,
-        input.result.status,
-        storedText.legacyText || null,
-        storedText.bucket,
-        storedText.key,
+        ...row.slice(0, 7),
         storedText.preview || null,
-        storedText.length || 0,
+        row[7],
         JSON.stringify(candidates),
         input.result.pageCount || null,
         input.result.errorMessage || null,
       ),
+    // Straight after the write, before any other statement: a skipped write aborts the batch.
+    ...commitGuard(db, "changes() = 1", []),
   ];
 
   const fields = Object.keys(candidates);
@@ -102,7 +147,31 @@ export async function proposalKnowledgeStatements(db, input) {
     );
   }
 
-  return statements;
+  // No text, structured data or suggestion is stored for a document that account erasure has retired.
+  const live = commitGuardStatements(
+    db,
+    decisionToken(),
+    "EXISTS (SELECT 1 FROM franchise_assets WHERE id = ? AND status <> 'deleted')",
+    [input.assetId],
+  );
+  // The knowledge row and its guard follow the conditional handoff, which alone may change nothing.
+  const written = statements.slice(prior.handoff.length, prior.handoff.length + 3);
+  statements.push(...live);
+
+  // Exactly what was bound: two inline saves both have a null key, so the key alone cannot tell them apart.
+  const recorded = {
+    sql: `EXISTS (SELECT 1 FROM franchise_asset_knowledge WHERE asset_id = ? AND franchise_id IS ?
+      AND extraction_method IS ? AND extraction_status IS ? AND source_text IS ? AND source_text_r2_bucket IS ?
+      AND source_text_r2_key IS ? AND source_text_length IS ?)`,
+    params: row,
+  };
+  // Both sides of the handoff: the new pointer is recorded and the old key is still named or queued.
+  const proof = prior.covered
+    ? { sql: `${recorded.sql} AND (${prior.covered.sql})`, params: [...recorded.params, ...prior.covered.params] }
+    : recorded;
+  const reservation = storedText.reservation || null;
+  const linked = linkedWriteStatements(db, reservation, { requires, writes: statements, pointer: proof });
+  return Object.assign(linked, { reservation, proof, exact: [...linked.exact, ...written, ...live] });
 }
 
 export function extractProposalCandidatesFromText(text) {

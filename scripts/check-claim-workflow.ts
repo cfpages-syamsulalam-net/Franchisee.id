@@ -9,6 +9,11 @@ import { handleReviewClaim } from '../functions/_dashboard-actions.js';
 import { findClaimSource } from '../functions/_form-submit-utils.js';
 // @ts-ignore Pages Functions are JavaScript modules without generated declarations.
 import { getPendingClaims } from '../functions/_dashboard-queries.js';
+// @ts-expect-error -- plain JavaScript module without declarations
+import { loadReviewDetail } from '../functions/_dashboard-review-detail.js';
+// Lists carry summaries. A decision uses the selected record's detail and version, as the dashboard does.
+const selected = async (db: unknown, kind: string, row: any): Promise<any> =>
+  (await loadReviewDetail(db as never, { kind, id: row.id, version: row.version })).detail;
 // @ts-ignore Node ESM helper without generated declarations.
 import { makeD1, createTestDb, seedUser } from './db-fixtures.ts';
 
@@ -93,7 +98,7 @@ async function main() {
 
     const queue = await getPendingClaims(db as never);
     assert.equal(queue.pending.length, 1);
-    const claimVersion = queue.pending[0].version as string;
+    const claimVersion = (await selected(db, "claim", queue.pending[0])).version as string;
     assert.equal((await response(handleReviewClaim(db as never, admin as never, { claim_id: submitted.body.claim_id as string, decision: 'approve', notes: '', expected_version: claimVersion }))).code, 400);
     assert.equal((await response(handleReviewClaim(db as never, admin as never, { claim_id: submitted.body.claim_id as string, decision: 'reject', notes: 'Applicant could not prove authority', expected_version: claimVersion }))).body.status, 'rejected');
     assert.equal(sqlite.prepare("SELECT owner_user_id FROM franchises WHERE id = 'listing-1'").get().owner_user_id, null);
@@ -105,14 +110,14 @@ async function main() {
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM franchisor_profiles WHERE user_id = 'rival'").get().n, 1);
     assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM franchise_claims WHERE status = 'pending'").get().n, 1);
 
-    const rivalVersion = (await getPendingClaims(db as never)).pending[0].version as string;
+    const rivalVersion = (await selected(db, "claim", (await getPendingClaims(db as never)).pending[0])).version as string;
     sqlite.prepare("UPDATE franchises SET status = 'suspended' WHERE id = 'listing-1'").run();
     const stale = await response(handleReviewClaim(db as never, admin as never, { claim_id: rivalSubmit.body.claim_id as string, decision: 'approve', notes: 'Verified independent channel', expected_version: rivalVersion }));
     assert.equal(stale.code, 409);
     assert.equal(sqlite.prepare("SELECT status FROM franchise_claims WHERE id = ?").get(rivalSubmit.body.claim_id).status, 'pending');
     sqlite.prepare("UPDATE franchises SET status = 'unclaimed' WHERE id = 'listing-1'").run();
 
-    const freshVersion = (await getPendingClaims(db as never)).pending[0].version as string;
+    const freshVersion = (await selected(db, "claim", (await getPendingClaims(db as never)).pending[0])).version as string;
     const approved = await response(handleReviewClaim(db as never, admin as never, { claim_id: rivalSubmit.body.claim_id as string, decision: 'approve', notes: 'Verified independent channel', expected_version: freshVersion }));
     assert.equal(approved.body.status, 'approved');
     assert.equal(sqlite.prepare("SELECT owner_user_id, status, source_sheet FROM franchises WHERE id = 'listing-1'").get().owner_user_id, 'rival');

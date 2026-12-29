@@ -1,10 +1,11 @@
 import { buildUpdate, listingPatch } from "./_profile-listing-patch.js";
-import { queueOwnerReview } from "./_profile-owner-review.js";
+import { queueOwnerReview, REFUSED_ADDRESS_MESSAGE } from "./_profile-owner-review.js";
 import { resolveWhatsappPair } from "./_phone-dial.js";
 import { auditStatement, jsonResponse, normalizeWhatsapp, textOrNull } from "./_profile-utils.js";
 import { manualLocationSummary, manualLocationWriteStatements } from "./_location-writes.js";
 import { SITE_FRANCHISEE_ID, fanoutSiteRebuildStatements, getPublishedSiteIdsForFranchise, siteRebuildStatements } from "./_site-publish-queue.js";
 import { ownableFranchiseSql } from "./_ownership.js";
+import { activeActorStatements, ownedListingStatements, unreservedObjectStatements } from "./_active-actor.js";
 
 export const OWNER_LISTING_EDIT_INTERVAL_HOURS = 6;
 const OWNED_LISTING_QUERY_CHUNK_SIZE = 80;
@@ -132,7 +133,7 @@ export async function updateFranchisorProfile(db, actor, data) {
         changed.profile_country_code = nextCountryCode;
       }
       const review = await queueOwnerReview(db, actor, ownerListing.id, changed, current, 'franchisor_profile');
-      if (!review.pending) return jsonResponse({ success: false, message: 'Usulan sebelumnya baru saja diputuskan. Muat ulang dan ajukan ulang.' }, { status: 409 });
+      if (!review.pending) return jsonResponse({ success: false, message: review.refused ? review.message : 'Usulan sebelumnya baru saja diputuskan. Muat ulang dan ajukan ulang.' }, { status: 409 });
       return jsonResponse({ success: true, status: 'pending', message: review.existing
         ? 'Perubahan sebelumnya masih menunggu pemeriksaan admin.'
         : 'Perubahan kontak dan identitas diajukan untuk diperiksa admin. Data publik tetap seperti semula.' });
@@ -177,6 +178,7 @@ export async function updateFranchisorProfile(db, actor, data) {
         actor.id,
       ),
     auditStatement(db, "profile.franchisor.update", "franchisor_profiles", existing.id, { source: "profile" }, actor.id),
+    ...activeActorStatements(db, actor.id),
   ]);
 
   return jsonResponse({ success: true, profile: await loadFranchisorProfile(db, actor.id) });
@@ -237,13 +239,15 @@ export async function updateOwnedListing(db, actor, data) {
   if (published) {
     if (listing.owner_user_id !== actor.id) return jsonResponse({ success: false, message: 'Listing ini bukan milik akun Anda.' }, { status: 403 });
     const review = await queueOwnerReview(db, actor, listing.id, patch, listing, 'json_diff');
-    if (!review.pending) return jsonResponse({ success: false, message: 'Usulan sebelumnya baru saja diputuskan. Muat ulang dan ajukan ulang.' }, { status: 409 });
+    if (!review.pending) return jsonResponse({ success: false, message: review.refused ? review.message : 'Usulan sebelumnya baru saja diputuskan. Muat ulang dan ajukan ulang.' }, { status: 409 });
     return jsonResponse({ success: true, status: 'pending', message: review.existing
       ? 'Perubahan sebelumnya masih menunggu pemeriksaan admin.'
       : 'Perubahan diajukan untuk diperiksa admin. Listing publik tetap seperti semula.' });
   }  const update = buildUpdate("franchises", patch, "id");
+  const objects = unreservedObjectStatements(db, Object.values(patch));
   const statements = [
     db.prepare(update.sql).bind(...update.values, listing.id),
+    ...objects,
     auditStatement(db, "profile.listing.update", "franchises", listing.id, { source: "profile", fields: Object.keys(patch) }, actor.id),
     ...fanoutSiteRebuildStatements(db, await getPublishedSiteIdsForFranchise(db, listing.id, SITE_FRANCHISEE_ID), {
       franchiseId: listing.id,
@@ -258,9 +262,16 @@ export async function updateOwnedListing(db, actor, data) {
         fields: Object.keys(patch),
       },
     }),
+    ...activeActorStatements(db, actor.id),
+    ...ownedListingStatements(db, listing.id, actor.id),
   ];
 
-  await db.batch(statements);
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    if (!objects.length || !/review_commit_guards|CHECK constraint/.test(String(error?.message || error))) throw error;
+    return jsonResponse({ success: false, message: REFUSED_ADDRESS_MESSAGE }, { status: 409 });
+  }
 
   return jsonResponse({
     success: true,
@@ -300,6 +311,8 @@ export async function updateListingLocations(db, actor, data) {
         count: locations.length,
       },
     }),
+    ...activeActorStatements(db, actor.id),
+    ...ownedListingStatements(db, listing.id, actor.id),
   );
 
   await db.batch(statements);
@@ -335,6 +348,8 @@ export async function updateFranchiseLeadStatus(db, actor, data) {
       .prepare("UPDATE franchise_leads SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
       .bind(data.status, lead.id),
     auditStatement(db, "profile.franchisor.lead_status", "franchise_leads", lead.id, { status: data.status, franchise_id: lead.franchise_id }, actor.id),
+    ...activeActorStatements(db, actor.id),
+    ...ownedListingStatements(db, lead.franchise_id, actor.id),
   ]);
 
   const franchisorProfile = await loadFranchisorProfile(db, actor.id);

@@ -2,21 +2,33 @@ import { proposalKnowledgeStatements, extractProposalCandidatesFromText, sanitiz
 import { readOcrTextObject, storeOcrTextObject } from "./_ocr-text-store.js";
 import { SITE_FRANCHISEE_ID } from "./_site-publish-queue.js";
 import { auditStatement, assertAdmin, isAdmin, jsonResponse, randomId } from "./_dashboard-utils.js";
-import { callOcrProvider } from "./_ocr-provider-adapters.js";
+import { callOcrProvider, MIN_OCR_TEXT_CHARS } from "./_ocr-provider-adapters.js";
 import { maskBatchRow, refreshBatchProgress } from "./_ocr-batch-runs.js";
-import { claimPendingJobs, cleanOcrError as cleanError, releaseUnprocessedJobs, renewOcrJobClaim, textOrNull } from "./_ocr-job-claiming.js";
+import { claimPendingJobs, cleanOcrError as cleanError, EFFECT_PENDING, releaseUnprocessedJobs, renewOcrJobClaim, textOrNull } from "./_ocr-job-claiming.js";
 import { getActiveOcrRunLease, requireOcrRunLease } from "./_ocr-run-lease.js";
-import { getOcrWorkerUsage, prepareQuota, providerQuotaCanReset, quotaIncrementStatement } from "./_ocr-quota-policy.js";
+import { runClock } from "./_asset-cleanup.mjs";
+import { DAY_UNITS, getOcrWorkerUsage, PERIOD_CURRENT, prepareQuota, providerQuotaCanReset, quotaIncrementStatement, TRIAL_CURRENT } from "./_ocr-quota-policy.js";
 import { getOcrEnrichmentQueue } from "./_ocr-enrichment-review.js";
+import { acknowledged, activeActorCondition, commitGuard, unreservedObjectStatements } from "./_active-actor.js";
+import { isDeadline, linkedWriteStatements, reserveObjectWrite, writeClock } from "./_object-writes.js";
 
 const MAX_ENQUEUE_LIMIT = 200;
 const MAX_RUN_LIMIT = 5;
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
-const MIN_OCR_TEXT_CHARS = 20;
 const CACHE_TEXT_CHARS = 60_000;
 const JOB_TABLE_ERROR = /ocr_jobs|ocr_attempts|ocr_content_cache|ocr_provider_usage_events|ocr_batch_runs|ocr_run_leases|batch_id|no such table|no such column/i;
 const PAUSE_RATE_LIMIT_NOTE = "OCR_PAUSED_RATE_LIMIT";
 const PAUSE_QUOTA_NOTE = "OCR_PAUSED_QUOTA";
+
+/** Whether a commit happened could not be established: the job, its reservations and any late commit are left alone. */
+class UnresolvedCommit extends Error {
+  constructor() {
+    super("OCR_COMMIT_UNRESOLVED");
+  }
+}
+
+/** A constraint refusal is the database saying the whole batch rolled back; any other failure may still commit. */
+const rolledBack = (error) => /constraint failed|SQLITE_CONSTRAINT/i.test(String(error?.message || ""));
 
 export async function getOcrJobState(db, auth, env = {}) {
   if (!isAdmin(auth)) return { admin_only: true, counts: {}, recent: [], results: [], migration_required: false };
@@ -141,11 +153,12 @@ export async function handleEnqueueOcrJobs(db, auth, data) {
          AND LOWER(COALESCE(a.mime_type, '')) LIKE 'image/%'
          AND (? IS NULL OR a.franchise_id = ?)
          AND (? = 1 OR j.id IS NULL)
+         AND j.error_message IS NOT ?
          AND (? = 1 OR COALESCE(k.extraction_status, '') NOT IN ('extracted'))
        ORDER BY a.franchise_id, COALESCE(a.display_order, 0), a.created_at
        LIMIT ?`,
     )
-    .bind(textOrNull(data.franchise_id), textOrNull(data.franchise_id), data.force ? 1 : 0, data.force ? 1 : 0, limit)
+    .bind(textOrNull(data.franchise_id), textOrNull(data.franchise_id), data.force ? 1 : 0, EFFECT_PENDING, data.force ? 1 : 0, limit)
     .all();
 
   const statements = [];
@@ -171,7 +184,8 @@ export async function handleEnqueueOcrJobs(db, auth, data) {
              mime_type = excluded.mime_type,
              error_message = CASE WHEN ? = 1 THEN NULL ELSE ocr_jobs.error_message END,
              requested_by_user_id = excluded.requested_by_user_id,
-             updated_at = CURRENT_TIMESTAMP`,
+             updated_at = CURRENT_TIMESTAMP
+           WHERE ocr_jobs.error_message IS NOT ?`,
         )
         .bind(
           `ocrjob_${randomId()}`,
@@ -183,6 +197,7 @@ export async function handleEnqueueOcrJobs(db, auth, data) {
           auth.id,
           data.force ? 1 : 0,
           data.force ? 1 : 0,
+          EFFECT_PENDING,
         ),
     );
   }
@@ -193,8 +208,10 @@ export async function handleEnqueueOcrJobs(db, auth, data) {
     franchise_id: textOrNull(data.franchise_id),
     force: Boolean(data.force),
   }, auth.id));
+  const enqueued = Math.max(0, statements.length - 1);
+  statements.push(...unreservedObjectStatements(db, (rows.results || []).map((row) => row.source_url)));
   if (statements.length) await db.batch(statements);
-  return jsonResponse({ success: true, enqueued: Math.max(0, statements.length - 1) });
+  return jsonResponse({ success: true, enqueued });
 }
 
 export async function handleRunOcrJobs(db, auth, data, env, options = {}) {
@@ -228,6 +245,13 @@ export async function handleRunOcrDryRun(db, auth, data, env, options = {}) {
   }
 
   const prepared = await prepareOneDryRunJob(db, auth, data);
+  if (prepared.held) {
+    return jsonResponse({
+      success: false,
+      error: "OCR_JOB_HELD",
+      message: "Proposal ini punya job OCR yang tertahan karena hasilnya belum pasti. Periksa manual sebelum dry-run.",
+    }, { status: 409 });
+  }
   if (!prepared.job) {
     return jsonResponse({
       success: false,
@@ -468,6 +492,7 @@ export async function runOcrJobs(db, env, auth, options = {}) {
   const batch = options.batchId ? await refreshBatchProgress(db, options.batchId, batchProgressOptions(processed, pause)) : null;
   return {
     processed_count: processed.filter((item) => !isPausedResult(item) && !isClaimLostResult(item)).length,
+    unresolved_count: processed.filter((item) => item.status === "unresolved").length,
     processed,
     provider_count: processed.length ? Math.max(providerCount, Number(processed[processed.length - 1]?.provider_count || 0)) : providerCount,
     batch,
@@ -533,17 +558,19 @@ async function prepareOneDryRunJob(db, auth, data) {
       `SELECT a.id asset_id, a.franchise_id, COALESCE(a.public_url, a.legacy_url) source_url,
               a.mime_type, COALESCE(a.display_order, 0) display_order
        FROM franchise_assets a
+       LEFT JOIN ocr_jobs j ON j.asset_id = a.id
        LEFT JOIN franchise_asset_knowledge k ON k.asset_id = a.id
        WHERE a.asset_type = 'proposal'
          AND a.status = 'active'
          AND COALESCE(a.public_url, a.legacy_url, '') <> ''
          AND LOWER(COALESCE(a.mime_type, '')) LIKE 'image/%'
          AND (? IS NULL OR a.franchise_id = ?)
+         AND j.error_message IS NOT ?
          AND COALESCE(k.extraction_status, '') NOT IN ('extracted')
        ORDER BY a.franchise_id, COALESCE(a.display_order, 0), a.created_at
        LIMIT 1`,
     )
-    .bind(scopedFranchiseId, scopedFranchiseId)
+    .bind(scopedFranchiseId, scopedFranchiseId, EFFECT_PENDING)
     .first();
 
   if (!candidate || !isSafeExternalUrl(candidate.source_url)) {
@@ -561,7 +588,12 @@ async function prepareOneDryRunJob(db, auth, data) {
       )
       .bind(scopedFranchiseId, scopedFranchiseId)
       .first();
-    return { job: pending || null, enqueued: false };
+    if (pending) return { job: pending, enqueued: false };
+    const held = await db
+      .prepare("SELECT id FROM ocr_jobs WHERE status = 'running' AND error_message IS ? AND (? IS NULL OR franchise_id = ?) LIMIT 1")
+      .bind(EFFECT_PENDING, scopedFranchiseId, scopedFranchiseId)
+      .first();
+    return { job: null, enqueued: false, held: Boolean(held) };
   }
 
   await db.batch([
@@ -577,9 +609,11 @@ async function prepareOneDryRunJob(db, auth, data) {
            mime_type = excluded.mime_type,
            error_message = NULL,
            requested_by_user_id = excluded.requested_by_user_id,
-           updated_at = CURRENT_TIMESTAMP`,
+           updated_at = CURRENT_TIMESTAMP
+         WHERE ocr_jobs.error_message IS NOT ?`,
       )
-      .bind(`ocrdry_${randomId()}`, candidate.asset_id, candidate.franchise_id, candidate.source_url, candidate.mime_type || null, auth.id),
+      .bind(`ocrdry_${randomId()}`, candidate.asset_id, candidate.franchise_id, candidate.source_url, candidate.mime_type || null, auth.id, EFFECT_PENDING),
+    ...unreservedObjectStatements(db, [candidate.source_url]),
     auditStatement(db, "dashboard.ocr_jobs.dry_run_prepare", "franchise_assets", candidate.asset_id, {
       franchise_id: candidate.franchise_id,
       source_url: candidate.source_url,
@@ -598,6 +632,7 @@ async function prepareOneDryRunJob(db, auth, data) {
     )
     .bind(candidate.asset_id)
     .first();
+  if (job?.status === "running" && job.error_message === EFFECT_PENDING) return { job: null, enqueued: false, held: true };
   return { job, enqueued: true };
 }
 
@@ -606,33 +641,10 @@ async function processJob(db, env, auth, job, providerState, options) {
   try {
     const image = await loadImage(job, options.fetchImpl || fetch);
     const contentHash = await sha256Base64Url(image.bytes);
-    const cacheHit = await db.prepare("SELECT * FROM ocr_content_cache WHERE content_hash = ? LIMIT 1").bind(contentHash).first();
-    if (cacheHit) {
-      const cacheText = await readOcrTextObject(env, cacheHit, "text");
-      if (cacheText.length < MIN_OCR_TEXT_CHARS) throw new Error("Cache OCR tidak memiliki teks yang bisa dipakai.");
-      if (!await renewOcrJobClaim(db, job)) return claimLostResult(job);
-      const knowledgeStatements = await successStatements(db, env, auth, job, {
-        contentHash,
-        providerKey: cacheHit.provider_key,
-        text: cacheText,
-        textLength: Number(cacheHit.text_length || 0),
-        method: `ocr_cache_${cacheHit.provider_key}`,
-      });
-        if (!await renewOcrJobClaim(db, job)) return claimLostResult(job);
-        await db.batch([
-        db.prepare("UPDATE ocr_content_cache SET last_used_at = CURRENT_TIMESTAMP WHERE content_hash = ?").bind(contentHash),
-        attemptStatement(db, job.id, cacheHit.provider_key, "cache_hit", null, null, Number(cacheHit.text_length || 0), null, null),
-        ...knowledgeStatements,
-        ...successTerminalStatements(db, auth, job, {
-          assetId: job.asset_id,
-          franchiseId: job.franchise_id,
-          contentHash,
-          providerKey: cacheHit.provider_key,
-          textLength: Number(cacheHit.text_length || 0),
-        }),
-      ]);
-      return processedResult(job, "succeeded", cacheHit.provider_key, Number(cacheHit.text_length || 0), "cache_hit");
-    }
+    // A cache hit is one deadline from the cache row to the commit and its reconciliation.
+    const cacheRun = writeClock();
+    const cacheHit = await cacheRun(() => db.prepare("SELECT * FROM ocr_content_cache WHERE content_hash = ? LIMIT 1").bind(contentHash).first());
+    if (cacheHit) return await finishFromCache(db, env, auth, job, cacheHit, contentHash, cacheRun);
 
     if (!providers.length) {
       if (providerState?.configuredCount && providerState?.exhaustedCount) {
@@ -656,6 +668,12 @@ async function processJob(db, env, auth, job, providerState, options) {
     let quotaPauseCount = 0;
     for (const provider of providers) {
       const quota = await prepareQuota(db, provider);
+      if (!quota.allowed && quota.stale) {
+        // The period cannot be shown to be running: nothing is charged or sent, and a later run prepares it again.
+        quotaPauseCount += 1;
+        lastError = providerAttemptError("OCR_PROVIDER_PERIOD_UNPROVEN", "Periode kuota atau trial provider OCR belum bisa dipastikan. Job dicoba lagi pada run berikutnya.", null, 0);
+        continue;
+      }
       if (!quota.allowed) {
         quotaPauseCount += 1;
         lastError = providerAttemptError("OCR_PROVIDER_QUOTA_EXHAUSTED", providerQuotaExhaustedMessage(provider, quota.reason), null, 0);
@@ -677,16 +695,66 @@ async function processJob(db, env, auth, job, providerState, options) {
         continue;
       }
 
+      // The mark and the unit are recorded before the provider is asked.
+      const barrier = await holdJob(db, job, { provider, contentHash, quota, dailyCap: options.dailyCap });
+      if (barrier.state === "claim_lost") return claimLostResult(job);
+      if (barrier.state === "day_spent") {
+        const message = "Batas harian worker OCR tercapai. Batch dijeda dan dilanjutkan setelah hari UTC berganti.";
+        await pauseJob(db, job, message);
+        return processedResult(job, "paused", "", 0, PAUSE_QUOTA_NOTE, providers.length, message);
+      }
+      if (barrier.state === "exhausted") {
+        quotaPauseCount += 1;
+        lastError = providerAttemptError("OCR_PROVIDER_QUOTA_EXHAUSTED", providerQuotaExhaustedMessage(provider), null, 0);
+        continue;
+      }
+
       const started = Date.now();
+      let unproven = false;
+      let dispatched = false;
+      let result;
+      // Only the call is caught. Nothing it throws says what a sent request did: after dispatch that is unknown,
+      // before it nothing was sent.
       try {
-        const result = await callOcrProvider(provider, image, env, options);
-        const latency = Date.now() - started;
-        if (result.textLength < MIN_OCR_TEXT_CHARS) {
-          throw providerAttemptError("OCR_TEXT_TOO_SHORT", "Provider tidak mengembalikan teks yang cukup untuk dipakai.", result.httpStatus, result.textLength);
-        }
+        const send = options.fetchImpl;
+        result = await callOcrProvider(provider, image, env, {
+          ...options,
+          // Credentials and signing are done by now: the unit is proven current last, with nothing awaited after.
+          fetchImpl: async (address, init) => {
+            unproven = true;
+            const stillOpen = await dispatchWindow(db, barrier);
+            if (!stillOpen?.()) throw new Error("OCR_DISPATCH_UNPROVEN");
+            unproven = false;
+            dispatched = true;
+            return send ? send(address, init) : fetch(address, init);
+          },
+        });
+      } catch (_error) {
+        result = { outcome: dispatched ? "unknown" : "not_sent" };
+      }
+      // Counted but not proven current when it was to leave: nothing is settled, returned or asked elsewhere.
+      if (unproven) throw new UnresolvedCommit();
+      const latency = Date.now() - started;
+      if (result.outcome === "text") {
+        // From here nothing else is asked of a provider: a failure leaves this job held.
         const text = result.text.slice(0, CACHE_TEXT_CHARS);
-        if (!await renewOcrJobClaim(db, job)) return claimLostResult(job);
+        // The cached text belongs to a live document and this run's claim; the reservation records both.
+        const actorUserId = effectiveActorUserId(auth, job);
+        const sourceLive = [
+          { sql: "EXISTS (SELECT 1 FROM franchise_assets WHERE id = ? AND status <> 'deleted')", params: [job.asset_id] },
+          ...(actorUserId ? [activeActorCondition(actorUserId)] : []),
+        ];
+        // One deadline for both text objects, the link and its reconciliation.
+        const run = writeClock();
+        if (!await run(() => renewOcrJobClaim(db, job))) return claimLostResult(job);
         const storedText = await storeOcrTextObject(env, {
+          run,
+          reserve: (key) => reserveObjectWrite(db, {
+            key,
+            userId: actorUserId,
+            franchiseId: job.franchise_id,
+            requires: [...sourceLive, claimCondition(job)],
+          }),
           text,
           franchiseId: job.franchise_id,
           assetId: job.asset_id,
@@ -701,86 +769,120 @@ async function processJob(db, env, auth, job, providerState, options) {
           text,
           textLength: text.length,
           method: `ocr_${provider.provider_key}_v1`,
+          run,
         });
-        if (!await renewOcrJobClaim(db, job)) return claimLostResult(job);
-        await db.batch([
-          db
+        // A plain insert: of two runs for the same content exactly one records it.
+        const cached = {
+          content_hash: contentHash,
+          provider_key: provider.provider_key,
+          text: storedText.legacyText,
+          text_r2_bucket: storedText.bucket,
+          text_r2_key: storedText.key,
+          text_length: storedText.length,
+        };
+        const cacheInsert = db
             .prepare(
               `INSERT INTO ocr_content_cache (
                  content_hash, source_url, mime_type, text, text_r2_bucket, text_r2_key,
                  text_preview, provider_key, confidence, text_length
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(content_hash) DO UPDATE SET
-                 source_url = excluded.source_url,
-                 mime_type = excluded.mime_type,
-                 text = excluded.text,
-                 text_r2_bucket = excluded.text_r2_bucket,
-                 text_r2_key = excluded.text_r2_key,
-                 text_preview = excluded.text_preview,
-                 provider_key = excluded.provider_key,
-                 confidence = excluded.confidence,
-                 text_length = excluded.text_length,
-                 last_used_at = CURRENT_TIMESTAMP`,
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .bind(
               contentHash,
               job.source_url,
               image.mimeType,
-              storedText.legacyText,
-              storedText.bucket,
-              storedText.key,
+              cached.text,
+              cached.text_r2_bucket,
+              cached.text_r2_key,
               storedText.preview,
-              provider.provider_key,
+              cached.provider_key,
               null,
-              storedText.length,
-            ),
-          attemptStatement(db, job.id, provider.provider_key, "succeeded", result.httpStatus || null, latency, text.length, null, null),
-          usageStatement(db, provider.provider_key, job.id, contentHash, 1, "counted"),
-          quotaIncrementStatement(db, provider.provider_key),
-          providerHealthStatement(db, provider.provider_key, "ready", null),
-          ...knowledgeStatements,
-          ...successTerminalStatements(db, auth, job, {
-            assetId: job.asset_id,
-            franchiseId: job.franchise_id,
-            contentHash,
-            providerKey: provider.provider_key,
-            textLength: text.length,
-          }),
-        ]);
-        return processedResult(job, "succeeded", provider.provider_key, text.length, "provider");
-      } catch (error) {
-        lastError = error;
-        const latency = Date.now() - started;
-        const textTooShort = isTextTooShortFailure(error);
-        const quotaFailure = isQuotaFailure(error);
-        const rateLimitFailure = isRateLimitFailure(error);
-        if (textTooShort) textTooShortCount += 1;
-        else if (rateLimitFailure) rateLimitPauseCount += 1;
-        else if (quotaFailure) quotaPauseCount += 1;
-        else hardFailureCount += 1;
-        const failureStatements = [
-          attemptStatement(
-            db,
-            job.id,
-            provider.provider_key,
-            textTooShort ? "skipped" : quotaFailure ? "quota_exhausted" : "failed",
-            error.httpStatus || null,
-            latency,
-            Number(error.textLength || 0),
-            error.code || "OCR_PROVIDER_FAILED",
-            cleanError(error.message),
-          ),
-        ];
-        if (textTooShort) {
-          failureStatements.push(providerHealthStatement(db, provider.provider_key, "ready", null));
-        } else {
-          failureStatements.push(rateLimitFailure
-            ? providerCooldownStatement(db, provider.provider_key, nextRateCooldown(provider), cleanError(error.message))
-            : providerHealthStatement(db, provider.provider_key, quotaFailure ? "exhausted" : "ready", cleanError(error.message)));
+              cached.text_length,
+            );
+        const inserted = oneChange(db);
+        const addressGuard = unreservedObjectStatements(db, [job.source_url]);
+        const cachePointer = cacheRecorded(cached);
+        const cacheStatements = linkedWriteStatements(db, storedText.reservation || null, {
+          requires: sourceLive,
+          writes: [cacheInsert, ...inserted, ...addressGuard],
+          pointer: cachePointer,
+        });
+        const spent = [providerHealthStatement(db, provider.provider_key, "ready", null)];
+        if (!await run(() => renewOcrJobClaim(db, job))) return claimLostResult(job);
+        const claim = claimStatements(db, job);
+        const terminal = successTerminalStatements(db, auth, job, {
+          assetId: job.asset_id,
+          franchiseId: job.franchise_id,
+          contentHash,
+          providerKey: provider.provider_key,
+          textLength: text.length,
+        });
+        try {
+          await commitJob(db, run, {
+            statements: [
+              ...claim,
+              ...cacheStatements,
+              attemptStatement(db, job.id, provider.provider_key, "succeeded", result.httpStatus || null, latency, text.length, null, null),
+              ...spent,
+              ...knowledgeStatements,
+              ...terminal,
+            ],
+            exact: [...claim, cacheInsert, ...inserted, ...addressGuard, ...cacheStatements.exact, ...knowledgeStatements.exact, ...terminal.exact],
+            proof: [
+              jobSaved(job, contentHash),
+              cachePointer,
+              knowledgeStatements.proof,
+              ...dropped([storedText.reservation, knowledgeStatements.reservation]),
+            ],
+          });
+        } catch (error) {
+          // Only a definite rollback may fall back to another run's value.
+          if (!rolledBack(error)) throw error;
+          const winner = await run(() => db.prepare("SELECT * FROM ocr_content_cache WHERE content_hash = ? LIMIT 1").bind(contentHash).first());
+          if (!winner || (storedText.key && winner.text_r2_key === storedText.key)) throw error;
+          // Another run recorded this content first. Its value is used; this run's objects stay reserved.
+          return await finishFromCache(db, env, auth, job, winner, contentHash, run, spent);
         }
-        if (!await renewOcrJobClaim(db, job)) return claimLostResult(job);
-        await db.batch(failureStatements);
+        return processedResult(job, "succeeded", provider.provider_key, text.length, "provider");
       }
+
+      const failure = providerFailure(result);
+      const { effect } = failure;
+      lastError = failure;
+      const textTooShort = isTextTooShortFailure(failure);
+      const quotaFailure = isQuotaFailure(failure);
+      const rateLimitFailure = isRateLimitFailure(failure);
+      if (textTooShort) textTooShortCount += 1;
+      else if (rateLimitFailure) rateLimitPauseCount += 1;
+      else if (quotaFailure) quotaPauseCount += 1;
+      else hardFailureCount += 1;
+      const failureStatements = [
+        attemptStatement(
+          db,
+          job.id,
+          provider.provider_key,
+          textTooShort ? "skipped" : quotaFailure && effect !== "unknown" ? "quota_exhausted" : "failed",
+          failure.httpStatus || null,
+          latency,
+          Number(failure.textLength || 0),
+          failure.code || "OCR_PROVIDER_FAILED",
+          cleanError(failure.message),
+        ),
+      ];
+      if (textTooShort) {
+        failureStatements.push(providerHealthStatement(db, provider.provider_key, "ready", null));
+      } else {
+        failureStatements.push(rateLimitFailure
+          ? providerCooldownStatement(db, provider.provider_key, nextRateCooldown(provider), cleanError(failure.message))
+          : providerHealthStatement(db, provider.provider_key, quotaFailure && effect !== "unknown" ? "exhausted" : "ready", cleanError(failure.message)));
+      }
+      // An unknown effect keeps the mark: the call is never repeated, and no other provider is asked.
+      if (effect === "unknown") {
+        await writeClock()(() => db.batch(failureStatements));
+        throw new UnresolvedCommit();
+      }
+      if (!await renewOcrJobClaim(db, job)) return claimLostResult(job);
+      await clearHold(db, job, failureStatements, effect === "short" ? null : barrier.reservation);
     }
 
     if (rateLimitPauseCount > 0 && hardFailureCount === 0) {
@@ -816,13 +918,333 @@ async function processJob(db, env, auth, job, providerState, options) {
     await failJob(db, job, lastError?.message || "Semua provider OCR gagal atau sudah mencapai limit.");
     return processedResult(job, "failed", "", 0, cleanError(lastError?.message || "FAILED"), providers.length);
   } catch (error) {
+    // A held job, an unknown commit and an expired deadline end the run without another write to the job.
+    if (job.held || error instanceof UnresolvedCommit || isDeadline(error)) {
+      const note = isDeadline(error) ? "OCR_DEADLINE" : "OCR_COMMIT_UNRESOLVED";
+      return processedResult(job, "unresolved", "", 0, note, providers.length, "Hasil OCR belum bisa dipastikan. Job ditahan untuk diperiksa manual dan tidak diulang otomatis.");
+    }
     await failJob(db, job, error.message);
     return processedResult(job, "failed", "", 0, cleanError(error.message), providers.length);
   }
 }
 
+/** What an answer with nothing to store means, as a fixed diagnostic. Anything unrecognised is unknown. */
+function providerFailure({ outcome, httpStatus = null, textLength = 0 }) {
+  const failure = (effect, code, message) => Object.assign(providerAttemptError(code, message, httpStatus, textLength), { effect });
+  switch (outcome) {
+    case "short":
+      return failure("short", "OCR_TEXT_TOO_SHORT", "Provider tidak mengembalikan teks yang cukup untuk dipakai.");
+    case "refused":
+      return failure("refused", "OCR_PROVIDER_HTTP_ERROR", `Provider OCR menolak permintaan (HTTP ${httpStatus}).`);
+    case "not_sent":
+      return failure("not_sent", "OCR_PROVIDER_NOT_CALLED", "Provider OCR tidak bisa dipanggil. Periksa kredensial dan konfigurasi provider.");
+    default:
+      return failure("unknown", "OCR_EFFECT_UNKNOWN", `Balasan provider OCR tidak pasti${httpStatus ? ` (HTTP ${httpStatus})` : ""}.`);
+  }
+}
+
+/** Aborts the batch unless the statement just before it changed exactly one row. */
+function oneChange(db) {
+  return commitGuard(db, "changes() = 1", []);
+}
+
+/**
+ * The restart barrier, written under this run's claim and source before a first effect. With a provider it also
+ * reserves one usage unit, only while the provider's captured period has capacity and, for a capped run, the day
+ * does too. States: `held` (confirmed, with the reservation and what must still hold when the request leaves),
+ * `claim_lost`, `exhausted`, `day_spent`; an unconfirmed write that the records do not prove throws, and nothing is
+ * sent.
+ */
+async function holdJob(db, job, { provider = null, contentHash = null, quota = null, dailyCap = null } = {}) {
+  const run = writeClock();
+  if (!await run(() => renewOcrJobClaim(db, job))) return { state: "claim_lost" };
+  const mark = db
+    .prepare("UPDATE ocr_jobs SET error_message = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'running' AND started_at = ? AND source_url IS ?")
+    .bind(EFFECT_PENDING, job.id, job.claimStartedAt, job.source_url);
+  const statements = [mark, ...oneChange(db)];
+  const proof = [heldCondition(job)];
+  const limits = [];
+  const charged = []; // must still hold after the unit is counted
+  const day = new Date().toISOString().slice(0, 10);
+  let reservation = null;
+  let dispatch = null;
+  if (provider) {
+    reservation = Object.freeze({
+      eventId: `ocrusage:${job.id}:${provider.provider_key}:${job.claimStartedAt}`,
+      providerKey: provider.provider_key,
+      period: quota.period,
+      resetAt: quota.resetAt,
+      limit: quota.limit,
+      trialEndsAt: quota.trialEndsAt,
+      requiresPeriod: quota.requiresPeriod,
+      capped: dailyCap !== null,
+    });
+    if (dailyCap !== null) limits.push({ state: "day_spent", sql: `${DAY_UNITS} < ?`, params: [dailyCap] });
+    limits.push({ state: "exhausted", sql: CAPACITY, params: periodOf(reservation) });
+    const usage = usageStatement(db, reservation.eventId, provider.provider_key, job.id, contentHash, 1, "counted");
+    const increment = quotaIncrementStatement(db, provider.provider_key);
+    charged.push({ sql: OPEN_PERIOD, params: periodOf(reservation) });
+    if (dailyCap !== null) {
+      charged.push({
+        sql: `EXISTS (SELECT 1 FROM ocr_provider_usage_events WHERE id = ? AND date(created_at) = date('now')) AND ${DAY_UNITS} <= ?`,
+        params: [reservation.eventId, dailyCap],
+      });
+    }
+    const guards = (conditions) => conditions.flatMap((condition) => commitGuard(db, condition.sql, condition.params));
+    statements.push(...guards(limits), usage, ...oneChange(db), increment, ...oneChange(db), ...guards(charged));
+    // A lost reply is read back against the same conditions: an ended period or day authorises nothing.
+    proof.push(usageEvent(job, reservation, "counted"), ...charged);
+    dispatch = Object.freeze([
+      ...proof,
+      { sql: "EXISTS (SELECT 1 FROM ocr_jobs WHERE id = ? AND source_url IS ?)", params: [job.id, job.source_url] },
+      { sql: COUNTED_UNIT, params: periodOf(reservation) },
+    ]);
+  }
+  const before = job.held;
+  // Set before sending: the write may land even when no reply does.
+  job.held = true;
+  try {
+    const replies = await run(() => db.batch(statements));
+    if (acknowledged(replies, statements, new Map([[mark, { exact: 1 }]]))) return { state: "held", reservation, dispatch };
+  } catch (error) {
+    if (rolledBack(error)) {
+      job.held = before;
+      if (!await run(() => renewOcrJobClaim(db, job))) return { state: "claim_lost" };
+      for (const limit of limits) {
+        if (!await run(() => db.prepare(`SELECT 1 AS free WHERE ${limit.sql}`).bind(...limit.params).first())) return { state: limit.state };
+      }
+      // The UTC day turned inside the batch: pause like any ended period.
+      if (dailyCap !== null && new Date().toISOString().slice(0, 10) !== day) return { state: "exhausted" };
+      throw error;
+    }
+  }
+  if (await proven(db, run, proof)) return { state: "held", reservation, dispatch };
+  throw new UnresolvedCommit();
+}
+
+/**
+ * Lifts the barrier after a confirmed refusal, nothing sent, or a complete answer with nothing to store. `unused`
+ * names a reservation that was not spent: its unit goes back only to the period that reserved it. Every step must
+ * change exactly its one row and the end state must hold, or the batch rolls back and the job stays held.
+ */
+async function clearHold(db, job, writes, unused) {
+  const clear = db
+    .prepare("UPDATE ocr_jobs SET error_message = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'running' AND started_at = ? AND error_message IS ?")
+    .bind(job.id, job.claimStartedAt, EFFECT_PENDING);
+  const proof = [{
+    sql: "EXISTS (SELECT 1 FROM ocr_jobs WHERE id = ? AND status = 'running' AND started_at = ? AND error_message IS NULL)",
+    params: [job.id, job.claimStartedAt],
+  }];
+  const steps = [clear];
+  if (unused) {
+    const decrement = db
+      .prepare(
+        `UPDATE ocr_provider_configs SET quota_used = quota_used - 1, updated_at = CURRENT_TIMESTAMP
+         WHERE ${SAME_PERIOD} AND quota_used >= 1 AND (COALESCE(free_quota_limit, 0) = 0 OR ${PERIOD_CURRENT})`,
+      )
+      .bind(...periodOf(unused));
+    const refund = db
+      .prepare("UPDATE ocr_provider_usage_events SET status = 'refunded' WHERE id = ? AND provider_key = ? AND job_id = ? AND units = 1 AND status = 'counted'")
+      .bind(unused.eventId, unused.providerKey, job.id);
+    steps.unshift(decrement, refund);
+    proof.push(usageEvent(job, unused, "refunded"));
+  }
+  const statements = [
+    ...writes,
+    ...steps.flatMap((step) => [step, ...oneChange(db)]),
+    ...proof.flatMap((condition) => commitGuard(db, condition.sql, condition.params)),
+  ];
+  const run = writeClock();
+  try {
+    const replies = await run(() => db.batch(statements));
+    if (acknowledged(replies, statements, new Map(steps.map((step) => [step, { exact: 1 }])))) {
+      job.held = false;
+      return;
+    }
+  } catch (error) {
+    if (rolledBack(error)) throw new UnresolvedCommit();
+  }
+  if (!await proven(db, run, proof)) throw new UnresolvedCommit();
+  job.held = false;
+}
+
+/** The captured provider, period and boundary, unchanged. */
+const SAME_PERIOD = "provider_key = ? AND free_quota_period IS ? AND quota_reset_at IS ?";
+/** That period is still running, or the provider is unlimited. */
+const OPEN_PERIOD = `EXISTS (SELECT 1 FROM ocr_provider_configs WHERE ${SAME_PERIOD} AND (COALESCE(free_quota_limit, 0) = 0 OR ${PERIOD_CURRENT}))`;
+/** The same, with a unit still free. */
+const CAPACITY = `EXISTS (SELECT 1 FROM ocr_provider_configs WHERE ${SAME_PERIOD}
+  AND (COALESCE(free_quota_limit, 0) = 0 OR (COALESCE(quota_used, 0) < free_quota_limit AND ${PERIOD_CURRENT})))`;
+
+/** The captured period's count, for a limited provider, holds at least the reserved unit and no more than the limit. */
+const COUNTED_UNIT = `EXISTS (SELECT 1 FROM ocr_provider_configs WHERE ${SAME_PERIOD} AND (COALESCE(free_quota_limit, 0) = 0
+  OR (typeof(free_quota_limit) = 'integer' AND typeof(quota_used) = 'integer' AND quota_used BETWEEN 1 AND free_quota_limit)))`;
+
+/** Time that must remain in a period or capped day beyond what the last read took. */
+const DISPATCH_MARGIN_MS = 250;
+
+/**
+ * One bounded read, just before transport: the provider still switched on with the limit, period and trial end the
+ * unit was reserved under, the held job, its counted unit, and the running period, day and trial. Returns a test, to
+ * be called directly before sending, of whether every time that applies still covers the time passed since the read
+ * began; null when the read proves nothing.
+ */
+async function dispatchWindow(db, { reservation, dispatch }) {
+  const since = runClock(0);
+  const row = await writeClock()(() => db
+    .prepare(
+      `SELECT CASE WHEN free_quota_limit > 0 AND free_quota_period IN ('daily', 'monthly', 'compute_daily')
+          THEN (julianday(quota_reset_at) - julianday('now')) * 86400000.0 END AS period_ms,
+        ${reservation.capped ? "(julianday('now', 'start of day', '+1 day') - julianday('now')) * 86400000.0" : "NULL"} AS day_ms,
+        (julianday(trial_ends_at) - julianday('now')) * 86400000.0 AS trial_ms
+       FROM ocr_provider_configs
+       WHERE provider_key = ? AND is_enabled = 1 AND free_quota_limit IS ? AND free_quota_period IS ?
+         AND quota_reset_at IS ? AND trial_ends_at IS ? AND ${TRIAL_CURRENT}
+         AND ${dispatch.map((condition) => condition.sql).join(" AND ")}`,
+    )
+    .bind(
+      reservation.providerKey, reservation.limit, reservation.period, reservation.resetAt, reservation.trialEndsAt,
+      ...dispatch.flatMap((condition) => condition.params),
+    )
+    .first());
+  if (!row) return null;
+  // The reservation says which times must be there. The reply never does: an applicable one is a finite number, any
+  // other is exactly null.
+  const required = {
+    period_ms: reservation.requiresPeriod,
+    day_ms: reservation.capped,
+    trial_ms: reservation.trialEndsAt !== null,
+  };
+  return () => {
+    const spent = -since();
+    return Number.isFinite(spent) && spent >= 0 && Object.entries(required).every(([field, needed]) => (needed
+      ? Number.isFinite(row[field]) && row[field] > spent + DISPATCH_MARGIN_MS
+      : row[field] === null));
+  };
+}
+
+const periodOf = (reservation) => [reservation.providerKey, reservation.period, reservation.resetAt];
+
+const usageEvent = (job, reservation, status) => ({
+  sql: "EXISTS (SELECT 1 FROM ocr_provider_usage_events WHERE id = ? AND provider_key = ? AND job_id = ? AND units = 1 AND status = ?)",
+  params: [reservation.eventId, reservation.providerKey, job.id, status],
+});
+
+function heldCondition(job) {
+  return {
+    sql: "EXISTS (SELECT 1 FROM ocr_jobs WHERE id = ? AND status = 'running' AND started_at = ? AND error_message IS ?)",
+    params: [job.id, job.claimStartedAt, EFFECT_PENDING],
+  };
+}
+
+/** Records a job from a cached value: the listing gets its own copy of the text. `spent` records a provider call. */
+async function finishFromCache(db, env, auth, job, cached, contentHash, run, spent = []) {
+  const text = await run(() => readOcrTextObject(env, cached, "text"));
+  if (text.length < MIN_OCR_TEXT_CHARS) throw new Error("Cache OCR tidak memiliki teks yang bisa dipakai.");
+  const length = Number(cached.text_length || 0);
+  // Marked before the first object or record write. Already marked when a provider was asked.
+  if ((await holdJob(db, job)).state === "claim_lost") return claimLostResult(job);
+  const knowledgeStatements = await successStatements(db, env, auth, job, {
+    contentHash,
+    providerKey: cached.provider_key,
+    text,
+    textLength: length,
+    method: `ocr_cache_${cached.provider_key}`,
+    run,
+  });
+  if (!await run(() => renewOcrJobClaim(db, job))) return claimLostResult(job);
+  const claim = claimStatements(db, job);
+  // Only the row that was read is touched, and it must still be that row when the batch commits.
+  const same = cacheRecorded(cached);
+  const touch = db.prepare(`UPDATE ocr_content_cache SET last_used_at = CURRENT_TIMESTAMP WHERE ${CACHE_IDENTITY}`).bind(...same.params);
+  const touched = oneChange(db);
+  const present = commitGuard(db, same.sql, same.params);
+  const terminal = successTerminalStatements(db, auth, job, {
+    assetId: job.asset_id,
+    franchiseId: job.franchise_id,
+    contentHash,
+    providerKey: cached.provider_key,
+    textLength: length,
+  });
+  await commitJob(db, run, {
+    statements: [
+      ...claim,
+      touch,
+      ...touched,
+      attemptStatement(db, job.id, cached.provider_key, "cache_hit", null, null, length, null, null),
+      ...spent,
+      ...knowledgeStatements,
+      ...present,
+      ...terminal,
+    ],
+    exact: [...claim, touch, ...touched, ...knowledgeStatements.exact, ...present, ...terminal.exact],
+    proof: [
+      jobSaved(job, contentHash),
+      same,
+      knowledgeStatements.proof,
+      ...dropped([knowledgeStatements.reservation]),
+    ],
+  });
+  return processedResult(job, "succeeded", cached.provider_key, length, "cache_hit");
+}
+
+/**
+ * Commits one run's success. Only a complete reply counts; after a thrown or malformed one the records must prove
+ * the whole batch, within the same deadline.
+ */
+async function commitJob(db, run, { statements, exact, proof }) {
+  let failure = null;
+  try {
+    const replies = await run(() => db.batch(statements));
+    if (acknowledged(replies, statements, new Map(exact.map((statement) => [statement, { exact: 1 }])))) return;
+  } catch (error) {
+    failure = error;
+  }
+  if (await proven(db, run, proof)) return;
+  if (failure && rolledBack(failure)) throw failure;
+  throw new UnresolvedCommit();
+}
+
+/** True only when one read shows every condition; a failed or late read proves nothing. */
+async function proven(db, run, conditions) {
+  try {
+    const row = await run(() => db
+      .prepare(`SELECT CASE WHEN ${conditions.map((condition) => `(${condition.sql})`).join(" AND ")} THEN 1 ELSE 0 END AS settled`)
+      .bind(...conditions.flatMap((condition) => condition.params))
+      .first());
+    return row?.settled === 1;
+  } catch (_error) {
+    return false;
+  }
+}
+
+/** The job ended under this run's claim with this content. */
+function jobSaved(job, contentHash) {
+  return {
+    sql: "EXISTS (SELECT 1 FROM ocr_jobs WHERE id = ? AND status = 'succeeded' AND started_at = ? AND content_hash = ?)",
+    params: [job.id, job.claimStartedAt, contentHash],
+  };
+}
+
+const CACHE_IDENTITY = "content_hash = ? AND provider_key IS ? AND text_r2_bucket IS ? AND text_r2_key IS ? AND text_length IS ? AND text IS ?";
+
+/** The cache row holds exactly these values. */
+function cacheRecorded(row) {
+  return {
+    sql: `EXISTS (SELECT 1 FROM ocr_content_cache WHERE ${CACHE_IDENTITY})`,
+    params: [row.content_hash, row.provider_key ?? null, row.text_r2_bucket ?? null, row.text_r2_key ?? null, row.text_length ?? null, row.text ?? null],
+  };
+}
+
+function dropped(reservations) {
+  return reservations.filter(Boolean).map((reservation) => ({
+    sql: "NOT EXISTS (SELECT 1 FROM asset_cleanup_outbox WHERE id = ?)",
+    params: [reservation.id],
+  }));
+}
+
 async function successStatements(db, env, auth, job, result) {
-  const listing = await loadListing(db, job.franchise_id);
+  const listing = await result.run(() => loadListing(db, job.franchise_id));
   const candidates = extractProposalCandidatesFromText(result.text);
   const actorUserId = effectiveActorUserId(auth, job);
   return proposalKnowledgeStatements(db, {
@@ -840,27 +1262,44 @@ async function successStatements(db, env, auth, job, result) {
       actorUserId,
       siteId: SITE_FRANCHISEE_ID,
       revision: job.claimStartedAt,
+      reserveRequires: [claimCondition(job)],
+      run: result.run,
     });
+}
+
+/** True only while this run still holds the job. Read `claimStartedAt` when called: renewing changes it. */
+function claimCondition(job) {
+  return {
+    sql: "EXISTS (SELECT 1 FROM ocr_jobs WHERE id = ? AND status = 'running' AND started_at = ?)",
+    params: [job.id, job.claimStartedAt],
+  };
+}
+
+function claimStatements(db, job) {
+  const condition = claimCondition(job);
+  return commitGuard(db, condition.sql, condition.params);
 }
 
 function successTerminalStatements(db, auth, job, result) {
   const actorUserId = effectiveActorUserId(auth, job);
-  return [
-    db
+  const update = db
       .prepare(
         `UPDATE ocr_jobs
          SET status = 'succeeded', provider_key = ?, content_hash = ?, attempt_count = attempt_count + 1,
              completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP, error_message = NULL
          WHERE id = ? AND status = 'running' AND started_at = ?`,
       )
-      .bind(result.providerKey, result.contentHash, job.id, job.claimStartedAt),
-    auditStatement(db, "dashboard.ocr_jobs.succeeded", "ocr_jobs", job.id, {
-      asset_id: job.asset_id,
-      franchise_id: job.franchise_id,
-      provider_key: result.providerKey,
-      text_length: result.textLength,
-    }, actorUserId),
-  ];
+      .bind(result.providerKey, result.contentHash, job.id, job.claimStartedAt);
+  // The batch cannot commit unless the job really ended.
+  const saved = jobSaved(job, result.contentHash);
+  const guards = commitGuard(db, saved.sql, saved.params);
+  const audit = auditStatement(db, "dashboard.ocr_jobs.succeeded", "ocr_jobs", job.id, {
+    asset_id: job.asset_id,
+    franchise_id: job.franchise_id,
+    provider_key: result.providerKey,
+    text_length: result.textLength,
+  }, actorUserId);
+  return Object.assign([update, ...guards, audit], { exact: [update, ...guards] });
 }
 
 async function loadListing(db, franchiseId) {
@@ -940,13 +1379,13 @@ function attemptStatement(db, jobId, providerKey, status, httpStatus, latencyMs,
     .bind(`ocrattempt_${randomId()}`, jobId, providerKey || null, status, httpStatus, latencyMs, textLength || 0, errorCode, errorMessage);
 }
 
-function usageStatement(db, providerKey, jobId, contentHash, units, status) {
+function usageStatement(db, id, providerKey, jobId, contentHash, units, status) {
   return db
     .prepare(
       `INSERT INTO ocr_provider_usage_events (id, provider_key, job_id, content_hash, units, status)
        VALUES (?, ?, ?, ?, ?, ?)`,
     )
-    .bind(`ocrusage_${randomId()}`, providerKey, jobId, contentHash, units, status);
+    .bind(id, providerKey, jobId, contentHash, units, status);
 }
 
 function providerHealthStatement(db, providerKey, healthStatus, errorMessage) {
@@ -977,9 +1416,9 @@ async function failJob(db, job, message) {
       `UPDATE ocr_jobs
        SET status = 'failed', error_message = ?, attempt_count = attempt_count + 1,
            completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ? AND status = 'running' AND started_at = ?`,
+       WHERE id = ? AND status = 'running' AND started_at = ? AND error_message IS NOT ?`,
     )
-    .bind(cleanError(message), job.id, job.claimStartedAt)
+    .bind(cleanError(message), job.id, job.claimStartedAt, EFFECT_PENDING)
     .run();
 }
 
@@ -989,9 +1428,9 @@ async function pauseJob(db, job, message) {
       `UPDATE ocr_jobs
        SET status = 'pending', error_message = ?,
            started_at = NULL, completed_at = NULL, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ? AND status = 'running' AND started_at = ?`,
+       WHERE id = ? AND status = 'running' AND started_at = ? AND error_message IS NOT ?`,
     )
-    .bind(cleanError(message), job.id, job.claimStartedAt)
+    .bind(cleanError(message), job.id, job.claimStartedAt, EFFECT_PENDING)
     .run();
 }
 
@@ -1015,9 +1454,9 @@ function markJobNeedsReviewStatement(db, jobId, claimStartedAt, message, userId)
       `UPDATE ocr_jobs
        SET status = 'needs_review', error_message = ?, requested_by_user_id = ?,
            completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ? AND status = 'running' AND started_at = ?`,
+       WHERE id = ? AND status = 'running' AND started_at = ? AND error_message IS NOT ?`,
     )
-    .bind(cleanError(message), userId, jobId, claimStartedAt);
+    .bind(cleanError(message), userId, jobId, claimStartedAt, EFFECT_PENDING);
 }
 
 function onlyMissingCandidates(candidates, listing) {
@@ -1051,7 +1490,9 @@ function maskJobRow(row) {
     status: row.status,
     provider_key: row.provider_key || "",
     attempt_count: Number(row.attempt_count || 0),
-    error_message: row.error_message || "",
+    error_message: row.error_message === EFFECT_PENDING
+      ? "Tertahan: hasil OCR belum pasti; perlu diperiksa manual dan tidak diulang otomatis."
+      : row.error_message || "",
     created_at: row.created_at || null,
     updated_at: row.updated_at || null,
   };

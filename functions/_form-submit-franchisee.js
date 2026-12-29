@@ -1,3 +1,4 @@
+import { activeActorStatements } from "./_active-actor.js";
 import {
   auditStatement,
   cleanPayload,
@@ -50,6 +51,7 @@ export async function handleFranchiseeSubmit(db, data, actor) {
       ),
     legacySourceStatement(db, "FRANCHISEE", publicId, data.email || data.whatsapp || data.name, "franchisee_profiles", profileId, payload),
     auditStatement(db, "franchisee.submit", "franchisee_profiles", profileId, { source: "form-submit" }, actor.id),
+    ...activeActorStatements(db, actor.id),
   ]);
 
   return jsonResponse({

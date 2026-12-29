@@ -18,8 +18,16 @@ export function assertAdmin(auth) {
   if (!isAdmin(auth)) throw new AuthError("Aksi ini hanya boleh dilakukan admin.", 403, "ADMIN_REQUIRED");
 }
 
+export function assertNetworkAdmin(auth) {
+  if (!isNetworkAdmin(auth)) throw new AuthError("Aksi ini hanya boleh dilakukan admin jaringan.", 403, "NETWORK_ADMIN_REQUIRED");
+}
+
 export function isAdmin(auth) {
   return (auth.roles || []).some((role) => role.role === "admin");
+}
+
+export function isNetworkAdmin(auth) {
+  return (auth.roles || []).some((role) => role.role === "admin" && role.scope_type === "network" && role.scope_id === "network");
 }
 
 export function parseJson(value, fallback) {

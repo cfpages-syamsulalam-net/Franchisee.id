@@ -35,7 +35,7 @@ const checks: Array<{ route: string; handler: Handler; request?: Request; allow:
   { route: "/google-contacts-start", handler: googleContactsStart.onRequestGet, allow: "POST" },
   { route: "/payment-method-upload", handler: paymentMethodUpload.onRequestGet, allow: "POST" },
   { route: "/premium-email-worker", handler: premiumEmailWorker.onRequestGet, allow: "" },
-  { route: "/premium-receipt-upload", handler: premiumReceiptUpload.onRequestGet, allow: "POST" },
+  { route: "/premium-receipt-upload", handler: premiumReceiptUpload.onRequestPatch, allow: "GET, POST" },
   { route: "/profile-data", handler: profileData.onRequestPut, allow: "GET, POST" },
   { route: "/profile-upload", handler: profileUpload.onRequestGet, allow: "POST" },
   { route: "/proposal-download", handler: proposalDownload.onRequestGet, allow: "" },

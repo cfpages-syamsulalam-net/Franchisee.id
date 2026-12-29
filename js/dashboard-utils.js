@@ -92,7 +92,21 @@
     return '<a class="' + escapeAttr(pillActionClass(config.tone)) + '"' + renderAttrs(attrs) + '><i class="' + escapeAttr(config.icon || "fas fa-external-link-alt") + '" aria-hidden="true"></i><span>' + escapeHtml(config.label || "Buka") + '</span></a>';
   }
 
+  // The mark of a listed record that was gone or changed when its detail was asked for; only for that version.
+  function staleMark(marks, kind, row) {
+    var mark = marks && marks[kind + ":" + row.id];
+    return mark && mark.version === String(row.version || "") ? mark : null;
+  }
+
+  // What such a row shows instead: no detail button and no decision control, only an explicit refresh.
+  function renderStaleDetail(mark) {
+    return '<span class="dash-muted" data-stale-detail>' + (mark.gone ? "Data ini sudah tidak tersedia." : "Data ini sudah berubah.") + '</span> ' +
+      '<button type="button" class="dash-link-button" data-refresh-dashboard>Muat ulang dashboard</button>';
+  }
+
   window.FranchiseDashboardUtils = {
+    staleMark: staleMark,
+    renderStaleDetail: renderStaleDetail,
     escapeHtml: escapeHtml,
     escapeAttr: escapeAttr,
     formatCurrency: formatCurrency,

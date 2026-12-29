@@ -4,6 +4,8 @@ import { logOperationEvent } from "./_telemetry.js";
 import { OWNER_REVIEW_REASON, queueOwnerReview } from "./_profile-owner-review.js";
 import { ownableFranchiseSql } from "./_ownership.js";
 import { extractProposalKnowledge, proposalKnowledgeStatements } from "./_proposal-knowledge.js";
+import { activeActorCondition, ownedListingCondition } from "./_active-actor.js";
+import { linkedWriteStatements, putOnce, reserveObjectWrite, writeClock, writeSettled } from "./_object-writes.js";
 
 const ASSET_TYPES = {
   logo: {
@@ -85,7 +87,17 @@ export async function onRequestPost(context) {
     const publicUrl = joinUrl(publicBaseUrl, objectKey);
 
     const proposalBuffer = assetType === "proposal" ? await file.arrayBuffer() : null;
-    await bucket.put(objectKey, proposalBuffer || file.stream(), {
+    const ownership = ownedListingCondition(listing.id, actor.id);
+    // Recorded before the file is stored, so account erasure waits and the object is never untracked. One deadline
+    // covers reservation, put, link and reconciliation.
+    const run = writeClock();
+    const reservation = await run(() => reserveObjectWrite(db, {
+      key: objectKey,
+      userId: actor.id,
+      franchiseId: listing.id,
+      requires: [activeActorCondition(actor.id), ownership],
+    }));
+    await run(() => putOnce(bucket, objectKey, proposalBuffer || file.stream(), file.size, {
       httpMetadata: {
         contentType: file.type || "application/octet-stream",
       },
@@ -94,10 +106,10 @@ export async function onRequestPost(context) {
         uploaded_by_user_id: actor.id,
         asset_type: assetType,
       },
-    });
+    }));
 
     const assetId = `asset_${randomId()}`;
-    await db.batch([
+    const writes = [
       db
         .prepare(
           `INSERT INTO franchise_assets (
@@ -128,16 +140,48 @@ export async function onRequestPost(context) {
           field: config.column,
         },
       }) : []),
-    ]);
+    ];
+    const pointer = {
+      sql: `EXISTS (SELECT 1 FROM franchise_assets WHERE id = ? AND franchise_id = ? AND r2_bucket = 'FRANCHISE_ASSETS'
+        AND r2_key = ? AND status = 'active')`,
+      params: [assetId, listing.id, objectKey],
+    };
+    const linked = linkedWriteStatements(db, reservation, {
+      // Nothing is attached for a deleted account, or to a listing that changed hands while the file uploaded.
+      requires: [
+        activeActorCondition(actor.id),
+        ownership,
+        {
+          sql: "EXISTS (SELECT 1 FROM franchises WHERE id = ? AND owner_user_id IS ? AND status <> 'archived')",
+          params: [listing.id, listing.owner_user_id ?? null],
+        },
+      ],
+      writes,
+      pointer,
+    });
+    let failure = null;
+    try {
+      await run(() => db.batch(linked));
+    } catch (error) {
+      failure = error;
+    }
+    // Only the records say whether it was attached; a reply can be lost after the commit.
+    if (!(await run(() => writeSettled(db, reservation, pointer)))) {
+      if (/review_commit_guards|CHECK constraint/.test(String(failure?.message || ""))) {
+        return jsonResponse({ success: false, message: "Listing atau akun berubah saat file diunggah. Muat ulang lalu coba lagi." }, { status: 409 });
+      }
+      throw new Error("upload link unconfirmed");
+    }
     if (published) {
       const review = await queueOwnerReview(db, actor, listing.id, { [config.column]: publicUrl }, listing, "json_diff");
-      if (!review.pending) return jsonResponse({ success: false, message: "Usulan baru saja diputuskan. Muat ulang dan unggah lagi." }, { status: 409 });
+      if (!review.pending) return jsonResponse({ success: false, message: review.refused ? review.message : "Usulan baru saja diputuskan. Muat ulang dan unggah lagi." }, { status: 409 });
     }
 
     let knowledgeStatus = null;
     if (proposalBuffer) {
       knowledgeStatus = "processing";
       const extraction = persistProposalKnowledge({
+        ownership,
         db,
         env,
         buffer: proposalBuffer,
@@ -167,13 +211,14 @@ export async function onRequestPost(context) {
   } catch (error) {
     const authResponse = authErrorResponse(error);
     if (authResponse) return authResponse;
+    // Fixed wording only: a storage or database error can carry an object key or file content.
     await logOperationEvent(env.franchise_db, {
       eventType: "api.profile_upload.failed",
       severity: "error",
       route: "/profile-upload",
-      message: error.message,
+      message: "PROFILE_UPLOAD_FAILED",
     });
-    return jsonResponse({ success: false, message: error.message || "File belum bisa diunggah." }, { status: 500 });
+    return jsonResponse({ success: false, message: "File belum bisa diunggah. Silakan coba lagi." }, { status: 500 });
   }
 }
 
@@ -198,23 +243,31 @@ async function loadOwnedListing(db, actor, franchiseId) {
     .first();
 }
 
-async function persistProposalKnowledge({ db, env, buffer, listing, assetId, actorUserId }) {
+async function persistProposalKnowledge({ db, env, buffer, listing, assetId, actorUserId, ownership }) {
   try {
     const result = await extractProposalKnowledge(buffer, listing);
-    await db.batch(await proposalKnowledgeStatements(db, {
+    const run = writeClock();
+    const statements = await proposalKnowledgeStatements(db, {
       assetId,
       listing,
       result,
       env,
       actorUserId,
       siteId: SITE_FRANCHISEE_ID,
-    }));
+      requires: [ownership],
+      run,
+    });
+    try {
+      await run(() => db.batch(statements));
+    } catch (error) {
+      if (!(await run(() => writeSettled(db, statements.reservation, statements.proof)))) throw error;
+    }
   } catch (error) {
     await logOperationEvent(db, {
       eventType: "proposal.knowledge.extract_failed",
       severity: "warning",
       route: "/profile-upload",
-      message: error.message,
+      message: "PROPOSAL_EXTRACT_FAILED",
       metadata: { franchise_id: listing.id, asset_id: assetId },
     }).catch(() => {});
   }

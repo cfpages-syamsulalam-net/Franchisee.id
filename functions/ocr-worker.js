@@ -69,30 +69,34 @@ export async function onRequestPost({ request, env }) {
       id: "ocr_worker",
       roles: [{ role: "admin" }],
     };
-    const result = await runOcrJobs(env.franchise_db, env, auth, { maxJobs, batchId });
+    // The job limit is a scheduling hint; the daily cap is checked again by every reservation.
+    const result = await runOcrJobs(env.franchise_db, env, auth, { maxJobs, batchId, dailyCap: workerUsage.safety_cap });
     let next_trigger = null;
-    if (batchId && result.batch && !["completed", "failed", "cancelled", "paused_rate_limit", "paused_quota"].includes(result.batch.status)) {
+    if (batchId && result.batch && !result.batch.only_held && !["completed", "failed", "cancelled", "paused_rate_limit", "paused_quota"].includes(result.batch.status)) {
       next_trigger = await triggerOcrScheduler(env.franchise_db, env, { id: batchId }, {
         providerKey: payload.source || "",
         limit: requestedLimit,
         delay: payload.next_delay || "75s",
       });
     }
+    // Usage comes from the recorded units: a processed job may have spent none, one or several.
+    const after = await getOcrWorkerUsage(env.franchise_db, env);
     const summary = {
       source: payload.source || "scheduled",
       batch_id: batchId,
       requested_limit: requestedLimit,
       processed_count: result.processed_count,
+      unresolved_count: result.unresolved_count,
       provider_count: result.provider_count,
-      used_today: workerUsage.used_today + Number(result.processed_count || 0),
-      used_quota: workerUsage.used + Number(result.processed_count || 0),
-      daily_cap: workerUsage.cap,
-      remaining_quota: Math.max(0, workerUsage.remaining - Number(result.processed_count || 0)),
+      used_today: after.used_today,
+      used_quota: after.used,
+      daily_cap: after.cap,
+      remaining_quota: after.remaining,
       processed: result.processed,
       batch: result.batch,
       next_trigger,
     };
-    await logWorkerEvent(env, summary, result.processed?.some((item) => item.status === "failed") ? "warning" : "info");
+    await logWorkerEvent(env, summary, result.processed?.some((item) => item.status === "failed" || item.status === "unresolved") ? "warning" : "info");
     return jsonResponse({ success: true, summary });
   } catch (error) {
     await logOperationEvent(env.franchise_db, {

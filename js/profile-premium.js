@@ -155,7 +155,7 @@
               </div>
             </div>
           ` : ""}
-          ${order.proof_url ? `<p class="fr-profile-muted"><a class="fr-profile-text-link" href="${attr(order.proof_url)}" target="_blank" rel="noopener">Bukti transfer sudah diunggah</a></p>` : ""}
+          ${Number(order.proof_available) === 1 && order.confirmation_id ? `<p class="fr-profile-muted"><button class="fr-profile-text-link" type="button" data-download-receipt="${attr(order.confirmation_id)}">Unduh bukti transfer</button> <span>Bukti transfer sudah diunggah dan sedang diverifikasi.</span></p>` : ""}
         </div>
         ${pendingConfirmation ? `<div class="fr-profile-notice"><i class="fas fa-clock" aria-hidden="true"></i><div>Konfirmasi sudah masuk dan sedang dicek.</div></div>` : premiumConfirmationForm(order)}
       `;

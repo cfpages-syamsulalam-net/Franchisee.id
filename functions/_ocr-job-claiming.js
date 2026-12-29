@@ -1,6 +1,11 @@
 import { normalizeOcrText } from "./_ocr-provider-adapters.js";
 
 export const STALE_RUNNING_JOB_MINUTES = 15;
+/**
+ * Stored in `error_message` of a running job once a provider call or a first write may have happened. Such a job is
+ * held: nothing releases, resets or re-queues it, and only its own save or a proven refusal clears the mark.
+ */
+export const EFFECT_PENDING = "OCR_EFFECT_PENDING_V1";
 
 export async function claimPendingJobs(db, maxJobs, jobId = "", batchId = "") {
   const scopedJobId = textOrNull(jobId);
@@ -75,9 +80,9 @@ export async function releaseUnprocessedJobs(db, jobs, reason) {
       `UPDATE ocr_jobs
        SET status = 'pending', error_message = COALESCE(error_message, ?),
            started_at = NULL, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ? AND status = 'running' AND started_at = ?`,
+       WHERE id = ? AND status = 'running' AND started_at = ? AND error_message IS NOT ?`,
     )
-    .bind(cleanOcrError(reason), job.id, job.claimStartedAt)));
+    .bind(cleanOcrError(reason), job.id, job.claimStartedAt, EFFECT_PENDING)));
 }
 
 export async function releaseStaleRunningJobs(db, batchId = "", jobId = "") {
@@ -92,12 +97,14 @@ export async function releaseStaleRunningJobs(db, batchId = "", jobId = "") {
            started_at = NULL,
            updated_at = CURRENT_TIMESTAMP
        WHERE status = 'running'
+         AND error_message IS NOT ?
          AND datetime(started_at) <= datetime('now', ?)
          AND (? IS NULL OR batch_id = ?)
          AND (? IS NULL OR id = ?)`,
     )
     .bind(
       `Job running lebih dari ${STALE_RUNNING_JOB_MINUTES} menit; otomatis dikembalikan ke antrean.`,
+      EFFECT_PENDING,
       `-${STALE_RUNNING_JOB_MINUTES} minutes`,
       scopedBatchId,
       scopedBatchId,

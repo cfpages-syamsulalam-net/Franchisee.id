@@ -1,4 +1,5 @@
 import { auditStatement, randomId } from "./_profile-utils.js";
+import { activeActorStatements, unreservedObjectStatements } from "./_active-actor.js";
 import { SITE_FRANCHISEE_ID, siteRebuildStatements } from "./_site-publish-queue.js";
 import {
   INVALID_WHATSAPP_PAIR_MESSAGE,
@@ -26,6 +27,7 @@ function parseJsonObject(raw) {
 }
 
 export const OWNER_REVIEW_REASON = "Perubahan pemilik setelah listing diterbitkan";
+export const REFUSED_ADDRESS_MESSAGE = "Salah satu alamat file tidak bisa dipakai lagi. Muat ulang, lalu pakai alamat lain atau unggah ulang.";
 
 export async function queueOwnerReview(db, actor, franchiseId, changes, previous, fieldName) {
   const pending = await db.prepare(`SELECT id, old_value, suggested_value FROM listing_edit_suggestions
@@ -45,7 +47,9 @@ export async function queueOwnerReview(db, actor, franchiseId, changes, previous
   }
   if (pending) return { pending: true, suggestion_id: pending.id, existing: true };
   const id = `suggestion_${randomId()}`;
-  await db.batch([
+  // Neither the proposal nor its old snapshot may attach an object that cleanup holds or has removed.
+  const objects = unreservedObjectStatements(db, [...Object.values(oldValues), ...Object.values(suggestedValues)]);
+  const statements = [
     db.prepare(`INSERT INTO listing_edit_suggestions
       (id, franchise_id, site_id, suggested_by_user_id, status, field_name, old_value, suggested_value, reason)
       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)`)
@@ -53,7 +57,15 @@ export async function queueOwnerReview(db, actor, franchiseId, changes, previous
         JSON.stringify(oldValues), JSON.stringify(suggestedValues), OWNER_REVIEW_REASON),
     auditStatement(db, 'profile.listing.review_requested', 'franchises', franchiseId,
       { suggestion_id: id, fields: Object.keys(suggestedValues), field_name: fieldName }, actor.id),
-  ]);
+    ...objects,
+    ...activeActorStatements(db, actor.id),
+  ];
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    if (!objects.length || !/review_commit_guards|CHECK constraint/.test(String(error?.message || error))) throw error;
+    return { pending: false, refused: true, message: REFUSED_ADDRESS_MESSAGE };
+  }
   return { pending: true, suggestion_id: id };
 }
 // Public brand identity/contact fields an owner may change only through admin review.

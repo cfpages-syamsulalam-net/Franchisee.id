@@ -1,3 +1,4 @@
+import { rowVersion } from "./_review-guards.js";
 import { randomId, safeJson, textOrNull } from "./_premium-ops-utils.js";
 
 export const PREMIUM_EVENT_TYPES = new Set([
@@ -20,28 +21,35 @@ export const PREMIUM_NOTIFICATION_TYPES = new Set([
   "premium_expiring",
 ]);
 
+// A row that names a person is written only while that account is active, in the writing statement itself: these
+// run after the decision they report, and the account may have been erased in between.
+const ACTIVE_USER = "EXISTS (SELECT 1 FROM users WHERE id = ? AND status = 'active')";
+const inserted = (result) => Number(result?.meta?.changes) === 1;
+
 export async function recordPremiumEvent(db, event, context = {}) {
   if (!db || !PREMIUM_EVENT_TYPES.has(event?.event_type)) return null;
   try {
     const id = `premium_event_${randomId()}`;
-    await db
+    const userId = event.user_id || context.userId || null;
+    const result = await db
       .prepare(
         `INSERT INTO premium_funnel_events (
            id, user_id, franchise_id, order_id, event_type, surface, channel, metadata
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) ${userId ? `SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${ACTIVE_USER}` : "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"}`,
       )
       .bind(
         id,
-        event.user_id || context.userId || null,
+        userId,
         event.franchise_id || null,
         event.order_id || null,
         event.event_type,
         textOrNull(event.surface) || null,
         textOrNull(event.channel) || null,
         safeJson(event.metadata || {}),
+        ...(userId ? [userId] : []),
       )
       .run();
-    return id;
+    return inserted(result) ? id : null;
   } catch (_error) {
     return null;
   }
@@ -69,11 +77,11 @@ export async function createPremiumNotification(db, notification) {
   if (!db || !notification?.user_id || !PREMIUM_NOTIFICATION_TYPES.has(notification.notification_type)) return null;
   try {
     const id = `premium_note_${randomId()}`;
-    await db
+    const result = await db
       .prepare(
         `INSERT INTO premium_notifications (
            id, user_id, franchise_id, order_id, notification_type, title, message, action_url
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${ACTIVE_USER}`,
       )
       .bind(
         id,
@@ -84,9 +92,10 @@ export async function createPremiumNotification(db, notification) {
         textOrNull(notification.title) || "Info Premium",
         textOrNull(notification.message) || "",
         textOrNull(notification.action_url) || null,
+        notification.user_id,
       )
       .run();
-    return id;
+    return inserted(result) ? id : null;
   } catch (_error) {
     return null;
   }
@@ -115,16 +124,21 @@ export async function queueNotificationEmail(db, email) {
   if (!db || !toEmail) return null;
   try {
     const id = `email_${randomId()}`;
-    await db
+    const userId = email.user_id || email.userId || null;
+    // Mail for an account goes only to that account's present primary address.
+    const result = await db
       .prepare(
         `INSERT INTO notification_email_queue (
            id, user_id, to_email, subject, body_text, body_html, category,
            related_entity_type, related_entity_id
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) ${userId
+          ? `SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? FROM users u
+             WHERE u.id = ? AND u.status = 'active' AND lower(trim(u.primary_email)) = lower(trim(?))`
+          : "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"}`,
       )
       .bind(
         id,
-        email.user_id || email.userId || null,
+        userId,
         toEmail,
         textOrNull(email.subject) || "Info Franchisee.id",
         textOrNull(email.body_text || email.bodyText) || "",
@@ -132,9 +146,10 @@ export async function queueNotificationEmail(db, email) {
         textOrNull(email.category) || "general",
         textOrNull(email.related_entity_type || email.relatedEntityType) || null,
         textOrNull(email.related_entity_id || email.relatedEntityId) || null,
+        ...(userId ? [userId, toEmail] : []),
       )
       .run();
-    return id;
+    return inserted(result) ? id : null;
   } catch (_error) {
     return null;
   }
@@ -182,23 +197,21 @@ export async function loadNotificationEmailQueueSummary(db) {
   }
 }
 
+// Dashboard list: no recipient, subject, body or error text. Those load for one selected row only.
 export async function loadNotificationEmailQueueRows(db, limit = 20) {
   try {
     const result = await db
       .prepare(
-        `SELECT
-           id, user_id, to_email, subject, category, status, related_entity_type, related_entity_id,
-           body_html, provider, provider_message_id, attempt_count, next_attempt_at, last_error,
-           sent_at, created_at, updated_at
+        `SELECT id, category, status, attempt_count, created_at, updated_at
          FROM notification_email_queue
          ORDER BY created_at DESC
          LIMIT ?`,
       )
       .bind(Math.max(1, Math.min(Number(limit || 20), 50)))
       .all();
-    return result.results || [];
+    return (result.results || []).map((row) => ({ ...row, kind: "email", title: row.category, version: rowVersion("email", row) }));
   } catch (_error) {
-    return [];
+    return null;
   }
 }
 

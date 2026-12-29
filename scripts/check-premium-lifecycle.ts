@@ -7,43 +7,38 @@ import { loadDueEmails } from "../functions/_premium-email-worker.js";
 import { expirePremiumAfterGrace } from "../functions/_premium-lifecycle.js";
 // @ts-ignore Pages Functions are JavaScript modules without generated declarations.
 import { premiumCanonicalUrl } from "../functions/_premium.js";
+import { d1, makeDb } from "./_review-fixture";
 
-const calls: Array<{ sql: string; params: unknown[] }> = [];
-const candidateRows = [
-  { id: "email_claimed", to_email: "owner@example.com", subject: "A", body_text: "A", body_html: "", category: "premium", attempt_count: 0 },
-  { id: "email_raced", to_email: "owner2@example.com", subject: "B", body_text: "B", body_html: "", category: "premium", attempt_count: 1 },
-];
-
-const db = {
-  prepare(sql: string) {
-    return {
-      bind(...params: unknown[]) {
-        calls.push({ sql, params });
-        return {
-          async all() {
-            assert.match(sql, /locked_at IS NULL OR locked_at <= datetime\('now', \?\)/);
-            assert.equal(params[1], "-15 minutes");
-            return { results: candidateRows };
-          },
-          async run() {
-            assert.match(sql, /SET locked_at = CURRENT_TIMESTAMP/);
-            assert.match(sql, /WHERE id = \?/);
-            assert.match(sql, /status IN \('pending', 'failed'\)/);
-            assert.match(sql, /next_attempt_at IS NULL OR next_attempt_at <= CURRENT_TIMESTAMP/);
-            assert.match(sql, /locked_at IS NULL OR locked_at <= datetime\('now', \?\)/);
-            assert.equal(params[2], "-15 minutes");
-            return { meta: { changes: params[0] === "email_claimed" ? 1 : 0 } };
-          },
-        };
-      },
+/** Only an unclaimed row that is still the one read is claimed, and a claim is never taken over by age. */
+async function checkMailClaims() {
+  const sqlite = makeDb();
+  try {
+    sqlite.exec(`INSERT INTO notification_email_queue(id,to_email,subject,body_text,locked_at) VALUES
+      ('due','one@example.invalid','A','A',NULL), ('raced','two@example.invalid','B','B',NULL),
+      ('old','three@example.invalid','C','C',datetime('now','-2 days'))`);
+    const db: any = d1(sqlite);
+    const prepare = db.prepare;
+    let raced = false;
+    db.prepare = (sql: string) => {
+      const statement = prepare(sql);
+      if (sql.includes("SET locked_at = ?") && !raced) {
+        raced = true;
+        sqlite.exec("UPDATE notification_email_queue SET body_text = 'newer' WHERE id = 'raced'");
+      }
+      return statement;
     };
-  },
-};
+    const rows = await loadDueEmails(db, 20);
+    assert.deepEqual(rows.map((row: any) => row.id), ["due"]);
+    assert.match(String(sqlite.prepare("SELECT locked_at FROM notification_email_queue WHERE id='due'").get()!.locked_at), /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{9}$/);
+    assert.deepEqual((await loadDueEmails(db, 20)).map((row: any) => row.id), ["raced"]);
+    assert.equal((await loadDueEmails(db, 20)).length, 0);
+  } finally {
+    sqlite.close();
+  }
+}
 
 async function main() {
-  const rows = await loadDueEmails(db, 20);
-  assert.deepEqual(rows.map((row: any) => row.id), ["email_claimed"]);
-  assert.equal(calls.length, 3);
+  await checkMailClaims();
 
   const profilePremium = readFileSync("functions/_profile-premium.js", "utf8");
   assert.match(profilePremium, /o\.status IN \('pending_payment', 'confirmation_submitted'\)/);

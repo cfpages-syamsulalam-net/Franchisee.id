@@ -1,3 +1,14 @@
+## 2026-12-29 — Sign-in setting restored
+
+- Fixes sign-in after the previous release. The sign-in setting now comes from the Cloudflare Pages variable, not from code.
+
+## 2026-12-29 — Private files, account deletion and review panel
+
+- Premium payment receipts are stored in private storage and downloaded only by the payer or an admin.
+- Account deletion removes stored files and public pages in tracked steps and reports what is still pending.
+- The admin proof panel reads and changes data only for a current admin, and stops cleanly when the sign-in changes.
+- Migration `0062_receipt_asset_order_link.sql`. Automatic brand-proof checking stays switched off.
+
 ## 2026-12-29 — Franchisee profiles open again
 
 - A signed-in franchisee could not open Profil ("Layanan data akun sedang tidak tersedia"): the suggestions list asked about every listing in one database query, above its limit. It asks in batches now.

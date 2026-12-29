@@ -1,4 +1,5 @@
 import { AuthError } from "./_clerk-auth.js";
+import { verifyReceiptAsset } from "./_receipt-assets.js";
 import {
   PREMIUM_NETWORK_SITE_IDS,
   PREMIUM_PLAN_CODE,
@@ -7,6 +8,7 @@ import {
   premiumSubscriptionId,
 } from "./_premium.js";
 import { SITE_ID, EDIT_FIELD_NAME, sanitizeChanges, updateListingStatement } from "./_dashboard-schemas.js";
+import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-predicate.mjs";
 import { getListingSnapshot, hasAutoApproval } from "./_dashboard-queries.js";
 import { auditStatement, assertAdmin, isAdmin, jsonResponse, parseJson, randomId } from "./_dashboard-utils.js";
 import { manualLocationSummary, manualLocationWriteStatements } from "./_location-writes.js";
@@ -18,11 +20,15 @@ import {
 } from "./_profile-owner-review.js";
 import { refreshDashboardQualityChecks } from "./_quality-checks.js";
 import { fanoutSiteRebuildStatements, getPublishedSiteIdsForFranchise, siteRebuildStatements } from "./_site-publish-queue.js";
-import { createPremiumNotification, queueNotificationEmail, recordPremiumEvent, updatePremiumSettings } from "./_premium-ops.js";
+import { createPremiumNotification, queueNotificationEmail, recordPremiumEvent } from "./_premium-ops.js";
+import { normalizePremiumSettings, premiumSettingsStatements } from "./_premium-settings.js";
+import { unreservedObjectStatements } from "./_active-actor.js";
+import { isErasedEmail } from "./_account-erasure.js";
 import { OUTREACH_EVENT_TO_PIPELINE_STATUS, normalizeOutreachPipelineStatus } from "../src/lib/outreach-pipeline.js";
 import { outreachEventOutcomeForStatus, outreachStatusStatement } from "./_outreach-status.js";
 import {
   adminActorPredicate,
+  isEffectiveAdminGrant,
   brandReviewVersion,
   claimReviewVersion,
   commitGuardStatements,
@@ -30,6 +36,7 @@ import {
   editReviewVersion,
   guardedAuditStatement,
   isVersionMatch,
+  networkAdminActorPredicate,
 } from "./_review-guards.js";
 import {
   DEFAULT_TRADEMARK_NOTICE,
@@ -124,7 +131,9 @@ export async function handleUpdateOutreachStatus(db, auth, data) {
 
 export async function handleSuggestEdit(db, auth, data) {
   const changes = sanitizeChanges(data.changes);
-  const listing = await getListingSnapshot(db, data.franchise_id);
+  const admin = isAdmin(auth);
+  // Staff may only propose (or auto-apply) changes to a listing the public can already see.
+  const listing = await getListingSnapshot(db, data.franchise_id, { publicOnly: !admin });
   if (!listing) return jsonResponse({ success: false, error: "LISTING_NOT_FOUND" }, { status: 404 });
 
   const oldValues = {};
@@ -132,11 +141,24 @@ export async function handleSuggestEdit(db, auth, data) {
     oldValues[field] = listing[field] ?? null;
   });
 
-  const admin = isAdmin(auth);
   const autoApproved = admin || (await hasAutoApproval(db, auth.id));
   const status = admin ? "approved" : autoApproved ? "auto_approved" : "pending";
   const suggestionId = `suggestion_${randomId()}`;
+  // Re-checked at commit: an active proposer and, for staff, a still-public listing and a still-active auto-approval.
+  const conditions = ["EXISTS (SELECT 1 FROM users WHERE id = ? AND status = 'active')"];
+  const conditionParams = [auth.id];
+  if (!admin) {
+    conditions.push(`EXISTS (SELECT 1 FROM franchise_site_publications p JOIN franchises f ON f.id = p.franchise_id
+      WHERE p.site_id = ? AND f.id = ? AND ${PUBLIC_LISTING_PREDICATE})`);
+    conditionParams.push(SITE_ID, data.franchise_id);
+    if (autoApproved) {
+      conditions.push(`EXISTS (SELECT 1 FROM staff_auto_approval_rules
+        WHERE staff_user_id = ? AND site_id = ? AND scope = 'listing_suggestions' AND is_active = 1)`);
+      conditionParams.push(auth.id, SITE_ID);
+    }
+  }
   const statements = [
+    ...commitGuardStatements(db, decisionToken(), conditions.join(" AND "), conditionParams),
     db
       .prepare(
         `INSERT INTO listing_edit_suggestions (
@@ -158,6 +180,8 @@ export async function handleSuggestEdit(db, auth, data) {
         autoApproved ? new Date().toISOString() : null,
         autoApproved ? "Applied from dashboard edit form." : null,
       ),
+    // A pending proposal and its old snapshot name objects too, so both are held to the same rule as an applied value.
+    ...unreservedObjectStatements(db, [...Object.values(changes), ...Object.values(oldValues)]),
     auditStatement(db, "dashboard.edit.suggest", "franchise", data.franchise_id, {
       suggestion_id: suggestionId,
       status,
@@ -186,7 +210,14 @@ export async function handleSuggestEdit(db, auth, data) {
     );
   }
 
-  await db.batch(statements);
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    if (/review_commit_guards|CHECK constraint/.test(String(error))) {
+      return jsonResponse({ success: false, error: "LISTING_CHANGED", message: "Listing atau izin Anda berubah. Muat ulang dashboard." }, { status: 409 });
+    }
+    throw error;
+  }
   return jsonResponse({ success: true, suggestion_id: suggestionId, status, applied: autoApproved });
 }
 
@@ -300,7 +331,8 @@ export async function handleReviewEditSuggestion(db, auth, data) {
          )
          AND NOT EXISTS (
            SELECT 1 FROM franchisor_profiles fp WHERE fp.id IS ? AND fp.updated_at IS NOT ?
-         )`,
+         )${approved ? `
+         AND EXISTS (SELECT 1 FROM users u WHERE u.id = listing_edit_suggestions.suggested_by_user_id AND u.status = 'active')` : ""}`,
     )
     .bind(
       status, auth.id, reviewNotes, token, JSON.stringify(selectedFields),
@@ -394,6 +426,7 @@ export async function handleReviewEditSuggestion(db, auth, data) {
     ];
     statements.push(
       db.prepare(updateSql).bind(...updateBind),
+      ...unreservedObjectStatements(db, Object.values(changes)),
       guardedAuditStatement(
         db,
         editWon,
@@ -1324,57 +1357,120 @@ export async function handleUpdateListingLocations(db, auth, data) {
   return jsonResponse({ success: true, location_count: locations.length });
 }
 
+async function commitConflictResponse(db, auth, errorCode, message) {
+  let revoked = false;
+  try {
+    const active = await db
+      .prepare(
+        `SELECT 1 AS ok
+         FROM users u
+         WHERE u.id = ?
+           AND u.status = 'active'
+           AND EXISTS (
+             SELECT 1 FROM user_roles ur
+             WHERE ur.user_id = u.id AND ur.role = 'admin'
+               AND ur.scope_type = 'network' AND ur.scope_id = 'network'
+           )
+         LIMIT 1`,
+      )
+      .bind(auth.id)
+      .first();
+    revoked = !active;
+  } catch (_error) {
+    revoked = false;
+  }
+  if (revoked) {
+    return jsonResponse({ success: false, error: "ADMIN_ACCESS_REVOKED", message: "Izin admin Anda sudah dicabut. Perubahan ditolak." }, { status: 403 });
+  }
+  return jsonResponse({ success: false, error: errorCode, message }, { status: 409 });
+}
+
 export async function handleUpdatePaymentMethod(db, auth, data) {
   assertAdmin(auth);
   const code = data.code || "manual_bca";
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO payment_methods (
-          id, code, method_type, label, account_name, account_number, provider, instructions,
-          sort_order, is_active, qris_image_url, qris_image_alt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 10, ?, ?, ?)
-        ON CONFLICT(code) DO UPDATE SET
-          method_type = excluded.method_type,
-          label = excluded.label,
-          account_name = excluded.account_name,
-          account_number = excluded.account_number,
-          provider = excluded.provider,
-          instructions = excluded.instructions,
-          qris_image_url = excluded.qris_image_url,
-          qris_image_alt = excluded.qris_image_alt,
-          is_active = excluded.is_active,
-          updated_at = CURRENT_TIMESTAMP`,
-      )
-      .bind(
-        `payment_method_${code.replace(/[^a-zA-Z0-9_-]/g, "") || "manual_bca"}`,
-        code,
-        data.method_type || "bank_transfer",
-        data.label,
-        data.account_name,
-        data.account_number,
-        data.provider,
-        data.instructions || "",
-        data.is_active ? 1 : 0,
-        data.qris_image_url || null,
-        data.qris_image_alt || null,
-      ),
-    auditStatement(db, "dashboard.payment_method.update", "payment_methods", code, {
-      label: data.label,
-      provider: data.provider,
-      method_type: data.method_type || "bank_transfer",
-      has_qris_image: Boolean(data.qris_image_url),
-      is_active: data.is_active,
-    }, auth.id),
-  ]);
+  const methodType = data.method_type || "bank_transfer";
+  const label = data.label ?? null;
+  const accountName = data.account_name ?? null;
+  const accountNumber = data.account_number ?? null;
+  const provider = data.provider ?? null;
+  const instructions = data.instructions || "";
+  const isActive = data.is_active ? 1 : 0;
+  const qrisImageUrl = data.qris_image_url || null;
+  const qrisImageAlt = data.qris_image_alt || null;
+
+  const existing = await db
+    .prepare("SELECT updated_at FROM payment_methods WHERE code = ? LIMIT 1")
+    .bind(code)
+    .first();
+
+  const preToken = decisionToken();
+  const preCondition = existing
+    ? `${networkAdminActorPredicate("guard_actor")} AND (SELECT updated_at FROM payment_methods WHERE code = ?) IS ?`
+    : `${networkAdminActorPredicate("guard_actor")} AND NOT EXISTS (SELECT 1 FROM payment_methods WHERE code = ?)`;
+  const preParams = existing ? [auth.id, code, existing.updated_at] : [auth.id, code];
+
+  const postToken = decisionToken();
+  const postCondition = `${networkAdminActorPredicate("guard_actor")} AND EXISTS (SELECT 1 FROM payment_methods WHERE code = ? AND method_type IS ? AND label IS ? AND account_name IS ? AND account_number IS ? AND provider IS ? AND instructions IS ? AND is_active IS ? AND qris_image_url IS ? AND qris_image_alt IS ?)`;
+  const postParams = [auth.id, code, methodType, label, accountName, accountNumber, provider, instructions, isActive, qrisImageUrl, qrisImageAlt];
+
+  try {
+    await db.batch([
+      ...commitGuardStatements(db, preToken, preCondition, preParams),
+      db
+        .prepare(
+          `INSERT INTO payment_methods (
+            id, code, method_type, label, account_name, account_number, provider, instructions,
+            sort_order, is_active, qris_image_url, qris_image_alt
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 10, ?, ?, ?)
+          ON CONFLICT(code) DO UPDATE SET
+            method_type = excluded.method_type,
+            label = excluded.label,
+            account_name = excluded.account_name,
+            account_number = excluded.account_number,
+            provider = excluded.provider,
+            instructions = excluded.instructions,
+            qris_image_url = excluded.qris_image_url,
+            qris_image_alt = excluded.qris_image_alt,
+            is_active = excluded.is_active,
+            updated_at = CURRENT_TIMESTAMP`,
+        )
+        .bind(
+          `payment_method_${code.replace(/[^a-zA-Z0-9_-]/g, "") || "manual_bca"}`,
+          code,
+          methodType,
+          label,
+          accountName,
+          accountNumber,
+          provider,
+          instructions,
+          isActive,
+          qrisImageUrl,
+          qrisImageAlt,
+        ),
+      auditStatement(db, "dashboard.payment_method.update", "payment_methods", code, {
+        label,
+        provider,
+        method_type: methodType,
+        has_qris_image: Boolean(qrisImageUrl),
+        is_active: data.is_active,
+      }, auth.id),
+      ...commitGuardStatements(db, postToken, postCondition, postParams),
+    ]);
+  } catch (error) {
+    if (/review_commit_guards|CHECK constraint/.test(String(error))) {
+      return commitConflictResponse(db, auth, "PAYMENT_METHOD_CONFLICT", "Metode pembayaran berubah atau izin Anda sudah tidak aktif. Muat ulang data.");
+    }
+    throw error;
+  }
   return jsonResponse({ success: true, payment_method_code: code });
 }
 
 export async function handleManageNotificationEmail(db, auth, data) {
   assertAdmin(auth);
+  const retry = data.email_action === "retry";
   const email = await db
     .prepare(
-      `SELECT id, status, category, to_email
+      `SELECT id, user_id, status, category, to_email, updated_at, locked_at
        FROM notification_email_queue
        WHERE id = ?
        LIMIT 1`,
@@ -1382,52 +1478,129 @@ export async function handleManageNotificationEmail(db, auth, data) {
     .bind(data.email_id)
     .first();
   if (!email) return jsonResponse({ success: false, error: "EMAIL_QUEUE_ITEM_NOT_FOUND" }, { status: 404 });
+  if (retry && isErasedEmail(email.to_email)) {
+    return jsonResponse({
+      success: false,
+      error: "EMAIL_QUEUE_ITEM_ERASED",
+      message: "Email ini sudah dikosongkan karena akun penerimanya dihapus, jadi tidak bisa dikirim ulang.",
+    }, { status: 409 });
+  }
+  const conflict = "Status email berubah atau izin Anda sudah tidak aktif. Muat ulang antrean.";
+  // A locked row is held by the mail worker, which already has the message; only that worker ends the claim.
+  if (email.locked_at !== null) return commitConflictResponse(db, auth, "EMAIL_QUEUE_CONFLICT", conflict);
 
-  const update = data.email_action === "retry"
+  const targetStatus = retry ? "pending" : "cancelled";
+  const allowedStatuses = retry ? "('failed', 'cancelled')" : "('pending', 'failed')";
+  const update = retry
     ? db
       .prepare(
         `UPDATE notification_email_queue
          SET status = 'pending',
              attempt_count = 0,
              next_attempt_at = CURRENT_TIMESTAMP,
-             locked_at = NULL,
              last_error = NULL,
              updated_at = CURRENT_TIMESTAMP
-         WHERE id = ? AND status IN ('failed', 'cancelled')`,
+         WHERE id = ? AND status = ? AND updated_at = ? AND locked_at IS NULL`,
       )
-      .bind(data.email_id)
+      .bind(data.email_id, email.status, email.updated_at)
     : db
       .prepare(
         `UPDATE notification_email_queue
          SET status = 'cancelled',
              next_attempt_at = NULL,
-             locked_at = NULL,
              updated_at = CURRENT_TIMESTAMP
-         WHERE id = ? AND status IN ('pending', 'failed')`,
+         WHERE id = ? AND status = ? AND updated_at = ? AND locked_at IS NULL`,
       )
-      .bind(data.email_id);
+      .bind(data.email_id, email.status, email.updated_at);
 
-  await db.batch([
-    update,
-    auditStatement(db, data.email_action === "retry" ? "premium.email.retry" : "premium.email.cancel", "notification_email_queue", data.email_id, {
-      status: email.status,
-      category: email.category,
-      to_email: email.to_email,
-    }, auth.id),
-  ]);
+  const preToken = decisionToken();
+  const preCondition = `${networkAdminActorPredicate("guard_actor")} AND EXISTS (SELECT 1 FROM notification_email_queue WHERE id = ? AND status IS ? AND updated_at IS ? AND user_id IS ? AND to_email IS ? AND status IN ${allowedStatuses} AND locked_at IS NULL)`;
+  const preParams = [auth.id, data.email_id, email.status, email.updated_at, email.user_id, email.to_email];
+
+  const postToken = decisionToken();
+  const postCondition = `${networkAdminActorPredicate("guard_actor")} AND EXISTS (SELECT 1 FROM notification_email_queue WHERE id = ? AND status = ?)`;
+  const postParams = [auth.id, data.email_id, targetStatus];
+
+  try {
+    await db.batch([
+      ...commitGuardStatements(db, preToken, preCondition, preParams),
+      update,
+      auditStatement(db, retry ? "premium.email.retry" : "premium.email.cancel", "notification_email_queue", data.email_id, {
+        status: email.status,
+        category: email.category,
+      }, auth.id),
+      ...commitGuardStatements(db, postToken, postCondition, postParams),
+    ]);
+  } catch (error) {
+    if (/review_commit_guards|CHECK constraint/.test(String(error))) {
+      return commitConflictResponse(db, auth, "EMAIL_QUEUE_CONFLICT", conflict);
+    }
+    throw error;
+  }
   return jsonResponse({ success: true, email_id: data.email_id, email_action: data.email_action });
 }
 
 export async function handleUpdatePremiumSettings(db, auth, data) {
   assertAdmin(auth);
-  const settings = await updatePremiumSettings(db, data, auth.id);
-  await db
-    .prepare(
-      `INSERT INTO audit_events (id, actor_user_id, source_site_id, action, entity_type, entity_id, metadata)
-       VALUES (?, ?, ?, 'premium.settings.update', 'premium_settings', 'premium_settings', ?)`,
-    )
-    .bind(`audit_${randomId()}`, auth.id, SITE_ID, JSON.stringify(settings))
-    .run();
+  const settings = normalizePremiumSettings(data);
+  const keys = Object.keys(settings);
+  let existingRows = [];
+  try {
+    const result = await db
+      .prepare(`SELECT setting_key, updated_at FROM premium_settings WHERE setting_key IN (${keys.map(() => "?").join(", ")})`)
+      .bind(...keys)
+      .all();
+    existingRows = result.results || [];
+  } catch (_error) {
+    existingRows = [];
+  }
+  const existingByKey = new Map(existingRows.map((item) => [item.setting_key, item.updated_at]));
+
+  const preParts = [networkAdminActorPredicate("guard_actor")];
+  const preParams = [auth.id];
+  for (const key of keys) {
+    if (existingByKey.has(key)) {
+      preParts.push("(SELECT updated_at FROM premium_settings WHERE setting_key = ?) IS ?");
+      preParams.push(key, existingByKey.get(key));
+    } else {
+      preParts.push("NOT EXISTS (SELECT 1 FROM premium_settings WHERE setting_key = ?)");
+      preParams.push(key);
+    }
+  }
+  const preToken = decisionToken();
+
+  const postParts = [networkAdminActorPredicate("guard_actor")];
+  const postParams = [auth.id];
+  for (const key of keys) {
+    const value = settings[key];
+    if (typeof value === "number") {
+      postParts.push("EXISTS (SELECT 1 FROM premium_settings WHERE setting_key = ? AND updated_by_user_id IS ? AND value_number IS ?)");
+      postParams.push(key, auth.id, Number(value || 0));
+    } else {
+      postParts.push("EXISTS (SELECT 1 FROM premium_settings WHERE setting_key = ? AND updated_by_user_id IS ? AND value_text IS ?)");
+      postParams.push(key, auth.id, value ?? "");
+    }
+  }
+  const postToken = decisionToken();
+
+  try {
+    await db.batch([
+      ...commitGuardStatements(db, preToken, preParts.join(" AND "), preParams),
+      ...premiumSettingsStatements(db, settings, auth.id),
+      db
+        .prepare(
+          `INSERT INTO audit_events (id, actor_user_id, source_site_id, action, entity_type, entity_id, metadata)
+           VALUES (?, ?, ?, 'premium.settings.update', 'premium_settings', 'premium_settings', ?)`,
+        )
+        .bind(`audit_${randomId()}`, auth.id, SITE_ID, JSON.stringify(settings)),
+      ...commitGuardStatements(db, postToken, postParts.join(" AND "), postParams),
+    ]);
+  } catch (error) {
+    if (/review_commit_guards|CHECK constraint/.test(String(error))) {
+      return commitConflictResponse(db, auth, "PREMIUM_SETTINGS_CONFLICT", "Pengaturan Premium berubah atau izin Anda sudah tidak aktif. Muat ulang halaman.");
+    }
+    throw error;
+  }
   return jsonResponse({ success: true, settings });
 }
 
@@ -1435,8 +1608,9 @@ export async function handleReviewPremiumPayment(db, auth, data) {
   assertAdmin(auth);
   const confirmation = await db
     .prepare(
-      `SELECT c.*, o.payable_amount, o.status AS order_status, o.plan_code, f.brand_name, f.slug,
-              u.primary_email AS user_email
+      `SELECT c.*, o.payable_amount, o.status AS order_status, o.plan_code, o.updated_at AS order_updated_at,
+              o.user_id AS order_user_id, o.franchise_id AS order_franchise_id,
+              f.brand_name, f.slug, u.primary_email AS user_email
        FROM premium_payment_confirmations c
        JOIN premium_orders o ON o.id = c.order_id
        JOIN franchises f ON f.id = c.franchise_id
@@ -1452,26 +1626,78 @@ export async function handleReviewPremiumPayment(db, auth, data) {
     return jsonResponse({ success: false, error: "PREMIUM_CONFIRMATION_ALREADY_REVIEWED", status: confirmation.review_status }, { status: 409 });
   }
 
+  // Payer and listing must be the order's own, with or without a receipt.
+  const sameParties = confirmation.user_id === confirmation.order_user_id
+    && confirmation.franchise_id === confirmation.order_franchise_id;
+  // The exact receipt that was verified, or its explicit absence, is proven again inside the batch.
+  let proofSql = "";
+  let proofParams = [];
+  if (confirmation.proof_asset_id) {
+    const asset = await db
+      .prepare(
+        `SELECT id, franchise_id, uploaded_by_user_id, asset_type, r2_bucket, r2_key,
+                public_url, legacy_url, status, mime_type, file_size_bytes
+         FROM franchise_assets
+         WHERE id = ?
+         LIMIT 1`,
+      )
+      .bind(confirmation.proof_asset_id)
+      .first();
+    const verdict = verifyReceiptAsset(asset, {
+      orderId: confirmation.order_id,
+      franchiseId: confirmation.order_franchise_id,
+      uploaderUserId: confirmation.order_user_id,
+    });
+    if (!verdict.ok || !sameParties) {
+      return jsonResponse({
+        success: false,
+        error: "PREMIUM_PROOF_UNVERIFIED",
+        message: "Bukti transfer tidak dapat diverifikasi. Minta pengguna mengunggah ulang bukti sebelum menyetujui atau menolak.",
+      }, { status: 409 });
+    }
+    proofSql = ` AND EXISTS (SELECT 1 FROM franchise_assets a
+      WHERE a.id = ? AND a.uploaded_by_user_id = ? AND a.franchise_id = ? AND a.asset_type = 'document'
+        AND a.status = 'active' AND a.r2_bucket = ? AND a.r2_key = ? AND a.public_url IS NULL AND a.legacy_url IS NULL
+        AND a.mime_type = ? AND a.file_size_bytes = ?)`;
+    proofParams = [
+      asset.id, asset.uploaded_by_user_id, asset.franchise_id, asset.r2_bucket, asset.r2_key,
+      asset.mime_type, asset.file_size_bytes,
+    ];
+  }
+  if (!sameParties) {
+    return jsonResponse({
+      success: false,
+      error: "PREMIUM_CONFIRMATION_CONFLICT",
+      message: "Konfirmasi ini tidak cocok dengan tagihannya. Periksa data sebelum memutuskan.",
+    }, { status: 409 });
+  }
+
   const approved = data.decision === "approve";
   const status = approved ? "approved" : "rejected";
   const orderStatus = approved ? "paid" : "rejected";
+  const preToken = decisionToken();
+  const parties = [confirmation.order_id, confirmation.user_id, confirmation.franchise_id, confirmation.proof_asset_id];
+  const confirmationSql = "SELECT 1 FROM premium_payment_confirmations c JOIN premium_orders o ON o.id = c.order_id AND o.user_id = c.user_id AND o.franchise_id = c.franchise_id WHERE c.id = ? AND c.order_id = ? AND c.user_id = ? AND c.franchise_id = ? AND c.proof_asset_id IS ?";
+  const preCondition = `${networkAdminActorPredicate("guard_actor")} AND EXISTS (${confirmationSql} AND c.review_status = 'pending' AND c.updated_at IS ? AND o.status IS ? AND o.updated_at IS ?)${proofSql}`;
+  const preParams = [auth.id, data.confirmation_id, ...parties, confirmation.updated_at, confirmation.order_status, confirmation.order_updated_at, ...proofParams];
   const statements = [
+    ...commitGuardStatements(db, preToken, preCondition, preParams),
     db
       .prepare(
         `UPDATE premium_payment_confirmations
          SET review_status = ?, reviewed_by_user_id = ?, reviewed_at = CURRENT_TIMESTAMP,
              review_notes = ?, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ?`,
+         WHERE id = ? AND review_status = 'pending' AND updated_at = ?`,
       )
-      .bind(status, auth.id, data.notes, data.confirmation_id),
+      .bind(status, auth.id, data.notes ?? null, data.confirmation_id, confirmation.updated_at),
     db
       .prepare(
         `UPDATE premium_orders
          SET status = ?, paid_at = CASE WHEN ? = 'paid' THEN CURRENT_TIMESTAMP ELSE paid_at END,
              updated_at = CURRENT_TIMESTAMP
-         WHERE id = ?`,
+         WHERE id = ? AND status = ? AND updated_at = ?`,
       )
-      .bind(orderStatus, orderStatus, confirmation.order_id),
+      .bind(orderStatus, orderStatus, confirmation.order_id, confirmation.order_status, confirmation.order_updated_at),
     auditStatement(db, approved ? "premium.payment.approve" : "premium.payment.reject", "premium_payment_confirmations", data.confirmation_id, {
       order_id: confirmation.order_id,
       franchise_id: confirmation.franchise_id,
@@ -1481,6 +1707,9 @@ export async function handleReviewPremiumPayment(db, auth, data) {
     }, auth.id),
   ];
 
+  // Nothing is announced unless the decision left its audit and, on approval, the subscription it promises.
+  const activation = [];
+  const activationParams = [];
   if (approved) {
     const currentSubscription = await db
       .prepare(
@@ -1495,6 +1724,10 @@ export async function handleReviewPremiumPayment(db, auth, data) {
     const renewalStartsAt = currentSubscription?.ends_at || null;
     const subscriptionId = premiumSubscriptionId(randomId);
     const premiumSitePlaceholders = PREMIUM_NETWORK_SITE_IDS.map(() => "?").join(", ");
+    activation.push(`EXISTS (SELECT 1 FROM franchise_subscriptions s
+      WHERE s.id = ? AND s.source_order_id = ? AND s.user_id = ? AND s.franchise_id = ? AND s.status = 'active'
+        AND datetime(s.ends_at) > datetime(s.starts_at) AND datetime(s.ends_at) > datetime('now'))`);
+    activationParams.push(subscriptionId, confirmation.order_id, confirmation.user_id, confirmation.franchise_id);
     statements.push(
       db
         .prepare(
@@ -1588,7 +1821,25 @@ export async function handleReviewPremiumPayment(db, auth, data) {
     }
   }
 
-  await db.batch(statements);
+  const postToken = decisionToken();
+  activation.push("EXISTS (SELECT 1 FROM audit_events d WHERE d.entity_type = 'premium_payment_confirmations' AND d.entity_id = ? AND d.action = ? AND d.actor_user_id = ?)");
+  activationParams.push(data.confirmation_id, approved ? "premium.payment.approve" : "premium.payment.reject", auth.id);
+  const postCondition = `${networkAdminActorPredicate("guard_actor")} AND EXISTS (${confirmationSql} AND c.review_status IS ? AND c.reviewed_by_user_id IS ? AND o.status IS ?)${proofSql} AND ${activation.join(" AND ")}`;
+  const postParams = [auth.id, data.confirmation_id, ...parties, status, auth.id, orderStatus, ...proofParams, ...activationParams];
+  statements.push(...commitGuardStatements(db, postToken, postCondition, postParams));
+
+  let results;
+  try {
+    results = await db.batch(statements);
+  } catch (error) {
+    if (/review_commit_guards|CHECK constraint/.test(String(error))) {
+      return commitConflictResponse(db, auth, "PREMIUM_CONFIRMATION_CONFLICT", "Konfirmasi pembayaran berubah atau izin Anda sudah tidak aktif. Muat ulang antrean.");
+    }
+    throw error;
+  }
+  if (Number(results[2]?.meta?.changes) !== 1 || Number(results[3]?.meta?.changes) !== 1) {
+    return commitConflictResponse(db, auth, "PREMIUM_CONFIRMATION_CONFLICT", "Konfirmasi pembayaran berubah atau izin Anda sudah tidak aktif. Muat ulang antrean.");
+  }
   await Promise.all([
     recordPremiumEvent(db, {
       event_type: approved ? "premium_payment_approved" : "premium_payment_rejected",
@@ -1642,10 +1893,33 @@ export async function handleReviewPremiumPayment(db, auth, data) {
 }
 
 function assertSiteOrNetworkAdmin(auth) {
-  const ok = (auth?.roles || []).some(
-    (r) => r && r.role === "admin" && (r.scope_type === "network" || r.site_id === SITE_ID || (!r.scope_type && !r.site_id)),
-  );
+  const ok = (auth?.roles || []).some(isEffectiveAdminGrant);
   if (!ok) throw new AuthError("Aksi ini hanya boleh dilakukan admin situs ini atau jaringan.", 403, "ADMIN_REQUIRED");
+}
+
+const PROOF_LIST_STATES = new Set([
+  "started", "certificate_check", "awaiting_signature", "letter_check", "granted", "hidden", "unverified",
+  "cancelled", "superseded", "expired", "withdrawn", "invalidated", "erased",
+]);
+
+// Stored times are UTC, as SQL or ISO text.
+function isUtcTimestamp(value) {
+  const match = typeof value === "string" && /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d{1,3})?Z?$/.exec(value);
+  if (!match) return false;
+  const exact = `${match[1]}T${match[2]}`;
+  const time = Date.parse(`${exact}Z`);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === exact;
+}
+
+// A row is used only when it carries every column the list and its version token are made from.
+function isCompleteProofRow(row) {
+  const named = (value) => typeof value === "string" && value.trim() !== "";
+  return Boolean(row) && named(row.id) && named(row.target_slug) && PROOF_LIST_STATES.has(row.state)
+    && isUtcTimestamp(row.updated_at)
+    && Number.isSafeInteger(row.material_generation) && row.material_generation >= 1
+    && Number.isSafeInteger(row.activation_version) && row.activation_version >= 0
+    && ["registration_number", "cert_brand_name", "decision_at", "operation_token"]
+      .every((key) => Object.hasOwn(row, key) && (row[key] === null || typeof row[key] === "string"));
 }
 
 export async function handleListBrandProofs(db, auth, data) {
@@ -1671,10 +1945,8 @@ export async function handleListBrandProofs(db, auth, data) {
     .first();
   const rows = await db
     .prepare(
-      `SELECT id, purpose, grant_type, publication_id, franchise_id, target_slug, state, reason_code,
-              registration_number, cert_brand_name, cert_class, holder_display_name,
-              protection_start, protection_end, permission_end, decision_at, withdrawal_reason,
-              withdrawn_at, operation_token, material_generation, activation_version, updated_at
+      `SELECT id, target_slug, state, registration_number, cert_brand_name, decision_at,
+              operation_token, material_generation, activation_version, updated_at
        FROM brand_proofs
        WHERE ${where.join(" AND ")}
        ORDER BY updated_at DESC, id DESC
@@ -1683,14 +1955,30 @@ export async function handleListBrandProofs(db, auth, data) {
     .bind(...params, limit, offset)
     .all();
   const { proofVersionToken } = await import("./_brand-proof-core.js");
+  // Nothing is projected until the whole answer has been read and checked.
+  if (rows?.success !== true || !Array.isArray(rows.results) || rows.results.length > limit
+    || !Number.isSafeInteger(countRow?.n) || countRow.n < 0) {
+    throw new Error("brand proof list read failed");
+  }
+  if (!rows.results.every(isCompleteProofRow)) throw new Error("brand proof row malformed");
   const items = [];
-  for (const row of rows.results || []) {
-    items.push({ ...row, version: await proofVersionToken(row) });
+  for (const row of rows.results) {
+    // The version covers columns the list does not send.
+    items.push({
+      id: row.id,
+      version: await proofVersionToken(row),
+      cert_brand_name: row.cert_brand_name,
+      target_slug: row.target_slug,
+      registration_number: row.registration_number,
+      state: row.state,
+      decision_at: row.decision_at,
+      updated_at: row.updated_at,
+    });
   }
   return jsonResponse({
     success: true,
     items,
-    total: Number(countRow?.n || items.length),
+    total: countRow.n,
     limit,
     offset,
   });
@@ -1802,8 +2090,9 @@ export async function handleSuspendBrandProofPolicy(db, auth, data) {
   batchStmts.push(
     guardedAuditStatement(
       db,
-      `EXISTS (SELECT 1 FROM brand_proof_policies WHERE policy_version = ? AND suspended_at IS NOT NULL)`,
-      [data.policy_version],
+      `EXISTS (SELECT 1 FROM brand_proof_policies WHERE policy_version = ? AND suspended_at IS NOT NULL)
+       AND ${adminActorPredicate("actor")}`,
+      [data.policy_version, auth.id],
       "brand_proof.policy_suspended",
       "brand_proof_policies",
       data.policy_version,
@@ -1854,7 +2143,16 @@ export async function handleSuspendBrandProofPolicy(db, auth, data) {
     );
   }
 
-  const res = await db.batch(batchStmts);
+  // Last, so the result positions above stay: a grant revoked since sign-in rolls the whole suspension back.
+  batchStmts.push(...commitGuardStatements(db, decisionToken(), adminActorPredicate("actor"), [auth.id]));
+
+  let res;
+  try {
+    res = await db.batch(batchStmts);
+  } catch (error) {
+    if (!/review_commit_guards|CHECK constraint/i.test(String(error))) throw error;
+    return jsonResponse({ success: false, error: "POLICY_SUSPEND_CONFLICT" }, { status: 409 });
+  }
   return jsonResponse({
     success: true,
     policy_version: data.policy_version,

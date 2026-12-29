@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -25,22 +26,66 @@ export function createTestDb() {
 export function liveSchemaCandidates(): string[] {
   return [
     process.env.FRANCHISEE_LIVE_SCHEMA,
-    path.resolve(root, "..", "jobs", "part2a-publish-labels", "real", "live-schema.sql"),
+    INTEGRATED_SCHEMA,
     path.resolve(root, "fixtures", "live-schema.sql"),
   ].filter((candidate): candidate is string => typeof candidate === "string" && candidate.length > 0);
 }
 
-export function createRealSchemaDb() {
-  const liveSchema = liveSchemaCandidates().find((candidate) => fs.existsSync(candidate));
-  if (!liveSchema) throw new Error("the supplied live schema fixture (live-schema.sql) is required for this test");
-  const db = new DatabaseSync(":memory:");
+// The snapshot supplied for the joined change. Integrated checks use it and fail without it.
+export const INTEGRATED_SCHEMA = path.resolve(root, "..", "jobs", "part4-integrate", "real", "live-schema.sql");
+
+// The additive migrations the joined change needs, in the order they apply.
+export const REQUIRED_MIGRATIONS = [
+  "0048_site_publish_attempts.sql",
+  "0049_review_decision_guards_and_trademark_notice.sql",
+  "0050_listing_declarations.sql",
+  "0051_listing_reports.sql",
+  "0052_legacy_queue_settlement.sql",
+  "0053_publish_attempt_source_revision.sql",
+  "0054_capture_legacy_declaration_holds.sql",
+  "0055_report_operations.sql",
+  "0056_listing_contacts.sql",
+  "0057_legacy_settlement_date_guard.sql",
+  "0058_franchise_packages_listing_index.sql",
+  "0059_legacy_settlement_earlier_failures.sql",
+  "0060_legacy_settlement_short_patterns.sql",
+  "0061_brand_proofs.sql",
+  "0062_receipt_asset_order_link.sql",
+];
+
+/** Loads a snapshot and every additive migration from 0048, each once, under the hosted ceilings, and checks the result. */
+export function applySchema(db: any, liveSchema: string = INTEGRATED_SCHEMA) {
+  if (!fs.existsSync(liveSchema)) throw new Error(`the supplied live schema fixture is required for this test: ${liveSchema}`);
   applyHostedLimits(db);
   db.exec("PRAGMA foreign_keys=ON");
   db.exec(fs.readFileSync(liveSchema, "utf8"));
   const additive = fs.readdirSync(path.join(root, "migrations"))
     .filter((entry) => entry.endsWith(".sql") && entry >= "0048")
     .sort();
+  assert.deepEqual(additive.slice(0, REQUIRED_MIGRATIONS.length), REQUIRED_MIGRATIONS, "additive migrations missing or out of order");
   for (const name of additive) db.exec(fs.readFileSync(path.join(root, "migrations", name), "utf8"));
+  const names = new Set(db.prepare("SELECT name FROM sqlite_schema").all().map((row: any) => row.name));
+  for (const name of [
+    "brand_proofs",
+    "brand_proof_files",
+    "brand_proof_challenges",
+    "brand_proof_rebuild_receipts",
+    "idx_franchise_assets_order_id",
+  ]) assert.ok(names.has(name), `schema object missing: ${name}`);
+  assert.ok(db.prepare("PRAGMA table_info(franchise_assets)").all().some((column: any) => column.name === "order_id"), "franchise_assets.order_id missing");
+  assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  return db;
+}
+
+export function createSchemaDb(liveSchema: string = INTEGRATED_SCHEMA) {
+  return applySchema(new DatabaseSync(":memory:"), liveSchema);
+}
+
+export function createRealSchemaDb() {
+  const liveSchema = liveSchemaCandidates().find((candidate) => fs.existsSync(candidate));
+  if (!liveSchema) throw new Error("the supplied live schema fixture (live-schema.sql) is required for this test");
+  const db = createSchemaDb(liveSchema);
   const insertSite = db.prepare("INSERT OR IGNORE INTO network_sites (id, domain, name, site_type) VALUES (?, ?, ?, ?)");
   for (const site of [
     ["site_franchisee_id", "franchisee.id", "Franchisee.id", "franchisee"],
@@ -83,7 +128,18 @@ function assertD1PatternLimits(sql: string, values: unknown[]) {
 
 export function makeD1(db: any) {
   let txChain: Promise<unknown> = Promise.resolve();
+  // D1 allows 1,000 requests in one invocation: each single statement, and a whole batch once.
+  let requests = 0;
+  const countRequest = () => {
+    requests += 1;
+    if (requests > 1000) throw new Error("D1_ERROR: too many API requests by single worker invocation");
+  };
+  const totalChanges = () => Number(db.prepare("SELECT total_changes() AS n").get().n);
   return {
+    // A test marks the start of the next simulated request here.
+    newInvocation() {
+      requests = 0;
+    },
     prepare(sql: string) {
       let values: unknown[] = [];
       const api: any = {
@@ -92,33 +148,44 @@ export function makeD1(db: any) {
           values = args;
           return api;
         },
+        // Uncounted: a batch runs its statements through this.
+        execute() {
+          const norm = normalizeValues(values);
+          assertD1PatternLimits(sql, norm);
+          const prepared = db.prepare(sql);
+          // D1 reports rows changed by triggers too; node:sqlite's own `changes` does not.
+          const before = totalChanges();
+          let results: unknown[] = [];
+          if (prepared.columns().length) results = prepared.all(...norm);
+          else prepared.run(...norm);
+          return { success: true, results, meta: { changes: totalChanges() - before } };
+        },
         async first() {
+          countRequest();
           const norm = normalizeValues(values);
           assertD1PatternLimits(sql, norm);
           return db.prepare(sql).get(...norm) ?? null;
         },
         async all() {
+          countRequest();
           const norm = normalizeValues(values);
           assertD1PatternLimits(sql, norm);
-          return { results: db.prepare(sql).all(...norm) };
+          return { success: true, results: db.prepare(sql).all(...norm) };
         },
         async run() {
-          const norm = normalizeValues(values);
-          assertD1PatternLimits(sql, norm);
-          // D1 reports rows changed by triggers too; node:sqlite's own `changes` does not.
-          const before = Number(db.prepare("SELECT total_changes() AS n").get().n);
-          db.prepare(sql).run(...norm);
-          return { meta: { changes: Number(db.prepare("SELECT total_changes() AS n").get().n) - before } };
+          countRequest();
+          return api.execute();
         },
       };
       return api;
     },
     async batch(statements: any[]) {
+      countRequest();
       const runBatch = async () => {
         db.exec("BEGIN IMMEDIATE");
         try {
           const results = [];
-          for (const statement of statements) results.push(await statement.run());
+          for (const statement of statements) results.push(statement.execute());
           db.exec("COMMIT");
           return results;
         } catch (error) {

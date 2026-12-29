@@ -22,7 +22,7 @@
 
     function render(data) {
       outreach.render(data.outreach_queue || [], data.outreach_summary || {}, data.outreach_pipeline || [], data.user || {}, data.google_contacts || {});
-      renderPremiumPayments(data.pending_premium_payments || []);
+      renderPayments(data);
       renderPublish(data.publish_state || {});
       renderPublicationControls(data.publication_controls || { sites: [], listings: [] });
       renderLeads(data.lead_summary || { by_status: {}, recent: [] });
@@ -44,16 +44,35 @@
       }).join("");
     }
 
-    function renderPremiumPayments(rows) {
+    function renderPayments(data) {
+      renderPremiumPayments(data.pending_premium_payments === undefined ? [] : data.pending_premium_payments, data.review_details || {}, data.stale_details);
+    }
+
+    function renderPremiumPayments(rows, details, stale) {
       if (!premiumPaymentRows) return;
+      if (rows === null) {
+        premiumPaymentRows.innerHTML = '<tr><td colspan="5" class="dash-empty">Konfirmasi Premium belum bisa dimuat. Muat ulang dashboard.</td></tr>';
+        return;
+      }
       if (!rows.length) {
         premiumPaymentRows.innerHTML = '<tr><td colspan="5" class="dash-empty">Tidak ada konfirmasi Premium pending.</td></tr>';
         return;
       }
-      premiumPaymentRows.innerHTML = rows.map(function (row) {
+      premiumPaymentRows.innerHTML = rows.map(function (summaryRow) {
+        var row = details["payment:" + summaryRow.id];
+        var mark = stale ? utils.staleMark(stale, "payment", summaryRow) : null;
+        if (mark || !row || row.row_version !== summaryRow.version) {
+          return '<tr>' +
+            '<td><strong>' + escapeHtml(summaryRow.brand_name || summaryRow.franchise_id) + '</strong><br><span class="dash-muted">' + escapeHtml(summaryRow.order_id || "") + '</span></td>' +
+            '<td colspan="3"><span class="dash-muted">Dikirim ' + escapeHtml(summaryRow.submitted_paid_at || summaryRow.created_at || "") + '</span></td>' +
+            '<td>' + (mark ? utils.renderStaleDetail(mark) : '<button type="button" class="dash-link-button" data-detail-id="' + escapeAttr(summaryRow.id) + '" data-detail-version="' + escapeAttr(summaryRow.version || "") + '">Lihat detail</button>') + '</td>' +
+          '</tr>';
+        }
         var readiness = row.readiness || {};
-        var proof = row.proof_url
-          ? '<br><a class="dash-link" href="' + escapeAttr(row.proof_url) + '" target="_blank" rel="noopener"><i class="fas fa-receipt" aria-hidden="true"></i> Bukti transfer</a>'
+        var confirmationId = row.confirmation_id || row.id || "";
+        var proof = row.proof_available && confirmationId
+          ? '<br><span class="dash-badge good">Bukti transfer tersedia</span> '
+            + '<button type="button" class="dash-link-button" data-download-receipt="' + escapeAttr(confirmationId) + '">Unduh bukti</button>'
           : '<br><span class="dash-badge bad">Tanpa bukti</span>';
         var actions = options.isAdmin()
           ? renderActionToolbar([
@@ -80,9 +99,28 @@
         '</tr>';
       }).join("");
 
+      premiumPaymentRows.querySelectorAll("[data-detail-id]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          button.disabled = true;
+          // A read that fails leaves this button where it was, so it can be pressed again.
+          Promise.resolve(options.loadDetail("payment", button.getAttribute("data-detail-id"), button.getAttribute("data-detail-version")))
+            .then(function () { button.disabled = false; });
+        });
+      });
+
+      premiumPaymentRows.querySelectorAll("[data-refresh-dashboard]").forEach(function (button) {
+        button.addEventListener("click", function () { options.reloadDashboard(); });
+      });
+
       premiumPaymentRows.querySelectorAll("[data-review-premium]").forEach(function (button) {
         button.addEventListener("click", function () {
           reviewPremiumPayment(button);
+        });
+      });
+
+      premiumPaymentRows.querySelectorAll("[data-download-receipt]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          downloadPremiumReceipt(button);
         });
       });
     }
@@ -217,6 +255,50 @@
       }[status] || "draft";
     }
 
+    function receiptDownloadName(headerValue, confirmationId) {
+      var match = /filename="([^"]+)"/i.exec(headerValue || "");
+      if (match && match[1]) return match[1].replace(/[^A-Za-z0-9._-]/g, "_");
+      return "bukti-transfer-" + String(confirmationId || "receipt").replace(/[^A-Za-z0-9_-]/g, "_") + ".bin";
+    }
+
+    async function downloadPremiumReceipt(button) {
+      var confirmationId = button.getAttribute("data-download-receipt") || "";
+      if (!confirmationId) return;
+      var objectUrl = "";
+      var stillSignedIn = null;
+      button.disabled = true;
+      try {
+        if (!window.FranchiseAuth) throw new Error("Sesi login belum tersedia.");
+        // The receipt is only handed to the sign-in that asked for it: checked after every await.
+        stillSignedIn = options.captureSignIn();
+        var headers = await window.FranchiseAuth.getAuthHeaders();
+        if (!stillSignedIn()) return;
+        var response = await fetch("/premium-receipt-upload?confirmation_id=" + encodeURIComponent(confirmationId), { headers: headers, cache: "no-store" });
+        if (!stillSignedIn()) return;
+        if (!response.ok) {
+          var message = "Bukti transfer belum bisa diunduh.";
+          try { var payload = await response.json(); if (payload && payload.message) message = payload.message; } catch (_error) {}
+          throw new Error(message);
+        }
+        var blob = await response.blob();
+        if (!stillSignedIn()) return;
+        objectUrl = URL.createObjectURL(blob);
+        var anchor = document.createElement("a");
+        anchor.href = objectUrl;
+        anchor.download = receiptDownloadName(response.headers && response.headers.get ? response.headers.get("Content-Disposition") : "", confirmationId);
+        anchor.rel = "noopener";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      } catch (error) {
+        if (stillSignedIn && !stillSignedIn()) return;
+        options.setStatus(error.message || "Bukti transfer belum bisa diunduh.", true);
+      } finally {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        if (button.isConnected) button.disabled = false;
+      }
+    }
+
     async function reviewPremiumPayment(button) {
       try {
         button.disabled = true;
@@ -272,7 +354,7 @@
       }
     }
 
-    return { render: render };
+    return { render: render, renderPayments: renderPayments };
   }
 
   window.FranchiseDashboardOperations = { createOperations: createOperations };

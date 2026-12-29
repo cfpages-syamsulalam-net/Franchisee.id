@@ -197,6 +197,29 @@ async function main() {
     assert.equal(queue.exceptions.items.find((row: any) => row.id === "review-ex-state").reason, "franchise_not_pending");
     assert.equal(queue.summary.pending_count, 54);
 
+    // The walk that classifies exceptions reads no account identity of the applicant.
+    const returned: any[] = [];
+    const recording = {
+      prepare(sql: string) {
+        const wrap = (statement: any): any => ({
+          bind: (...values: unknown[]) => wrap(statement.bind(...values)),
+          first: () => statement.first(),
+          run: () => statement.run(),
+          all: async () => {
+            const result = await statement.all();
+            returned.push(...(result.results || []));
+            return result;
+          },
+        });
+        return wrap((db as any).prepare(sql));
+      },
+    };
+    const reread = await getPendingBrandSubmissions(recording as never, { cursor: null });
+    const candidates = returned.filter((row) => "publication_site_id" in row);
+    assert(candidates.length > 0, "classification rows were read");
+    assert(candidates.every((row) => !("applicant_email" in row) && !("applicant_name" in row)), "no applicant identity is read to classify");
+    assert.equal(reread.exceptions.count, queue.exceptions.count);
+
     // --- declaration validation boundary ---
     assert.throws(() => assertDeclarationFields({ declare_authority: true, declare_truth: true, wording_version: "old" }), (error: any) => isTypedFormError(error) && error.status === 409 && error.code === "WORDING_VERSION_CHANGED");
     assert.throws(() => assertDeclarationFields({ declare_authority: false, declare_truth: true, wording_version: VERSION }), (error: any) => isTypedFormError(error) && error.status === 400);
@@ -853,7 +876,7 @@ async function main() {
           publicationStatus: "missing",
         });
       }
-      activeFakeDashboardActor = deAdmin as never;
+      activeFakeDashboardActor = { ...(deAdmin as any), roles: [{ role: "admin", scope_type: "network", scope_id: "network" }] } as never;
 
       // Malformed cursor rejected at HTTP boundary with 400
       const badCursorRes = await dashboardHandlers.onRequestGet({
@@ -957,7 +980,7 @@ async function main() {
         },
         FranchiseFetch: { readJson: async (res: Response) => res.json() },
         FranchiseAuth: {
-          clerk: { session: { id: "sess-1" } },
+          clerk: { session: { id: "sess-1", status: "active" }, user: { id: "admin-1" } },
           init: async () => {},
           getAuthHeaders: async () => ({ Authorization: "Bearer fake-admin" }),
         },

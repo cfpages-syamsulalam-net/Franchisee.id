@@ -13,7 +13,10 @@
         button.classList.add("is-busy");
         hideNotice();
         options.setStatus("Membuka izin Google Contacts...", false);
+        // The authorization link belongs to the sign-in that asked: never follow it for another one.
+        var stillSignedIn = options.captureSignIn ? options.captureSignIn() : function () { return true; };
         var headers = await window.FranchiseAuth.getAuthHeaders();
+        if (!stillSignedIn()) return;
         var response = await fetch("/google-contacts-start?return=" + encodeURIComponent("/dashboard/#outreach"), {
           method: "POST",
           headers: headers,
@@ -24,6 +27,7 @@
           connectError.dashboardResult = result;
           throw connectError;
         }
+        if (!stillSignedIn()) return;
         window.location.href = result.authorization_url;
       } catch (error) {
         button.disabled = false;

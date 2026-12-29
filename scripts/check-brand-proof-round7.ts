@@ -21,6 +21,7 @@ import {
   oidc, openProfile, pki, publicEffects, route, signLetter, startProof, starts, stateOf, takedownOpts,
   toCertificateLease, toLetterLease, uploads, type World,
 } from "./check-brand-proof-round6";
+import { erasureInputs } from "./_review-fixture";
 
 const req = createRequire(__filename);
 const core = req("../functions/_brand-proof-core.js");
@@ -621,8 +622,10 @@ async function listed() {
   const proofId = (await startProof(w)).json.proof.id;
   const { eraseAccount } = req("../functions/_account-erasure.js");
   w.bucket.setFailDelete(true);
-  w.bucket.setPutHook(async () => { w.bucket.setPutHook(null); await eraseAccount(w.db, "user_owner", { brandProofBucket: w.bucket }); });
+  let erased: any;
+  w.bucket.setPutHook(async () => { w.bucket.setPutHook(null); erased = await eraseAccount(w.db, "user_owner", await erasureInputs(w.db, "user_owner", "dummy-salt")); });
   await w.upload("user_owner", "upload_certificate", proofId, budiCert());
+  assert.equal(erased?.state, "committed", `listed: ${JSON.stringify(erased)}`);
   const row = w.one("SELECT state, sha256, object_version FROM brand_proof_files WHERE proof_id = ?", proofId);
   assert.equal(row.object_version, null, `listed: ${JSON.stringify(row)}`);
   w.bucket.setFailDelete(false);
