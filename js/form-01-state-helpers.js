@@ -150,7 +150,7 @@
             if (utils.isLegalEntityLike(cleanName) || utils.isContactLabelLike(cleanName)) return;
             if (utils.isAddressLike(cleanName) || utils.isGenericCategoryLike(cleanName)) return;
 
-            const key = cleanName.toLowerCase();
+            const key = String(brand.slug || brand.id || cleanName).toLowerCase();
             if (unique.has(key)) return;
             unique.add(key);
 
@@ -166,7 +166,7 @@
         const payload = {
             active: true,
             brand: {
-                id: brand.id || '',
+                id: brand.franchise_id || brand.id || '',
                 brand_name: utils.getCleanBrandName(brand.brand_name),
                 category: brand.category || '',
                 min_capital: brand.min_capital || ''
@@ -294,19 +294,23 @@
     };
 
     FF.restoreFranchisorDraft = function (form) {
-        if (!form) return;
+        if (!form) return false;
         const draft = FF.getFranchisorDraft();
-        if (!draft || !draft.fields) return;
+        if (!draft || !draft.fields) return false;
         const claimInput = form.querySelector('[name="unclaimed_id"]');
         const currentClaimBrandId = claimInput ? (claimInput.value || '').toString() : '';
-        if (draft.claim_brand_id && currentClaimBrandId && draft.claim_brand_id !== currentClaimBrandId) {
-            return;
+        if (currentClaimBrandId) {
+            if (draft.claim_brand_id !== currentClaimBrandId) return false;
+        } else if (draft.claim_brand_id) {
+            return false;
         }
 
         if (typeof FF.resetDeclarations === 'function') FF.resetDeclarations(form);
 
         Object.entries(draft.fields).forEach(([name, val]) => {
             if (name === 'declare_authority' || name === 'declare_truth' || name === 'wording_version') return;
+            // The claimed brand comes from the link or the list, never from an older draft.
+            if (currentClaimBrandId && (name === 'brand_name' || name === 'unclaimed_id')) return;
             const nodes = form.querySelectorAll(`[name="${name}"]`);
             if (!nodes.length) return;
 
@@ -335,6 +339,7 @@
                 }
             }
         }
+        return true;
     };
     FF.saveFranchiseeDraft = function (form) {
         if (!form || FF.submissionDone) return;

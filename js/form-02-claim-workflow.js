@@ -40,8 +40,9 @@
             const claimId = urlParams.get('claim_id');
             if (claimSlug || claimId) {
                 const brand = claimId
-                    ? S.unclaimedBrands.find((b) => String(b.id) === claimId)
-                    : S.searchableClaimBrands.find((b) => U.slugify(b.__displayName || b.brand_name) === claimSlug);
+                    ? S.unclaimedBrands.find((b) => String(b.id) === claimId || String(b.franchise_id || '') === claimId)
+                    : S.unclaimedBrands.find((b) => String(b.slug || '') === claimSlug)
+                        || S.unclaimedBrands.find((b) => !b.slug && U.slugify(b.__displayName || U.getCleanBrandName(b.brand_name)) === claimSlug);
                 if (brand) {
                     FF.fillMainFranchisorForm(brand);
                 }
@@ -58,7 +59,7 @@
         window.openTab('franchisor');
 
         const mainUnclaimedId = document.getElementById('main_unclaimed_id');
-        if (mainUnclaimedId) mainUnclaimedId.value = brand.id;
+        if (mainUnclaimedId) mainUnclaimedId.value = brand.franchise_id || brand.id;
 
         const modeAlert = document.getElementById('claim-mode-alert');
         const brandDisplay = document.getElementById('claiming-brand-display');

@@ -119,7 +119,7 @@ A plan for a new feature says what it costs against this table. If it cannot fit
 ## Form Rules
 - Before making form/logic edits, check `FORM_SCHEMA.md`, `FORM_PRESERVATION_MANDATE.md`, `TECHNICAL_INVENTORY.md`, and relevant files under `docs/forms/`.
 - **Critical**: read `FORM_PRESERVATION_MANDATE.md` before editing `/daftar/index.html` or any form-related files. Never remove form fields without explicit user request.
-- Preserve strict claim-search brand sanitization consistently across `js/build-listing.js`, `functions/get-franchises.js`, `scripts/import-csv-to-d1.ts`, `scripts/build-d1-franchise-pages.ts`, and modular form scripts.
+- Preserve strict claim-search brand sanitization consistently across `functions/get-franchises.js`, `scripts/import-csv-to-d1.ts`, `scripts/build-d1-franchise-pages.ts`, and modular form scripts.
 - Do not reintroduce naive CSV parsing for sheet/CSV fallbacks; keep quote-aware parsing to avoid `brand_name` column shifts.
 - Keep form runtime logic modular in flat prefixed files (`js/form-01-*.js` through `js/form-09-*.js`); avoid reintroducing monolithic `js/form-franchise.js` logic.
 - For large legacy files such as `/daftar/index.html`, avoid full rewrites; use targeted edits with enough surrounding context to prevent accidental loss.

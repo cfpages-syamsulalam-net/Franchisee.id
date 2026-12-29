@@ -464,7 +464,7 @@
             lForm.noValidate = true;
             FF.bindLiveValidation(lForm);
             // Restore saved draft on page load
-            FF.restoreFranchisorDraft(lForm);
+            FF.lastDraftRestored = FF.restoreFranchisorDraft(lForm) === true;
             if (typeof FF.resetDeclarations === 'function') FF.resetDeclarations(lForm);
             const brandNameField = lForm.querySelector('input[name="brand_name"]');
             if (brandNameField) {

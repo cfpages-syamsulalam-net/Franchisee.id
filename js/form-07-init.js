@@ -1,5 +1,22 @@
-document.addEventListener('DOMContentLoaded', function () {
+document.addEventListener('DOMContentLoaded', async function () {
     const FF = window.FranchiseForm = window.FranchiseForm || {};
+    const urlParams = new URLSearchParams(window.location.search);
+    const roleParam = normalizePublicRole(urlParams.get('role'));
+    const lastTab = localStorage.getItem('active_registration_tab');
+    const claimState = typeof FF.getClaimModeState === 'function' ? FF.getClaimModeState() : null;
+    const hasUrlClaim = Boolean(urlParams.get('claim') || urlParams.get('claim_id'));
+
+    // Resolve the URL claim target (or a saved claim) before any draft or step is restored.
+    if (hasUrlClaim) {
+        if (typeof FF.clearClaimModeState === 'function') FF.clearClaimModeState();
+        if (typeof FF.fetchUnclaimedBrands === 'function') {
+            // A slow list must not keep the form and the sign-in check waiting; a late answer still fills the claim.
+            const lookup = Promise.resolve(FF.fetchUnclaimedBrands()).catch(() => {});
+            await Promise.race([lookup, new Promise((resolve) => setTimeout(resolve, 4000))]);
+        }
+    } else if (claimState && claimState.active && claimState.brand && typeof FF.fillMainFranchisorForm === 'function') {
+        FF.fillMainFranchisorForm(claimState.brand, { persist: false, skipScroll: true });
+    }
 
     if (typeof FF.initClaimSearchBindings === 'function') FF.initClaimSearchBindings();
     if (typeof FF.initExistingBrandNotice === 'function') FF.initExistingBrandNotice();
@@ -54,7 +71,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     const savedStep = localStorage.getItem('franchise_form_step');
-    if (savedStep && parseInt(savedStep, 10) > 1) {
+    if (FF.lastDraftRestored === true && savedStep && parseInt(savedStep, 10) > 1) {
         const firstStep = document.getElementById('step-1');
         if (firstStep) {
             firstStep.classList.remove('active');
@@ -69,17 +86,16 @@ document.addEventListener('DOMContentLoaded', function () {
             targetEl.style.display = 'block';
             window.updateProgressBar(parsedStep, FF.state.totalSteps || 5);
         }
+    } else if (savedStep && FF.lastDraftRestored !== true) {
+        localStorage.removeItem('franchise_form_step');
     }
 
-    const lastTab = localStorage.getItem('active_registration_tab');
-    const claimState = typeof FF.getClaimModeState === 'function' ? FF.getClaimModeState() : null;
-    const urlParams = new URLSearchParams(window.location.search);
-    const roleParam = normalizePublicRole(urlParams.get('role'));
-
-    if (claimState && claimState.active && claimState.brand && typeof FF.fillMainFranchisorForm === 'function') {
-        FF.fillMainFranchisorForm(claimState.brand, { persist: false, skipScroll: true });
-    } else if ((urlParams.get('claim') || urlParams.get('claim_id'))) {
-        window.openTab('klaim');
+    const claimInput = document.getElementById('main_unclaimed_id');
+    const selectedClaimId = claimInput ? String(claimInput.value || '') : '';
+    if (hasUrlClaim) {
+        if (!selectedClaimId) window.openTab('klaim');
+    } else if (claimState && claimState.active && claimState.brand) {
+        // fillMainFranchisorForm already switched to the franchisor tab.
     } else if (roleParam) {
         window.openTab(roleParam);
     } else if (lastTab) {

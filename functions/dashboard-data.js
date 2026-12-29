@@ -42,6 +42,7 @@ import {
   getUnclaimedOutreachQueue,
   getUnclaimedOutreachSummary,
 } from "./_dashboard-queries.js";
+import { purgeReplacedReceipts } from "./_receipt-assets.js";
 import { NETWORK_ADMIN_DETAIL_KINDS, loadReviewDetail, parseDetailRequest } from "./_dashboard-review-detail.js";
 import { DashboardActionSchema, EDITABLE_LISTING_FIELD_DEFS, SITE_ID } from "./_dashboard-schemas.js";
 import { assertNetworkAdmin, isAdmin, isNetworkAdmin, jsonResponse } from "./_dashboard-utils.js";
@@ -69,7 +70,7 @@ export async function onRequestDelete() {
   return methodNotAllowedResponse();
 }
 
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet({ request, env, waitUntil }) {
   try {
     const auth = await requireDashboardAccess(request, env, { fast: true });
     const db = env.franchise_db;
@@ -148,6 +149,11 @@ export async function onRequestGet({ request, env }) {
         publicationControls = null;
       } else {
         const networkAdmin = isNetworkAdmin(auth);
+        // Retries failed receipt deletes without making the payment queue wait.
+        if (networkAdmin) {
+          const purge = purgeReplacedReceipts(db, env.FRANCHISE_ASSETS_PRIVATE).catch(() => {});
+          waitUntil?.(purge);
+        }
         [overview, dataQuality, publishState, publicationControls, outreachQueue, outreachSummary, googleContacts, pendingPremiumPayments, premiumOperations, recentOutreach, editSuggestions, editableListings, leadSummary, systemHealth, ocrProviders, ocrJobs, ocrSchedulers] = await Promise.all([
           fallback(getOverview(db)),
           fallback(getDataQuality(db)),
@@ -264,7 +270,7 @@ export async function onRequestPost({ request, env }) {
     if (data.action === "review_brand_submission") return handleReviewBrandSubmission(env.franchise_db, auth, data);
     if (data.action === "request_trademark_proof") return handleRequestTrademarkProof(env.franchise_db, auth, data);
     if (data.action === "clear_trademark_proof") return handleClearTrademarkProof(env.franchise_db, auth, data);
-    if (data.action === "review_premium_payment") { assertNetworkAdmin(auth); return handleReviewPremiumPayment(env.franchise_db, auth, data); }
+    if (data.action === "review_premium_payment") { assertNetworkAdmin(auth); return handleReviewPremiumPayment(env.franchise_db, auth, data, env); }
     if (data.action === "update_payment_method") { assertNetworkAdmin(auth); return handleUpdatePaymentMethod(env.franchise_db, auth, data); }
     if (data.action === "manage_notification_email") { assertNetworkAdmin(auth); return handleManageNotificationEmail(env.franchise_db, auth, data); }
     if (data.action === "update_premium_settings") { assertNetworkAdmin(auth); return handleUpdatePremiumSettings(env.franchise_db, auth, data); }

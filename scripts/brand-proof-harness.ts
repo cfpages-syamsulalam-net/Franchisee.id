@@ -16,7 +16,7 @@ const { DatabaseSync } = req("node:sqlite") as { DatabaseSync: any };
 export const ROOT_DIR = path.resolve(__dirname, "..", "..");
 export const PY_BIN = path.join(ROOT_DIR, ".venv-proof", "Scripts", "python.exe");
 export const PY_VERIFIER = path.resolve(__dirname, "..", ".github", "scripts", "brand_proof_verifier.py");
-export const LIVE_SCHEMA = INTEGRATED_SCHEMA;
+export const LIVE_SCHEMA = process.env.FRANCHISEE_LIVE_SCHEMA || INTEGRATED_SCHEMA;
 
 export function runPyVerifier(payload: Record<string, unknown>): any {
   const dir = mkdtempSync(path.join(tmpdir(), "bp-test-py-"));

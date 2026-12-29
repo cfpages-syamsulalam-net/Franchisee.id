@@ -225,8 +225,8 @@ async function uploads() {
     const store = bucket();
     const result = await upload(db, store);
     check(
-      "upload without its audit is refused and nothing is active",
-      result.status === 409 && count(db, "franchise_assets WHERE status='active'") === 0 && count(db, "franchise_assets WHERE status='pending_review'") === 1,
+      "upload without its audit is refused and the refused file is queued for deletion",
+      result.status === 409 && count(db, "franchise_assets WHERE status='active'") === 0 && count(db, "franchise_assets WHERE status='rejected'") === 1,
       `status=${result.status} active=${count(db, "franchise_assets WHERE status='active'")}`,
     );
     db.close();
@@ -334,13 +334,14 @@ async function confirms() {
 async function decisions() {
   async function ready(withProof: boolean) {
     const db = seed();
-    const asset = withProof ? (await upload(db, bucket())).body.asset.id : null;
+    const store = bucket();
+    const asset = withProof ? (await upload(db, store)).body.asset.id : null;
     await confirmPremiumPayment(d1(db), testActor(), { order_id: "one", submitted_amount: 3000001, ...(asset ? { proof_asset_id: asset } : {}) });
     const id = (db.prepare("SELECT id FROM premium_payment_confirmations").get() as any).id;
-    return { db, id };
+    return { db, id, store };
   }
-  const decide = async (db: any, id: string, wrapped = d1(db)) =>
-    (await handleReviewPremiumPayment(wrapped, admin, { confirmation_id: id, decision: "approve", notes: "checked" })).status;
+  const decide = async (db: any, id: string, wrapped = d1(db), env: any = {}) =>
+    (await handleReviewPremiumPayment(wrapped, admin, { confirmation_id: id, decision: "approve", notes: "checked" }, env)).status;
 
   for (const [name, withProof, sql] of [
     ["proof status changed", true, "UPDATE franchise_assets SET status='rejected'"],
@@ -349,17 +350,17 @@ async function decisions() {
     ["confirmation moved to another listing", false, "UPDATE premium_payment_confirmations SET franchise_id='b'"],
     ["proof attached to a manual confirmation", false, "INSERT INTO franchise_assets(id,franchise_id,asset_type,r2_bucket,r2_key,status) VALUES ('late','a','document','FRANCHISE_ASSETS_PRIVATE','late','active'); UPDATE premium_payment_confirmations SET proof_asset_id='late'"],
   ] as Array<[string, boolean, string]>) {
-    const { db, id } = await ready(withProof);
+    const { db, id, store } = await ready(withProof);
     let competing = "";
-    const status = await decide(db, id, d1(db, { beforeBatch: () => { db.exec(sql); competing = money(db); } }));
+    const status = await decide(db, id, d1(db, { beforeBatch: () => { db.exec(sql); competing = money(db); } }), { FRANCHISE_ASSETS_PRIVATE: store });
     check(`decision refused: ${name}`, status === 409 && money(db) === competing, `status=${status}`);
     db.close();
   }
   {
-    const { db, id } = await ready(false);
+    const { db, id, store } = await ready(false);
     db.exec("UPDATE premium_payment_confirmations SET franchise_id='b'");
     const before = money(db);
-    const status = await decide(db, id);
+    const status = await decide(db, id, d1(db), { FRANCHISE_ASSETS_PRIVATE: store });
     check("manual confirmation for the wrong listing refused", status === 409 && money(db) === before, `status=${status}`);
     db.close();
   }
@@ -369,17 +370,17 @@ async function decisions() {
       ["the subscription", "BEFORE INSERT ON franchise_subscriptions"],
       ["the decision audit", "BEFORE INSERT ON audit_events WHEN NEW.action = 'premium.payment.approve'"],
     ]) {
-      const { db, id } = await ready(withProof);
+      const { db, id, store } = await ready(withProof);
       db.exec(`CREATE TEMP TRIGGER skip_activation ${trigger} BEGIN SELECT RAISE(IGNORE); END`);
       const before = money(db);
-      const status = await decide(db, id);
+      const status = await decide(db, id, d1(db), { FRANCHISE_ASSETS_PRIVATE: store });
       check(`${withProof ? "receipt" : "manual"} approval without ${name} is refused and announces nothing`, status === 409 && money(db) === before, `status=${status}`);
       db.close();
     }
   }
   for (const withProof of [true, false]) {
-    const { db, id } = await ready(withProof);
-    const status = await decide(db, id);
+    const { db, id, store } = await ready(withProof);
+    const status = await decide(db, id, d1(db), { FRANCHISE_ASSETS_PRIVATE: store });
     check(`${withProof ? "matching receipt" : "manual"} decision succeeds`, status === 200 && count(db, "premium_orders WHERE id='one' AND status='paid'") === 1, `status=${status}`);
     if (withProof) {
       for (const [who, expected] of [[testActor(), 200], [admin, 200], [testActor("w", "three@example.invalid"), 403]] as Array<[any, number]>) {

@@ -1,3 +1,12 @@
+## 2026-12-29 — Claim and Premium receipt fixes
+
+- Claim links open the right listing, including listings that share a brand name; a new claim link clears the saved state of another brand, and an older draft no longer changes the claimed brand name.
+- Brand names are stored and compared with extra spaces collapsed.
+- A replaced Premium receipt is removed from private storage, and a failed removal is retried at the next upload, staff decision or payment queue view. An upload refused because the order changed meanwhile is removed too. Staff can reject a confirmation without a readable receipt; approval still checks it.
+- Removed the unused builders `js/build-listing.js` and `js/build-details.js`.
+- Regenerated `json/unclaimed-brands.json` (adds the second Ayam Geprek Juara listing).
+- New checks: `scripts/check-claim-flow.ts`, `scripts/check-receipt-flow.ts`.
+
 ## 2026-12-29 — Release safety checks
 
 - The build stops if a dummy value from a review copy is in any site file, so the previous version stays live.

@@ -14,6 +14,7 @@ import {
   parseReceiptUpload,
   receiptAssetKey,
   verifyReceiptAsset,
+  purgeReplacedReceipts,
 } from "./_receipt-assets.js";
 
 export { isValidReceipt, extensionFor, normalizeText };
@@ -184,6 +185,7 @@ export async function onRequestPost({ request, env }) {
     const extension = extensionFor(upload.mimeType);
     const assetId = `asset_${randomId()}`;
     const objectKey = receiptAssetKey(order.id, assetId, extension);
+    const orderPrefix = receiptAssetKey(order.id, "", "");
     const eligibleOrderSql = `SELECT 1 FROM premium_orders o
       JOIN franchises f ON f.id = o.franchise_id
       JOIN users u ON u.id = o.user_id
@@ -202,15 +204,15 @@ export async function onRequestPost({ request, env }) {
       .prepare(
         `INSERT INTO franchise_assets (
            id, franchise_id, uploaded_by_user_id, asset_type, r2_bucket, r2_key,
-           public_url, legacy_url, mime_type, file_size_bytes, status
+           public_url, legacy_url, mime_type, file_size_bytes, status, order_id
          )
-         SELECT ?, ?, ?, 'document', ?, ?, NULL, NULL, ?, ?, 'pending_review'
+         SELECT ?, ?, ?, 'document', ?, ?, NULL, NULL, ?, ?, 'pending_review', ?
          WHERE EXISTS (${eligibleOrderSql})
            AND ${noPendingConfirmationSql}`,
       )
       .bind(
         assetId, order.franchise_id, actor.id, RECEIPT_BUCKET, objectKey,
-        upload.mimeType, upload.fileBytes.length,
+        upload.mimeType, upload.fileBytes.length, order.id,
         order.id, actor.id, order.franchise_id, actor.id, actor.id,
         order.id,
       )
@@ -311,11 +313,22 @@ export async function onRequestPost({ request, env }) {
         WHERE e.id = ? AND e.action = 'premium.receipt.upload' AND e.entity_type = 'franchise_assets'
           AND e.entity_id = ? AND e.actor_user_id = ?
       )`;
+    const supersedePrior = db
+      .prepare(
+        `UPDATE franchise_assets
+         SET status = 'rejected', order_id = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE franchise_id = ? AND asset_type = 'document' AND r2_bucket = ? AND status = 'active'
+           AND id <> ?
+           AND (order_id = ? OR (order_id IS NULL AND substr(r2_key, 1, ?) = ?))
+        `,
+      )
+      .bind(order.id, order.franchise_id, RECEIPT_BUCKET, assetId, order.id, orderPrefix.length, orderPrefix);
     let results = null;
     try {
       results = await db.batch([
         activate,
         audit,
+        supersedePrior,
         ...commitGuardStatements(db, decisionToken(), committed, [
           assetId, actor.id, order.franchise_id, RECEIPT_BUCKET, objectKey, upload.mimeType, upload.fileBytes.length,
           order.id, actor.id, order.franchise_id, actor.id, actor.id,
@@ -329,7 +342,13 @@ export async function onRequestPost({ request, env }) {
     const activated = Number(results?.[0]?.meta?.changes) === 1;
     const audited = Number(results?.[1]?.meta?.changes) === 1;
     if (!activated || !audited) {
-      // Nothing was activated: the private reservation stays pending for reconciliation.
+      // Nothing was activated, so this upload is discarded like a replaced receipt.
+      await db
+        .prepare("UPDATE franchise_assets SET status = 'rejected', order_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'pending_review'")
+        .bind(order.id, assetId)
+        .run()
+        .then(() => purgeReplacedReceipts(db, bucket))
+        .catch(() => {});
       await logOperationEvent(env.franchise_db, {
         eventType: "api.premium_receipt_upload.activation_conflict",
         severity: "error",
@@ -340,6 +359,7 @@ export async function onRequestPost({ request, env }) {
       });
       return receiptError("RECEIPT_ACTIVATION_CONFLICT", 409, "Bukti transfer tidak bisa diaktifkan karena tagihan sudah berubah. Silakan muat ulang halaman.");
     }
+    await purgeReplacedReceipts(db, bucket).catch(() => {});
 
     return jsonResponse({
       success: true,

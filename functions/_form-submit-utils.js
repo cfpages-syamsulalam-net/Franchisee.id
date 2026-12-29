@@ -188,9 +188,11 @@ export async function findExistingBrands(db, brandName) {
 
 export async function findClaimSource(db, data) {
   if (!data.unclaimed_id) return null;
-  return db.prepare(
-    "SELECT id, slug, legacy_row_id FROM franchises WHERE source_sheet = 'UNCLAIMED' AND status = 'unclaimed' AND owner_user_id IS NULL AND (id = ? OR legacy_row_id = ?) AND LOWER(brand_name) = LOWER(?) LIMIT 1"
-  ).bind(data.unclaimed_id, data.unclaimed_id, normalizeText(data.brand_name)).first();
+  const row = await db.prepare(
+    "SELECT id, slug, legacy_row_id, brand_name FROM franchises WHERE source_sheet = 'UNCLAIMED' AND status = 'unclaimed' AND owner_user_id IS NULL AND (id = ? OR legacy_row_id = ?) LIMIT 1"
+  ).bind(data.unclaimed_id, data.unclaimed_id).first();
+  if (!row) return null;
+  return normalizeText(row.brand_name).toLowerCase() === normalizeText(data.brand_name).toLowerCase() ? row : null;
 }
 
 const MAX_SLUG_LENGTH = 200;

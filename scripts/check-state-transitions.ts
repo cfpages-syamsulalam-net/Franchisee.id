@@ -75,7 +75,7 @@ async function main() {
 
   const formStateSource = readFileSync("js/form-01-state-helpers.js", "utf8");
   assert.match(formStateSource, /FRANCHISOR_DRAFT_SCHEMA_VERSION: 2/);
-  assert.match(formStateSource, /draft\.claim_brand_id && currentClaimBrandId/);
+  assert.match(formStateSource, /draft\.claim_brand_id !== currentClaimBrandId/);
   const autoSaveDocs = readFileSync("docs/forms/AUTO_SAVE.md", "utf8");
   assert.match(autoSaveDocs, /Multi-Tab And Stale Draft Policy/);
 
