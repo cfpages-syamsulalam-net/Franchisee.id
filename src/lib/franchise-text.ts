@@ -131,7 +131,7 @@ export function normalizeGeneratedHtml(html: string) {
     .replace(/<link\b[^>]*id=(['"])legacy-shell-css\1[^>]*>\s*/gi, "");
   const withLegacyShell = normalized.replace(
     /<\/head>/i,
-    '  <link id="legacy-shell-css" rel="stylesheet" href="/css/legacy-shell.css">\n</head>',
+    `  <link id="legacy-shell-css" rel="stylesheet" href="${LEGACY_SHELL_HREF}">\n</head>`,
   );
 
   return withLegacyShell
@@ -269,5 +269,5 @@ function ensureFinalPunctuation(text: string) {
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
-import { addPhoneAccountLinks } from "./phone-account-links.mjs";
+import { addPhoneAccountLinks, LEGACY_SHELL_HREF } from "./phone-account-links.mjs";
 import { canonicalCategoryPath } from "../shared/franchise-category-route.mjs";

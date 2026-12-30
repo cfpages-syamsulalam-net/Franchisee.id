@@ -19,9 +19,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { renderProfile } from "./lib/render-profile.mjs";
-import { addPhoneAccountLinks } from "../src/lib/phone-account-links.mjs";
+import { createHash } from "node:crypto";
+import { addPhoneAccountLinks, LEGACY_SHELL_HREF } from "../src/lib/phone-account-links.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const shellVersion = createHash("sha256").update(fs.readFileSync(path.join(ROOT, "css/legacy-shell.css"), "utf8").replace(/\r\n/g, "\n")).digest("hex").slice(0, 8);
+if (!LEGACY_SHELL_HREF.endsWith("?v=" + shellVersion)) {
+  console.error("css/legacy-shell.css changed: set LEGACY_SHELL_HREF in src/lib/phone-account-links.mjs to ?v=" + shellVersion);
+  process.exit(1);
+}
 const BASELINE = path.join(ROOT, "tests", "layout-baseline.json");
 const PAGES = [
   { name: "daftar-franchisee", url: "/daftar/", show: "tab-franchisee" },
@@ -169,7 +176,7 @@ function serve(virtual) {
       const html = addPhoneAccountLinks(fs.readFileSync(file, "utf8"));
       // auth-gate.js adds the account styles once someone is signed in.
       const sheets = (html.includes("/js/auth-gate.js") ? ["auth-clerk.css"] : [])
-        .concat(html.includes('href="/css/legacy-shell.css"') ? [] : ["legacy-shell.css"]);
+        .concat(html.includes("/css/legacy-shell.css") ? [] : ["legacy-shell.css"]);
       res.writeHead(200, { "Content-Type": MIME[".html"] })
         .end(html.replace("</head>", sheets.map((name) => `<link rel="stylesheet" href="/css/${name}">\n`).join("") + "</head>"));
       return;

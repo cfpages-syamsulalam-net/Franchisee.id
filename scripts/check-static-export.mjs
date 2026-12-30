@@ -35,7 +35,7 @@ try {
   assert.equal(existsSync(join(root, "dist/.publish-export-stage/public-export.json")), false);
   assert.equal(existsSync(join(root, "dist/css/.env")), false);
   assert.equal(readFileSync(join(root, "dist/json/unclaimed-brands.json"), "utf8"), '[]');
-  assert.match(readFileSync(join(root, "dist/index.html"), "utf8"), /href="\/css\/legacy-shell\.css"/);
+  assert.match(readFileSync(join(root, "dist/index.html"), "utf8"), /href="\/css\/legacy-shell\.css\?v=[0-9a-f]{8}"/);
   const home = readFileSync(join(root, "dist/index.html"), "utf8");
   assert.match(home, /<\/ul><\/li><li[^>]*fr-phone-account[^>]*><a href="\/login"[^>]*>.*Masuk<\/a><\/li><li[^>]*fr-phone-account[^>]*><a href="\/login\/\?mode=register"[^>]*>.*Daftar<\/a><\/li><\/ul>\s*<\/nav>/, "the phone menu carries the sign-in links, after its last item");
   console.log("Static export privacy and legacy shell checks passed.");
