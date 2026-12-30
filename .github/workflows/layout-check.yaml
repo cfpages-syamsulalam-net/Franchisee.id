@@ -3,9 +3,9 @@ name: Layout check
 on:
   push:
     branches: [main]
-    paths: ["**.html", "**.css", "scripts/check-layout.mjs", "tests/layout-baseline.json", ".github/workflows/layout-check.yaml", "js/profile-*.js", "src/pages/profil/**", "scripts/check-profile-roles.mjs"]
+    paths: ["**.html", "**.css", "scripts/check-layout.mjs", "tests/layout-baseline.json", ".github/workflows/layout-check.yaml", "js/profile-*.js", "src/pages/profil/**", "scripts/check-profile-roles.mjs", "scripts/lib/render-profile.mjs"]
   pull_request:
-    paths: ["**.html", "**.css", "scripts/check-layout.mjs", "tests/layout-baseline.json", ".github/workflows/layout-check.yaml", "js/profile-*.js", "src/pages/profil/**", "scripts/check-profile-roles.mjs"]
+    paths: ["**.html", "**.css", "scripts/check-layout.mjs", "tests/layout-baseline.json", ".github/workflows/layout-check.yaml", "js/profile-*.js", "src/pages/profil/**", "scripts/check-profile-roles.mjs", "scripts/lib/render-profile.mjs"]
   workflow_dispatch:
 
 concurrency:
