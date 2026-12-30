@@ -19,19 +19,19 @@ Code: `js/phone-ui.js`, `css/phone-ui.css` (on every page through `src/lib/phone
 
 | Page | State |
 |---|---|
-| [shared parts](shared.md) | 🟡 |
-| [home](home.md) | 🟡 |
-| [directory, category and city pages](direktori.md) | 🟡 |
-| [brand page](detail.md) | 🟡 |
+| [shared parts](shared.md) | ✅ |
+| [home](home.md) | ✅ |
+| [directory, category and city pages](direktori.md) | ✅ |
+| [brand page](detail.md) | ✅ |
 | [compare](bandingkan.md) | ➖ |
-| [budget and break-even tools](alat-franchise.md) | 🟡 |
-| [premium](premium.md) | 🟡 |
-| [rules and labels](peraturan.md) | 🟡 |
-| [privacy and terms](legal.md) | 🟡 |
-| [sign-up](daftar.md) | 🟡 |
+| [budget and break-even tools](alat-franchise.md) | ✅ |
+| [premium](premium.md) | ✅ |
+| [rules and labels](peraturan.md) | ✅ |
+| [privacy and terms](legal.md) | ✅ |
+| [sign-up](daftar.md) | ✅ |
 | [sign-in](login.md) | ➖ |
-| [account](profil.md) | 🟡 |
-| [report a listing](laporkan.md) | 🟡 |
+| [account](profil.md) | ✅ |
+| [report a listing](laporkan.md) | ✅ |
 | [outlet list](daftar-outlet.md) | ➖ |
 | [account deletion](hapus-akun.md) | ➖ |
 | [page not found](404.md) | ➖ |

@@ -8,5 +8,5 @@ Rules for all pages: [README](README.md). Shared parts: [shared](shared.md).
 
 | State | What | How it behaves on a phone |
 |---|---|---|
-| 🟡 | Money fields | Numbers keyboard, shown as 50.000.000 while typing. |
+| ✅ | Money fields | Numbers keyboard, shown as 50.000.000 while typing. |
 | ➖ | The two tools | Stacked in the order people use them. |

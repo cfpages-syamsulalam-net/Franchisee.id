@@ -214,8 +214,22 @@ window.addEventListener("scroll", () => {
   requestAnimationFrame(() => { offsetPending = false; topOffset(); });
 }, { passive: true });
 
+/** The account tabs are one swipeable row: keep the chosen one in sight each time it is redrawn. */
+let shownTab = null;
+function keepActiveTabInView() {
+  const row = document.querySelector(".fr-profile-tabs");
+  const tab = row?.querySelector(".is-active");
+  if (!phone.matches || !tab || tab === shownTab) return;
+  shownTab = tab;
+  row.scrollLeft += tab.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - tab.offsetWidth) / 2;
+}
+if (location.pathname.startsWith("/profil")) {
+  new MutationObserver(keepActiveTabInView).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+}
+
 function start() {
   if (!phone.matches) return;
+  keepActiveTabInView();
   contactButtons();
   claimBar();
   foldMenus();

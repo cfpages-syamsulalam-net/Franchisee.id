@@ -8,6 +8,6 @@ Rules for all pages: [README](README.md). Shared parts: [shared](shared.md).
 
 | State | What | How it behaves on a phone |
 |---|---|---|
-| 🟡 | Brand list | Twenty at a time, then "Tampilkan 20 brand lagi" with the number left. Searching starts again at the top twenty. |
-| 🟡 | Filters | Search box stays; category, city, capital, status and order open with "Filter dan urutkan", which shows how many are in use. |
+| ✅ | Brand list | Twenty at a time, then "Tampilkan 20 brand lagi" with the number left. Searching starts again at the top twenty. |
+| ✅ | Filters | Search box stays; category, city, capital, status and order open with "Filter dan urutkan", which shows how many are in use. |
 | ➖ | Brand card | Order and content kept. |

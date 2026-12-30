@@ -26,6 +26,9 @@ button.fr-fold-button {
 }
 button.fr-fold-button:hover, button.fr-fold-button:focus { background: transparent; color: inherit; }
 
+/* The sign-up form's "saved" tick sits on the left, clear of the contact buttons on the right. */
+html #autosave-indicator { left: 20px; right: auto; }
+
 .fr-fab, .fr-claim-toggle, .fr-filter-toggle, .fr-more-button { display: none; }
 
 @media (max-width: 767px) {

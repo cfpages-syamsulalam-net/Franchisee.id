@@ -8,5 +8,5 @@ Rules for all pages: [README](README.md). Shared parts: [shared](shared.md).
 
 | State | What | How it behaves on a phone |
 |---|---|---|
-| 🟡 | Fields | Sanitizer applies. |
+| ✅ | Fields | Sanitizer applies. |
 | ➖ | Layout | Short already. |

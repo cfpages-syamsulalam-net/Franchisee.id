@@ -8,4 +8,4 @@ Rules for all pages: [README](README.md). Shared parts: [shared](shared.md).
 
 | State | What | How it behaves on a phone |
 |---|---|---|
-| 🟡 | Sections | Headings only; tap to read. A link to a section arrives with it open. |
+| ✅ | Sections | Headings only; tap to read. A link to a section arrives with it open. |

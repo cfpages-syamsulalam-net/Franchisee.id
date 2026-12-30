@@ -8,5 +8,5 @@ Rules for all pages: [README](README.md). Shared parts: [shared](shared.md).
 
 | State | What | How it behaves on a phone |
 |---|---|---|
-| 🟡 | Benefit cards | Title only; tap to read. |
+| ✅ | Benefit cards | Title only; tap to read. |
 | ➖ | Price and the buttons | Always visible. |

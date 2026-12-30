@@ -7,7 +7,7 @@ const item = (href, icon, label) =>
 export const LEGACY_SHELL_HREF = "/css/legacy-shell.css?v=32f5361a";
 
 // Every page gets the same input cleaning, on-page windows and phone behaviour, whichever way it is built.
-export const SHARED_ASSETS_VERSION = "20261230";
+export const SHARED_ASSETS_VERSION = "20261230b";
 const SHARED_ASSETS = [
   `<script type="module" src="/js/form-sanitizer.js?v=${SHARED_ASSETS_VERSION}"></script>`,
   `<script type="module" src="/js/info-window.js?v=${SHARED_ASSETS_VERSION}"></script>`,
