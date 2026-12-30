@@ -54,25 +54,11 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site ?? "https://franchis
         color: inherit;
       }
 
-      .legal-header {
-        background: var(--brand-black);
-        border-bottom: 4px solid var(--brand-yellow);
-      }
-
-      .legal-header__inner,
       .legal-hero__inner,
       .legal-main,
       .legal-footer__inner {
         width: min(100%, 1180px);
         margin: 0 auto;
-      }
-
-      .legal-header__inner {
-        display: flex;
-        gap: 24px;
-        align-items: center;
-        justify-content: space-between;
-        padding: 15px 22px;
       }
 
       .legal-logo {
@@ -88,35 +74,8 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site ?? "https://franchis
         height: auto;
       }
 
-      .legal-nav {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px 18px;
-        align-items: center;
-        justify-content: flex-end;
-      }
-
-      .legal-nav a {
-        color: var(--brand-white);
-        font-size: 14px;
-        font-weight: 800;
-        text-decoration: none;
-      }
-
-      .legal-nav a:hover,
       .legal-footer a:hover {
         color: var(--brand-yellow);
-      }
-
-      .legal-nav__cta {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        min-height: 40px;
-        padding: 8px 14px;
-        border-radius: 6px;
-        background: var(--brand-yellow);
-        color: var(--brand-black) !important;
       }
 
       .legal-hero {
@@ -300,17 +259,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site ?? "https://franchis
         text-decoration: none;
       }
 
-      @media (max-width: 760px) {
-        .legal-header__inner {
-          align-items: flex-start;
-          flex-direction: column;
-        }
-
-        .legal-nav {
-          justify-content: flex-start;
-        }
-
-        .legal-hero__inner {
+      @media (max-width: 760px) {        .legal-hero__inner {
           padding: 42px 18px 38px;
         }
 
@@ -345,20 +294,6 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site ?? "https://franchis
     </style>
   </head>
   <body>
-    <header class="legal-header">
-      <div class="legal-header__inner">
-        <a class="legal-logo" href="/" aria-label="Franchisee.id">
-          <img src="/wp-content/uploads/2025/09/logo-website-franchise.id-white.png" alt="Franchisee.id" width="366" height="70">
-        </a>
-        <nav class="legal-nav" aria-label="Navigasi utama">
-          <a href="/peluang-usaha/">Peluang Usaha</a>
-          <a href="/premium/">Premium</a>
-          <a href="/daftar/">Daftar Brand</a>
-          <a class="legal-nav__cta" href="/kontak-kami/">Kontak</a>
-        </nav>
-      </div>
-    </header>
-
     <section class="legal-hero">
       <div class="legal-hero__inner">
         <p class="legal-kicker">Dokumen legal Franchisee.id</p>

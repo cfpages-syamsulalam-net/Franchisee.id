@@ -1066,10 +1066,45 @@
   }
  },
  "peraturan-waralaba @ laptop": {
-  "header.rw-header": {
-   "padding": "14px 20px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgb(13, 15, 20)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 12px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 69,
+   "centred": false
+  },
+  "div[553bb140].elementor-element.elementor-element-553bb140": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 30,
+   "centred": false
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 12px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -1081,12 +1116,61 @@
    "centred": true,
    "fontSize": "30.4px"
   },
-  "footer.rw-footer": {
-   "padding": "22px 20px",
+  "footer#colophon.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgb(5, 5, 5)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 150px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
   },
   "page": {
    "sideScroll": 0
@@ -1295,25 +1379,60 @@
   }
  },
  "profil-franchisee @ laptop": {
-  "header.fr-profile-header": {
-   "padding": "12px 64px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(17, 24, 39, 0.96)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 12px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 69,
+   "centred": false
+  },
+  "div[553bb140].elementor-element.elementor-element-553bb140": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 30,
+   "centred": false
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 12px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "main.fr-profile-main": {
-   "padding": "32px 64px 56px",
+   "padding": "0px 20px 56px",
    "margin": "0px 0px",
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-hero": {
-   "padding": "42px",
-   "margin": "0px 22px",
-   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
-   "widthPercent": 100,
+   "padding": "56px 20px 40px",
+   "margin": "0px 28px",
+   "background": "none rgb(255, 250, 240)",
+   "widthPercent": 114,
    "centred": true
   },
   "h1.fr-profile-title": {
@@ -1322,12 +1441,12 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "42px"
+   "fontSize": "36px"
   },
   "section.fr-profile-next-action.is-warm": {
-   "padding": "26px",
-   "margin": "-4px 24px",
-   "background": "none rgb(255, 192, 61)",
+   "padding": "24px",
+   "margin": "0px 24px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -1339,31 +1458,87 @@
    "centred": true
   },
   "aside.fr-profile-tabs": {
-   "padding": "8px",
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(255, 253, 246, 0.94)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 21,
    "centred": false
   },
   "section.fr-profile-panel": {
    "padding": "34px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 253, 246)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 77,
    "centred": false
   },
   "div.fr-profile-stat": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 49,
    "centred": false
   },
   "div.fr-profile-stat #2": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 49,
+   "centred": false
+  },
+  "footer#colophon.": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 150px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
    "centred": false
   },
   "page": {
@@ -1371,25 +1546,60 @@
   }
  },
  "profil-franchisor @ laptop": {
-  "header.fr-profile-header": {
-   "padding": "12px 64px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(17, 24, 39, 0.96)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 12px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 69,
+   "centred": false
+  },
+  "div[553bb140].elementor-element.elementor-element-553bb140": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 30,
+   "centred": false
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 12px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "main.fr-profile-main": {
-   "padding": "32px 64px 56px",
+   "padding": "0px 20px 56px",
    "margin": "0px 0px",
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-hero": {
-   "padding": "42px",
-   "margin": "0px 22px",
-   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
-   "widthPercent": 100,
+   "padding": "56px 20px 40px",
+   "margin": "0px 28px",
+   "background": "none rgb(255, 250, 240)",
+   "widthPercent": 114,
    "centred": true
   },
   "h1.fr-profile-title": {
@@ -1398,12 +1608,12 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "42px"
+   "fontSize": "36px"
   },
   "section.fr-profile-next-action.is-premium": {
-   "padding": "26px",
-   "margin": "-4px 24px",
-   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "padding": "24px",
+   "margin": "0px 24px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -1415,37 +1625,37 @@
    "centred": true
   },
   "aside.fr-profile-tabs": {
-   "padding": "8px",
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(255, 253, 246, 0.94)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 21,
    "centred": false
   },
   "section.fr-profile-panel": {
    "padding": "34px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 253, 246)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 77,
    "centred": false
   },
   "div.fr-profile-stat": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 32,
    "centred": false
   },
   "div.fr-profile-stat #2": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 32,
    "centred": true
   },
   "div.fr-profile-stat #3": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 32,
    "centred": false
   },
@@ -1456,30 +1666,121 @@
    "widthPercent": 100,
    "centred": true
   },
+  "footer#colophon.": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 150px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
   "page": {
    "sideScroll": 0
   }
  },
  "profil-franchisor-listing @ laptop": {
-  "header.fr-profile-header": {
-   "padding": "12px 64px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(17, 24, 39, 0.96)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 12px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 69,
+   "centred": false
+  },
+  "div[553bb140].elementor-element.elementor-element-553bb140": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 30,
+   "centred": false
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 12px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "main.fr-profile-main": {
-   "padding": "32px 64px 56px",
+   "padding": "0px 20px 56px",
    "margin": "0px 0px",
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-hero": {
-   "padding": "42px",
-   "margin": "0px 22px",
-   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
-   "widthPercent": 100,
+   "padding": "56px 20px 40px",
+   "margin": "0px 28px",
+   "background": "none rgb(255, 250, 240)",
+   "widthPercent": 114,
    "centred": true
   },
   "h1.fr-profile-title": {
@@ -1488,12 +1789,12 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "42px"
+   "fontSize": "36px"
   },
   "section.fr-profile-next-action.is-premium": {
-   "padding": "26px",
-   "margin": "-4px 24px",
-   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "padding": "24px",
+   "margin": "0px 24px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -1505,16 +1806,16 @@
    "centred": true
   },
   "aside.fr-profile-tabs": {
-   "padding": "8px",
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(255, 253, 246, 0.94)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 21,
    "centred": false
   },
   "section.fr-profile-panel": {
    "padding": "34px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 253, 246)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 77,
    "centred": false
   },
@@ -1531,6 +1832,62 @@
    "background": "none rgba(255, 192, 61, 0.18)",
    "widthPercent": 100,
    "centred": true
+  },
+  "footer#colophon.": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 150px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
   },
   "page": {
    "sideScroll": 0
@@ -2568,10 +2925,38 @@
   }
  },
  "peraturan-waralaba @ tablet": {
-  "header.rw-header": {
-   "padding": "14px 20px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgb(13, 15, 20)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -2581,17 +2966,66 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "24px"
+   "fontSize": "21.888px"
   },
-  "footer.rw-footer": {
-   "padding": "22px 20px",
+  "footer#colophon.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgb(5, 5, 5)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px 20px",
+   "margin": "-1px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "50px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 35px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 0px 50px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "page": {
-   "sideScroll": 0
+   "sideScroll": 299
   }
  },
  "daftar-outlet @ tablet": {
@@ -2790,25 +3224,53 @@
   }
  },
  "profil-franchisee @ tablet": {
-  "header.fr-profile-header": {
-   "padding": "12px 30px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(17, 24, 39, 0.96)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "main.fr-profile-main": {
-   "padding": "32px 30px 56px",
+   "padding": "0px 20px 56px",
    "margin": "0px 0px",
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-hero": {
-   "padding": "24px",
-   "margin": "0px 22px",
-   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
-   "widthPercent": 100,
+   "padding": "56px 20px 40px",
+   "margin": "0px 28px",
+   "background": "none rgb(255, 250, 240)",
+   "widthPercent": 107,
    "centred": true
   },
   "h1.fr-profile-title": {
@@ -2817,12 +3279,12 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "28px"
+   "fontSize": "36px"
   },
   "section.fr-profile-next-action.is-warm": {
    "padding": "18px",
-   "margin": "-4px 24px",
-   "background": "none rgb(255, 192, 61)",
+   "margin": "0px 24px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -2834,57 +3296,141 @@
    "centred": true
   },
   "aside.fr-profile-tabs": {
-   "padding": "8px",
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(255, 253, 246, 0.94)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "section.fr-profile-panel": {
    "padding": "24px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 253, 246)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat #2": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "footer#colophon.": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px 20px",
+   "margin": "-1px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "50px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 35px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 0px 50px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "page": {
-   "sideScroll": 0
+   "sideScroll": 304
   }
  },
  "profil-franchisor @ tablet": {
-  "header.fr-profile-header": {
-   "padding": "12px 30px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(17, 24, 39, 0.96)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "main.fr-profile-main": {
-   "padding": "32px 30px 56px",
+   "padding": "0px 20px 56px",
    "margin": "0px 0px",
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-hero": {
-   "padding": "24px",
-   "margin": "0px 22px",
-   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
-   "widthPercent": 100,
+   "padding": "56px 20px 40px",
+   "margin": "0px 28px",
+   "background": "none rgb(255, 250, 240)",
+   "widthPercent": 107,
    "centred": true
   },
   "h1.fr-profile-title": {
@@ -2893,12 +3439,12 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "28px"
+   "fontSize": "36px"
   },
   "section.fr-profile-next-action.is-premium": {
    "padding": "18px",
-   "margin": "-4px 24px",
-   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "margin": "0px 24px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -2910,37 +3456,37 @@
    "centred": true
   },
   "aside.fr-profile-tabs": {
-   "padding": "8px",
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(255, 253, 246, 0.94)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "section.fr-profile-panel": {
    "padding": "24px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 253, 246)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat #2": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat #3": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -2951,30 +3497,114 @@
    "widthPercent": 100,
    "centred": true
   },
+  "footer#colophon.": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px 20px",
+   "margin": "-1px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "50px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 35px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 0px 50px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
   "page": {
-   "sideScroll": 0
+   "sideScroll": 304
   }
  },
  "profil-franchisor-listing @ tablet": {
-  "header.fr-profile-header": {
-   "padding": "12px 30px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(17, 24, 39, 0.96)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "main.fr-profile-main": {
-   "padding": "32px 30px 56px",
+   "padding": "0px 20px 56px",
    "margin": "0px 0px",
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-hero": {
-   "padding": "24px",
-   "margin": "0px 22px",
-   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
-   "widthPercent": 100,
+   "padding": "56px 20px 40px",
+   "margin": "0px 28px",
+   "background": "none rgb(255, 250, 240)",
+   "widthPercent": 107,
    "centred": true
   },
   "h1.fr-profile-title": {
@@ -2983,12 +3613,12 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "28px"
+   "fontSize": "36px"
   },
   "section.fr-profile-next-action.is-premium": {
    "padding": "18px",
-   "margin": "-4px 24px",
-   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "margin": "0px 24px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -3000,16 +3630,16 @@
    "centred": true
   },
   "aside.fr-profile-tabs": {
-   "padding": "8px",
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(255, 253, 246, 0.94)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "section.fr-profile-panel": {
    "padding": "24px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 253, 246)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -3027,8 +3657,64 @@
    "widthPercent": 100,
    "centred": true
   },
+  "footer#colophon.": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px 20px",
+   "margin": "-1px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "50px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 35px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 0px 50px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
   "page": {
-   "sideScroll": 0
+   "sideScroll": 304
   }
  },
  "daftar-franchisee @ tablet-wide": {
@@ -4098,10 +4784,45 @@
   }
  },
  "peraturan-waralaba @ tablet-wide": {
-  "header.rw-header": {
-   "padding": "14px 20px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgb(13, 15, 20)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 72,
+   "centred": false
+  },
+  "div[553bb140].elementor-element.elementor-element-553bb140": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 27,
+   "centred": false
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -4111,17 +4832,66 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "30.4px"
+   "fontSize": "27.7248px"
   },
-  "footer.rw-footer": {
-   "padding": "22px 20px",
+  "footer#colophon.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgb(5, 5, 5)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px 25px",
+   "margin": "-1px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 75px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 26,
+   "centred": false
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 23,
+   "centred": false
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
   "page": {
-   "sideScroll": 0
+   "sideScroll": 196
   }
  },
  "daftar-outlet @ tablet-wide": {
@@ -4327,25 +5097,60 @@
   }
  },
  "profil-franchisee @ tablet-wide": {
-  "header.fr-profile-header": {
-   "padding": "12px 41px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(17, 24, 39, 0.96)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 72,
+   "centred": false
+  },
+  "div[553bb140].elementor-element.elementor-element-553bb140": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 27,
+   "centred": false
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "main.fr-profile-main": {
-   "padding": "32px 41px 56px",
+   "padding": "0px 20px 56px",
    "margin": "0px 0px",
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-hero": {
-   "padding": "32.8px",
-   "margin": "0px 22px",
-   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
-   "widthPercent": 100,
+   "padding": "56px 20px 40px",
+   "margin": "0px 28px",
+   "background": "none rgb(255, 250, 240)",
+   "widthPercent": 105,
    "centred": true
   },
   "h1.fr-profile-title": {
@@ -4354,12 +5159,12 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "32.8px"
+   "fontSize": "36px"
   },
   "section.fr-profile-next-action.is-warm": {
-   "padding": "24.6px",
-   "margin": "-4px 24px",
-   "background": "none rgb(255, 192, 61)",
+   "padding": "24px",
+   "margin": "0px 24px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -4371,57 +5176,148 @@
    "centred": true
   },
   "aside.fr-profile-tabs": {
-   "padding": "8px",
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(255, 253, 246, 0.94)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "section.fr-profile-panel": {
    "padding": "32.8px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 253, 246)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat #2": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
+  "footer#colophon.": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px 25px",
+   "margin": "-1px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 75px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 26,
+   "centred": false
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 23,
+   "centred": false
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
   "page": {
-   "sideScroll": 0
+   "sideScroll": 202
   }
  },
  "profil-franchisor @ tablet-wide": {
-  "header.fr-profile-header": {
-   "padding": "12px 41px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(17, 24, 39, 0.96)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 72,
+   "centred": false
+  },
+  "div[553bb140].elementor-element.elementor-element-553bb140": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 27,
+   "centred": false
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "main.fr-profile-main": {
-   "padding": "32px 41px 56px",
+   "padding": "0px 20px 56px",
    "margin": "0px 0px",
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-hero": {
-   "padding": "32.8px",
-   "margin": "0px 22px",
-   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
-   "widthPercent": 100,
+   "padding": "56px 20px 40px",
+   "margin": "0px 28px",
+   "background": "none rgb(255, 250, 240)",
+   "widthPercent": 105,
    "centred": true
   },
   "h1.fr-profile-title": {
@@ -4430,12 +5326,12 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "32.8px"
+   "fontSize": "36px"
   },
   "section.fr-profile-next-action.is-premium": {
-   "padding": "24.6px",
-   "margin": "-4px 24px",
-   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "padding": "24px",
+   "margin": "0px 24px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -4447,37 +5343,37 @@
    "centred": true
   },
   "aside.fr-profile-tabs": {
-   "padding": "8px",
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(255, 253, 246, 0.94)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "section.fr-profile-panel": {
    "padding": "32.8px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 253, 246)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat #2": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat #3": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -4488,30 +5384,121 @@
    "widthPercent": 100,
    "centred": true
   },
+  "footer#colophon.": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px 25px",
+   "margin": "-1px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 75px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 26,
+   "centred": false
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 23,
+   "centred": false
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
   "page": {
-   "sideScroll": 0
+   "sideScroll": 202
   }
  },
  "profil-franchisor-listing @ tablet-wide": {
-  "header.fr-profile-header": {
-   "padding": "12px 41px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(17, 24, 39, 0.96)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 72,
+   "centred": false
+  },
+  "div[553bb140].elementor-element.elementor-element-553bb140": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 27,
+   "centred": false
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "main.fr-profile-main": {
-   "padding": "32px 41px 56px",
+   "padding": "0px 20px 56px",
    "margin": "0px 0px",
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-hero": {
-   "padding": "32.8px",
-   "margin": "0px 22px",
-   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
-   "widthPercent": 100,
+   "padding": "56px 20px 40px",
+   "margin": "0px 28px",
+   "background": "none rgb(255, 250, 240)",
+   "widthPercent": 105,
    "centred": true
   },
   "h1.fr-profile-title": {
@@ -4520,12 +5507,12 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "32.8px"
+   "fontSize": "36px"
   },
   "section.fr-profile-next-action.is-premium": {
-   "padding": "24.6px",
-   "margin": "-4px 24px",
-   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "padding": "24px",
+   "margin": "0px 24px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -4537,16 +5524,16 @@
    "centred": true
   },
   "aside.fr-profile-tabs": {
-   "padding": "8px",
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(255, 253, 246, 0.94)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "section.fr-profile-panel": {
    "padding": "32.8px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 253, 246)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -4564,8 +5551,64 @@
    "widthPercent": 100,
    "centred": true
   },
+  "footer#colophon.": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px 25px",
+   "margin": "-1px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 75px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 25px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 26,
+   "centred": false
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 23,
+   "centred": false
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 25,
+   "centred": false
+  },
   "page": {
-   "sideScroll": 0
+   "sideScroll": 202
   }
  },
  "daftar-franchisee @ phone": {
@@ -5600,10 +6643,38 @@
   }
  },
  "peraturan-waralaba @ phone": {
-  "header.rw-header": {
-   "padding": "14px 20px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgb(13, 15, 20)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -5613,17 +6684,66 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "24px"
+   "fontSize": "21.888px"
   },
-  "footer.rw-footer": {
-   "padding": "22px 20px",
+  "footer#colophon.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgb(5, 5, 5)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px 20px",
+   "margin": "-1px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "50px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 35px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 0px 50px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "page": {
-   "sideScroll": 0
+   "sideScroll": 299
   }
  },
  "daftar-outlet @ phone": {
@@ -5822,25 +6942,53 @@
   }
  },
  "profil-franchisee @ phone": {
-  "header.fr-profile-header": {
-   "padding": "12px 19.5px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(17, 24, 39, 0.96)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "main.fr-profile-main": {
-   "padding": "32px 19.5px 56px",
+   "padding": "0px 20px 56px",
    "margin": "0px 0px",
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-hero": {
-   "padding": "24px",
-   "margin": "0px 22px",
-   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
-   "widthPercent": 100,
+   "padding": "56px 20px 40px",
+   "margin": "0px 28px",
+   "background": "none rgb(255, 250, 240)",
+   "widthPercent": 111,
    "centred": true
   },
   "h1.fr-profile-title": {
@@ -5849,12 +6997,12 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "28px"
+   "fontSize": "36px"
   },
   "section.fr-profile-next-action.is-warm": {
-   "padding": "18px",
-   "margin": "-4px 24px",
-   "background": "none rgb(255, 192, 61)",
+   "padding": "16px",
+   "margin": "0px 24px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -5866,57 +7014,141 @@
    "centred": true
   },
   "aside.fr-profile-tabs": {
-   "padding": "8px",
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(255, 253, 246, 0.94)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "section.fr-profile-panel": {
    "padding": "20px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 253, 246)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat #2": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "footer#colophon.": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px 20px",
+   "margin": "-1px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "50px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 35px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 0px 50px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "page": {
-   "sideScroll": 0
+   "sideScroll": 304
   }
  },
  "profil-franchisor @ phone": {
-  "header.fr-profile-header": {
-   "padding": "12px 19.5px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(17, 24, 39, 0.96)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "main.fr-profile-main": {
-   "padding": "32px 19.5px 56px",
+   "padding": "0px 20px 56px",
    "margin": "0px 0px",
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-hero": {
-   "padding": "24px",
-   "margin": "0px 22px",
-   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
-   "widthPercent": 100,
+   "padding": "56px 20px 40px",
+   "margin": "0px 28px",
+   "background": "none rgb(255, 250, 240)",
+   "widthPercent": 111,
    "centred": true
   },
   "h1.fr-profile-title": {
@@ -5925,12 +7157,12 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "28px"
+   "fontSize": "36px"
   },
   "section.fr-profile-next-action.is-premium": {
-   "padding": "18px",
-   "margin": "-4px 24px",
-   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "padding": "16px",
+   "margin": "0px 24px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -5942,37 +7174,37 @@
    "centred": true
   },
   "aside.fr-profile-tabs": {
-   "padding": "8px",
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(255, 253, 246, 0.94)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "section.fr-profile-panel": {
    "padding": "20px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 253, 246)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat #2": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-stat #3": {
    "padding": "16px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 255, 255)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -5983,30 +7215,114 @@
    "widthPercent": 100,
    "centred": true
   },
+  "footer#colophon.": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px 20px",
+   "margin": "-1px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "50px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 35px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 0px 50px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
   "page": {
-   "sideScroll": 0
+   "sideScroll": 304
   }
  },
  "profil-franchisor-listing @ phone": {
-  "header.fr-profile-header": {
-   "padding": "12px 19.5px",
+  "header#masthead.": {
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(17, 24, 39, 0.96)",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div#header_pop[59d4736d].elementor-element.elementor-element-59d4736d": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1da8de2d].elementor-element.elementor-element-1da8de2d": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(248, 181, 38)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[75cea4fb].elementor-element.elementor-element-75cea4fb": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6c626bea].elementor-element.elementor-element-6c626bea": {
+   "padding": "0px 15px",
+   "margin": "0px 0px",
+   "background": "none rgb(0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "main.fr-profile-main": {
-   "padding": "32px 19.5px 56px",
+   "padding": "0px 20px 56px",
    "margin": "0px 0px",
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "div.fr-profile-hero": {
-   "padding": "24px",
-   "margin": "0px 22px",
-   "background": "radial-gradient(circle at 100% 0%, rgba(255, 192, 61, 0.28), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
-   "widthPercent": 100,
+   "padding": "56px 20px 40px",
+   "margin": "0px 28px",
+   "background": "none rgb(255, 250, 240)",
+   "widthPercent": 111,
    "centred": true
   },
   "h1.fr-profile-title": {
@@ -6015,12 +7331,12 @@
    "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true,
-   "fontSize": "28px"
+   "fontSize": "36px"
   },
   "section.fr-profile-next-action.is-premium": {
-   "padding": "18px",
-   "margin": "-4px 24px",
-   "background": "radial-gradient(circle at 100% 50%, rgba(255, 192, 61, 0.26), rgba(0, 0, 0, 0) 288px), none rgb(17, 24, 39)",
+   "padding": "16px",
+   "margin": "0px 24px",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -6032,16 +7348,16 @@
    "centred": true
   },
   "aside.fr-profile-tabs": {
-   "padding": "8px",
+   "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(255, 253, 246, 0.94)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
   "section.fr-profile-panel": {
    "padding": "20px",
    "margin": "0px 0px",
-   "background": "none rgb(255, 253, 246)",
+   "background": "none rgba(0, 0, 0, 0)",
    "widthPercent": 100,
    "centred": true
   },
@@ -6059,8 +7375,64 @@
    "widthPercent": 100,
    "centred": true
   },
+  "footer#colophon.": {
+   "padding": "0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[140c77ee].elementor-element.elementor-element-140c77ee": {
+   "padding": "0px 20px",
+   "margin": "-1px 0px",
+   "background": "none rgb(0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[6438e596].elementor-element.elementor-element-6438e596": {
+   "padding": "50px 0px 0px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[22250969].elementor-element.elementor-element-22250969": {
+   "padding": "0px 0px 35px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[1a9aa4fd].elementor-element.elementor-element-1a9aa4fd": {
+   "padding": "0px 0px 50px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[3ca9c9da].elementor-element.elementor-element-3ca9c9da": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[4b323014].elementor-element.elementor-element-4b323014": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
+  "div[59461f48].elementor-element.elementor-element-59461f48": {
+   "padding": "0px 0px 20px",
+   "margin": "0px 0px",
+   "background": "none rgba(0, 0, 0, 0)",
+   "widthPercent": 100,
+   "centred": true
+  },
   "page": {
-   "sideScroll": 0
+   "sideScroll": 304
   }
  }
 }

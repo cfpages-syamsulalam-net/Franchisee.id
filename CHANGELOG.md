@@ -1,3 +1,10 @@
+## 2026-12-30 — One top bar everywhere, and /profil in the site's own style
+
+- Premium, Bandingkan, Alat franchise, Peraturan waralaba, Laporkan, the account deletion page, Privacy, Terms, the not-found page and `/profil` now have the main top bar and footer. Each had its own.
+- `/profil` uses the theme's type, buttons and plain boxes. The dark cards, gradients, rounded corners and tilted yellow square are gone.
+- How: `src/lib/site-shell.mjs` places each standalone page inside the directory page's frame at build time (`scripts/copy-legacy-static.mjs`); `css/site-pages.css` keeps text links readable.
+- The layout guard frames `/profil` and `/peraturan-waralaba/` the same way; its baseline was renewed for this change.
+
 ## 2026-12-30 — Screen-by-screen check on phone, tablet and laptop
 
 - The top menu starts at its first link and can be swiped when it does not fit; it was cut off at both ends on phones and tablets.

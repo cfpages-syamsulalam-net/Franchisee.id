@@ -199,6 +199,8 @@ A plan for a new feature says what it costs against this table. If it cannot fit
 - Change only what the task names. New styles are scoped to the new element (its id or class); never override theme or layout classes (`.elementor-*`) or use `!important` on them.
 - Removing content can move a layout: check the page after deleting anything.
 - Navigation items are aligned.
+- Every page carries the site's main top bar and footer (owner, 2026-12-30). A new standalone page is added to `FRAMED_PAGES` in `src/lib/site-shell.mjs`; it does not get a header of its own.
+- No custom decorative styling (owner, 2026-12-30): use the WordPress theme's type, buttons, colours and plain boxes. No gradients, dark feature cards, rounded corners or eyebrow labels.
 - Links must be readable: the theme's default link colour is white, so links on light backgrounds need their own colour.
 - Done work stays marked ✅ in `PRD.md`; read it before redoing anything.
 

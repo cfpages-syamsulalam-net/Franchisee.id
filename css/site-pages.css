@@ -1,0 +1,12 @@
+/* Pages that sit inside the site's top bar and footer but carry their own content. */
+.fr-page-content {
+  display: block;
+  overflow-x: clip;
+  width: 100%;
+}
+
+/* The theme's own link colour is white; links inside running text need a readable one. */
+.fr-page-content :is(p, li, td, dd) a:not([class]) {
+  color: #0f6fd8;
+  text-decoration: underline;
+}

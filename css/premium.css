@@ -11,22 +11,6 @@
   box-sizing: border-box;
 }
 
-.fr-premium-header {
-  align-items: center;
-  background: rgba(255, 255, 255, 0.96);
-  border-bottom: 1px solid rgba(15, 23, 42, 0.1);
-  display: flex;
-  gap: 20px;
-  justify-content: space-between;
-  min-height: 72px;
-  padding: 14px clamp(18px, 5vw, 72px);
-  position: sticky;
-  top: 0;
-  z-index: 20;
-}
-
-.fr-premium-brand,
-.fr-premium-header nav,
 .fr-premium-actions,
 .fr-premium-brand-top,
 .fr-premium-card-actions {
@@ -34,41 +18,9 @@
   display: flex;
 }
 
-.fr-premium-brand {
-  color: #111827;
-  font-size: 18px;
-  font-weight: 900;
-  gap: 10px;
-  text-decoration: none;
-}
-
-.fr-premium-brand span {
-  background: #ffc03d;
-  display: inline-flex;
-  height: 34px;
-  justify-content: center;
-  line-height: 34px;
-  width: 34px;
-}
-
-.fr-premium-header nav {
-  gap: 18px;
-}
-
-.fr-premium-header a {
-  color: #17202a;
-  font-weight: 800;
-  text-decoration: none;
-}
-
-.fr-premium-nav-cta,
 .fr-premium-button {
   background: #111827;
   color: #ffffff !important;
-}
-
-.fr-premium-nav-cta {
-  padding: 9px 12px;
 }
 
 .fr-premium-hero,
@@ -358,10 +310,7 @@
   font-size: 15px;
 }
 
-@media (max-width: 860px) {
-  .fr-premium-header,
-  .fr-premium-header nav,
-  .fr-premium-actions {
+@media (max-width: 860px) {.fr-premium-actions {
     align-items: flex-start;
     flex-direction: column;
   }

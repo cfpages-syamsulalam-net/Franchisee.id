@@ -4,7 +4,6 @@
 .fr-profile-premium-price,
 .fr-profile-readiness {
   border: 1px solid rgba(15, 23, 42, 0.1);
-  border-radius: 8px;
   background: #ffffff;
 }
 
@@ -35,7 +34,7 @@
   color: #111827;
   display: inline-flex;
   font-size: 13px;
-  font-weight: 900;
+  font-weight: 700;
   padding: 8px 10px;
   text-transform: uppercase;
   white-space: nowrap;
@@ -106,7 +105,7 @@
   color: #4b5563;
   display: flex;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 700;
   gap: 8px;
   padding: 9px 10px;
 }
@@ -150,7 +149,7 @@
 .fr-profile-premium-price span {
   color: #6b7280;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 700;
   text-transform: uppercase;
 }
 
@@ -179,13 +178,13 @@
 .fr-profile-payment-box dt {
   color: #6b7280;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   margin-bottom: 4px;
 }
 
 .fr-profile-payment-box dd {
   color: #111827;
-  font-weight: 800;
+  font-weight: 700;
   margin: 0;
 }
 

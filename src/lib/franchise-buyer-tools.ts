@@ -158,16 +158,6 @@ function basePage(options: { title: string; description: string; canonicalPath: 
     <link rel="stylesheet" href="/css/franchise-buyer-tools.css">
   </head>
   <body class="${escapeAttr(options.bodyClass)}">
-    <header class="fr-tool-header">
-      <a class="fr-tool-brand" href="/">Franchisee.id</a>
-      <nav aria-label="Navigasi utama">
-        <a href="/peluang-usaha">Peluang Usaha</a>
-        <a href="/peluang-usaha/modal/">Modal</a>
-        <a href="/peluang-usaha/kategori/">Kategori</a>
-        <a href="/bandingkan">Bandingkan</a>
-        <a href="/premium/">Premium</a>
-      </nav>
-    </header>
     ${options.body}
   </body>
 </html>`;

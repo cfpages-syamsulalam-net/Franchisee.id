@@ -1139,8 +1139,7 @@
     if (!window.matchMedia?.("(max-width: 860px)").matches) return;
     const panel = root.querySelector(".fr-profile-panel");
     if (!panel) return;
-    const header = document.querySelector(".fr-profile-header");
-    panel.style.scrollMarginTop = `${(header?.offsetHeight || 0) + 8}px`;
+    panel.style.scrollMarginTop = "8px";
     panel.scrollIntoView({ block: "start" });
   }
 

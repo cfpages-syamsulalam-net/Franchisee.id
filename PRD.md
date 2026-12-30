@@ -205,6 +205,7 @@ A part counts as done when its acceptance tests pass, including one on real data
 
 ### Screens (owner rules)
 
+- ✅ One top bar and footer on every public and account page; `/profil` in the theme’s own style (30 December 2026).
 - ✅ Screen check of 30 December 2026: top menu reachable at every width, sign-in links in the phone menu, listing warnings aligned, sign-up fields and tool headers aligned on phones, profile tabs open into view.
 
 ### Publishing and operations

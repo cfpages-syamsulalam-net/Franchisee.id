@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { renderProfile } from "./lib/render-profile.mjs";
 import { createHash } from "node:crypto";
 import { addPhoneAccountLinks, LEGACY_SHELL_HREF } from "../src/lib/phone-account-links.mjs";
+import { useSiteShell } from "../src/lib/site-shell.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -147,6 +148,10 @@ function findChrome() {
   return found;
 }
 
+/** The top bar and footer the build puts around pages that are written on their own. */
+const frame = () => addPhoneAccountLinks(fs.readFileSync(path.join(ROOT, "templates", "peluang-usaha-tpl.html"), "utf8")
+  .replace("</head>", '<link rel="stylesheet" href="/css/legacy-shell.css">\n</head>'));
+
 /** The /profil page as a signed-in user sees it, with its scripts already run. */
 async function profilePages() {
   const astro = fs.readFileSync(path.join(ROOT, "src", "pages", "profil", "index.astro"), "utf8");
@@ -156,7 +161,7 @@ async function profilePages() {
   const pages = new Map();
   for (const page of PAGES.filter((p) => p.profile)) {
     const inner = await renderProfile(page.profile, { search: page.search || "", data: page.data });
-    pages.set(page.url, shell.replace(slot, (_, open, close) => open + inner + close));
+    pages.set(page.url, useSiteShell(shell.replace(slot, (_, open, close) => open + inner + close), frame()));
   }
   return pages;
 }
@@ -173,7 +178,8 @@ function serve(virtual) {
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404).end(); return; }
     // The build adds the shared stylesheet and the phone sign-in links to every copied page; measure what visitors get.
     if (path.extname(file) === ".html") {
-      const html = addPhoneAccountLinks(fs.readFileSync(file, "utf8"));
+      const own = addPhoneAccountLinks(fs.readFileSync(file, "utf8"));
+      const html = path.relative(ROOT, file).replaceAll("\\", "/") === "peraturan-waralaba/index.html" ? useSiteShell(own, frame()) : own;
       // auth-gate.js adds the account styles once someone is signed in.
       const sheets = (html.includes("/js/auth-gate.js") ? ["auth-clerk.css"] : [])
         .concat(html.includes("/css/legacy-shell.css") ? [] : ["legacy-shell.css"]);

@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPublicLegacyFile } from "./static-export-policy.mjs";
 import { addPhoneAccountLinks } from "../src/lib/phone-account-links.mjs";
+import { FRAMED_PAGES, useSiteShell } from "../src/lib/site-shell.mjs";
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DIST_DIR = join(ROOT_DIR, "dist");
@@ -128,12 +129,30 @@ if (existsSync(CLERK_JS_SOURCE_DIR)) {
   copyDirectoryOverwrite(CLERK_JS_SOURCE_DIR, CLERK_JS_TARGET_DIR);
 }
 
+framePages();
+
 console.log("Legacy static copy:");
 console.log(`- directories_scanned=${stats.directories}`);
 console.log(`- files_copied=${stats.filesCopied}`);
 console.log(`- files_skipped=${stats.filesSkipped}`);
 console.log(`- clerk_assets=${existsSync(CLERK_JS_TARGET_DIR) ? "copied" : "missing"}`);
 console.log("- skipped_routes=peluang-usaha,category,kategori,rekomendasi,populer,abjad,direktori-franchise,category-aliases");
+
+function preparePage(html) {
+  return addPhoneAccountLinks(applyBrandName(applyDirectoryCounts(addLegacyLegalFooterLinks(sanitizeLegacyWordPressRuntime(rewriteLegacyHtmlLinks(html))))));
+}
+
+// Pages written on their own get the same top bar and footer as the rest of the site.
+function framePages() {
+  const template = readFileSync(join(ROOT_DIR, "templates", "peluang-usaha-tpl.html"), "utf8");
+  const frame = preparePage(template);
+  for (const name of FRAMED_PAGES) {
+    const path = join(DIST_DIR, name);
+    if (!existsSync(path)) throw new Error(`framed page missing from the build: ${name}`);
+    const page = readFileSync(path, "utf8");
+    if (!page.includes("fr-framed")) writeFileSync(path, useSiteShell(page, frame));
+  }
+}
 
 // Counts shown on the static pages come from the same snapshot the directory is built from.
 function readDirectoryCounts() {
@@ -197,7 +216,7 @@ function copyFileNoOverwrite(sourcePath, targetPath) {
 
   mkdirSync(dirname(targetPath), { recursive: true });
   if (sourcePath.toLowerCase().endsWith(".html")) {
-    writeFileSync(targetPath, addPhoneAccountLinks(applyBrandName(applyDirectoryCounts(addLegacyLegalFooterLinks(sanitizeLegacyWordPressRuntime(rewriteLegacyHtmlLinks(readFileSync(sourcePath, "utf8"))))))));
+    writeFileSync(targetPath, preparePage(readFileSync(sourcePath, "utf8")));
   } else {
     copyFileSync(sourcePath, targetPath);
   }

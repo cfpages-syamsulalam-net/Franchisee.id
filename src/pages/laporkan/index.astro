@@ -14,11 +14,7 @@ export const prerender = true;
       :root { --ink:#1c1f26; --muted:#5a6070; --line:#e4e6ec; --brand:#0f6fd8; --bg:#fff; --soft:#f6f7f9; --danger:#b42318; --ok:#116329; }
       * { box-sizing:border-box; }
       body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; color:var(--ink); background:var(--bg); line-height:1.6; }
-      .rp-header { background:#0d0f14; color:#fff; padding:14px 20px; }
-      .rp-header .rp-inner, .rp-main { max-width:760px; margin:0 auto; }
-      .rp-header .rp-inner { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
-      .rp-brand { color:#fff; font-weight:800; text-decoration:none; }
-      .rp-nav a { color:#e7ebf3; text-decoration:none; margin-left:16px; font-size:.95rem; }
+      .rp-main { max-width:760px; margin:0 auto; }
       .rp-main { padding:32px 20px 48px; }
       h1 { font-size:1.7rem; margin:0 0 8px; }
       .rp-lead { color:var(--muted); margin:0 0 20px; }
@@ -38,15 +34,6 @@ export const prerender = true;
     </style>
   </head>
   <body>
-    <header class="rp-header">
-      <div class="rp-inner">
-        <a class="rp-brand" href="/">Franchisee.id</a>
-        <nav class="rp-nav" aria-label="Navigasi utama">
-          <a href="/peluang-usaha/">Peluang Usaha</a>
-          <a href="/peraturan-waralaba/#lapor">Cara laporan ditangani</a>
-        </nav>
-      </div>
-    </header>
     <main class="rp-main" id="content">
       <h1>Laporkan penawaran ini</h1>
       <p class="rp-lead">Sampaikan masalah pada penawaran yang Anda buka. Tim kami memeriksa laporan dan dapat menyembunyikan penawaran. <a href="/peraturan-waralaba/#lapor">Cara laporan ditangani</a>.</p>

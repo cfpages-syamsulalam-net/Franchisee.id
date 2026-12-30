@@ -42,7 +42,7 @@
   color: #5c4200;
   display: inline-flex;
   font-size: 12px;
-  font-weight: 900;
+  font-weight: 700;
   padding: 6px 8px;
   text-transform: uppercase;
 }
@@ -60,7 +60,7 @@
   color: #374151;
   display: inline-flex;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   gap: 6px;
   padding: 7px 9px;
 }
@@ -126,7 +126,7 @@
 .fr-profile-media-body span {
   color: #6b7280;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .fr-profile-upload-button {
@@ -136,7 +136,7 @@
   cursor: pointer;
   display: inline-flex;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 700;
   gap: 7px;
   justify-content: center;
   min-height: 38px;
@@ -185,7 +185,7 @@
 .fr-profile-lead-title span {
   color: #6b7280;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .fr-profile-lead-status {
@@ -196,7 +196,7 @@
 .fr-profile-lead-status span {
   color: #374151;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .fr-profile-lead-status select {
@@ -209,7 +209,7 @@
   background: #f3f4f6;
   color: #374151;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   padding: 5px 7px;
   text-decoration: none;
 }
