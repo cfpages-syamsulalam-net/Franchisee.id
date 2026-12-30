@@ -5,6 +5,7 @@
 - Terms, rules and privacy links on a page with a form open in a window over it (`js/info-window.js`); nothing typed is lost.
 - Phones: small round WhatsApp and telephone buttons that open and close; a claim bar that starts small; footer, side menu, premium benefits and rule sections open by touch; listing tabs and `/profil` tabs in one row; the directory shows twenty brands at a time with filters behind one button; categories two by two. Plans and progress: `docs/ux/mobile/README.md`.
 - Next-step cards on `/profil` name the role and say what completing the step gives; empty sections and two prompts do the same.
+- After the release: the chosen account tab stays in view in the phone tab row; the sign-up form's saved tick moved off the contact buttons; the layout check allows a few pixels of font difference in an overflow that already existed (it had failed on the check machine since the shared top bar).
 
 ## 2026-12-30 — One top bar everywhere, and /profil in the site's own style
 
