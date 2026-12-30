@@ -5,6 +5,7 @@
 - Listing pages: the warnings sit in the page's column, not against the screen edge.
 - Phones: sign-up fields fill the card; the headers of the comparison and budget tools are left aligned; tapping a profile tab brings its content into view.
 - The sign-up card says `Buat akun baru` (it said `Masuk ke akun Anda`).
+- Signed in on a phone, the account is one full row in the menu. It briefly also showed a second time on wide screens after this release; fixed the same day, and the layout check now fails on it.
 - The layout check now loads the shared stylesheet as the build does; the large sideways overflow it had recorded was not real.
 
 ## 2026-12-30 — Sign-up and login layout restored, and a layout guard

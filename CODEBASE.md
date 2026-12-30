@@ -124,7 +124,7 @@ D1 capacity and safe maintenance: `docs/architecture/D1_QUOTA_OPERATIONS.md` (re
 
 - `src/lib/phone-account-links.mjs` adds `Masuk`/`Daftar` (class `fr-phone-account`) to the phone menu at build time, for copied pages (`copy-legacy-static.mjs`) and generated ones (`normalizeGeneratedHtml()`). `css/legacy-shell.css` shows them under 768px; `js/auth-navbar.js` keeps the class on the account item it swaps in.
 - `css/legacy-shell.css` makes the box around the top menu scroll and overrides the inline width the theme script writes on that menu after a resize.
-- `scripts/check-layout.mjs` adds the shared stylesheet as the build does, and fails if a top menu link starts left of the screen.
+- `scripts/check-layout.mjs` adds the shared stylesheet, the phone sign-in links and (where `auth-gate.js` would) the account styles, and fails if a top menu link starts left of the screen or the phone account item shows on a wide screen.
 - To undo: revert the release commit; no data or settings changed.
 
 ## 2026-09-21 production hardening

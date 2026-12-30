@@ -72,13 +72,26 @@
 }
 
 /* Sign-in links of the phone menu; wider screens have "Masuk" in the top bar. */
-.hfe-nav-menu li.menu-item.fr-phone-account {
-  display: none;
+/* Signed in on a phone, the same item is the account: one full row like the links above it. */
+@media (max-width: 767px) {
+  .elementor-element-66d02b6 .hfe-dropdown li.fr-phone-account.fr-auth-nav-account {
+    background: #0c0c0c; /* as dark as the rows above, which stack two see-through layers */
+    display: flex !important;
+    justify-content: space-between;
+    padding: 4px 15px 4px 0;
+    width: 100%;
+  }
+
+  .elementor-element-66d02b6 .hfe-dropdown li.fr-auth-nav-account > a.fr-auth-nav-link {
+    background: transparent !important;
+    justify-content: flex-start;
+    width: auto;
+  }
 }
 
-@media (max-width: 767px) {
+@media (min-width: 768px) {
   .hfe-nav-menu li.menu-item.fr-phone-account {
-    display: block;
+    display: none !important; /* beats the account item's own !important once signed in */
   }
 }
 

@@ -19,6 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { renderProfile } from "./lib/render-profile.mjs";
+import { addPhoneAccountLinks } from "../src/lib/phone-account-links.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE = path.join(ROOT, "tests", "layout-baseline.json");
@@ -88,13 +89,22 @@ function measure(blocks, show) {
   out["page"] = { sideScroll: Math.max(0, document.documentElement.scrollWidth - window.innerWidth) };
   // The top menu scrolls when it does not fit; a link left of the screen could never be reached.
   const lost = [...document.querySelectorAll(".elementor-element-e81b515 li")].filter((li) => li.getBoundingClientRect().width && li.getBoundingClientRect().left < 0).length;
-  return { blocks: out, cut, lost };
+  // Signed in, the phone menu's sign-in item becomes the account; wider screens must still hide it.
+  const phoneItem = window.innerWidth >= 768 && document.querySelector("li.fr-phone-account");
+  let doubled = 0;
+  if (phoneItem) {
+    phoneItem.classList.add("fr-auth-nav-account");
+    doubled = getComputedStyle(phoneItem).display === "none" ? 0 : 1;
+    phoneItem.classList.remove("fr-auth-nav-account");
+  }
+  return { blocks: out, cut, lost, doubled };
 }
 
 /** Rules that hold whatever the baseline says. */
 function brokenRules(result, page) {
   const problems = [];
   if (result.cut) problems.push(result.cut + " form tab(s) are off the screen");
+  if (result.doubled) problems.push("the phone menu's account item shows on a wide screen");
   if (result.lost) problems.push(result.lost + " top menu link(s) start left of the screen");
   if (page.show) {
     const key = Object.keys(result.blocks).find((k) => k.startsWith("div#" + page.show));
@@ -154,11 +164,14 @@ function serve(virtual) {
     // Cloudflare Pages serves public/ at the root.
     if (!fs.existsSync(file)) file = path.join(ROOT, "public", path.relative(ROOT, file));
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404).end(); return; }
-    // The build adds the shared stylesheet to every copied page; measure what visitors get.
+    // The build adds the shared stylesheet and the phone sign-in links to every copied page; measure what visitors get.
     if (path.extname(file) === ".html") {
-      const html = fs.readFileSync(file, "utf8");
-      res.writeHead(200, { "Content-Type": MIME[".html"] }).end(html.includes('href="/css/legacy-shell.css"') ? html
-        : html.replace("</head>", '<link rel="stylesheet" href="/css/legacy-shell.css">\n</head>'));
+      const html = addPhoneAccountLinks(fs.readFileSync(file, "utf8"));
+      // auth-gate.js adds the account styles once someone is signed in.
+      const sheets = (html.includes("/js/auth-gate.js") ? ["auth-clerk.css"] : [])
+        .concat(html.includes('href="/css/legacy-shell.css"') ? [] : ["legacy-shell.css"]);
+      res.writeHead(200, { "Content-Type": MIME[".html"] })
+        .end(html.replace("</head>", sheets.map((name) => `<link rel="stylesheet" href="/css/${name}">\n`).join("") + "</head>"));
       return;
     }
     res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream" });
