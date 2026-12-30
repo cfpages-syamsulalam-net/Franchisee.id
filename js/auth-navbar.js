@@ -65,6 +65,7 @@
     const accountItem = createAccountItem(clerk, user);
     pairs.forEach(function (pair, index) {
       const item = index === 0 ? accountItem : accountItem.cloneNode(true);
+      item.classList?.toggle("fr-phone-account", Boolean(pair.loginItem?.classList?.contains("fr-phone-account")));
       bindLogout(item, clerk);
 
       if (pair.loginItem) {
@@ -90,7 +91,8 @@
     pairs.forEach(function (pair) {
       const loginLink = pair.loginItem?.querySelector("a[href]");
       const daftarLink = pair.daftarItem?.querySelector("a[href]");
-      if (loginLink) loginLink.textContent = "Masuk";
+      // The phone menu link already says "Masuk" next to its icon.
+      if (loginLink && !pair.loginItem.classList?.contains("fr-phone-account")) loginLink.textContent = "Masuk";
       if (daftarLink) {
         daftarLink.textContent = "Daftar Mitra";
         daftarLink.setAttribute("href", "/daftar/");

@@ -86,13 +86,16 @@ function measure(blocks, show) {
   const bar = document.querySelector(".registration-tabs");
   const cut = bar ? [...bar.querySelectorAll(".tab-btn")].filter((b) => b.getBoundingClientRect().right > window.innerWidth).length : 0;
   out["page"] = { sideScroll: Math.max(0, document.documentElement.scrollWidth - window.innerWidth) };
-  return { blocks: out, cut };
+  // The top menu scrolls when it does not fit; a link left of the screen could never be reached.
+  const lost = [...document.querySelectorAll(".elementor-element-e81b515 li")].filter((li) => li.getBoundingClientRect().width && li.getBoundingClientRect().left < 0).length;
+  return { blocks: out, cut, lost };
 }
 
 /** Rules that hold whatever the baseline says. */
 function brokenRules(result, page) {
   const problems = [];
   if (result.cut) problems.push(result.cut + " form tab(s) are off the screen");
+  if (result.lost) problems.push(result.lost + " top menu link(s) start left of the screen");
   if (page.show) {
     const key = Object.keys(result.blocks).find((k) => k.startsWith("div#" + page.show));
     const tab = key && result.blocks[key];
@@ -151,6 +154,13 @@ function serve(virtual) {
     // Cloudflare Pages serves public/ at the root.
     if (!fs.existsSync(file)) file = path.join(ROOT, "public", path.relative(ROOT, file));
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404).end(); return; }
+    // The build adds the shared stylesheet to every copied page; measure what visitors get.
+    if (path.extname(file) === ".html") {
+      const html = fs.readFileSync(file, "utf8");
+      res.writeHead(200, { "Content-Type": MIME[".html"] }).end(html.includes('href="/css/legacy-shell.css"') ? html
+        : html.replace("</head>", '<link rel="stylesheet" href="/css/legacy-shell.css">\n</head>'));
+      return;
+    }
     res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream" });
     fs.createReadStream(file).pipe(res);
   });

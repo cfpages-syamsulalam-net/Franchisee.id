@@ -321,6 +321,11 @@ body.fr-buyer-page {
     flex-direction: column;
   }
 
+  .fr-tool-header nav {
+    justify-content: flex-start;
+    margin-left: -9px;
+  }
+
   .fr-tool-grid,
   .fr-bep-grid {
     grid-template-columns: 1fr;

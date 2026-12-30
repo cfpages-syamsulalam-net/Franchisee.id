@@ -203,6 +203,10 @@ A part counts as done when its acceptance tests pass, including one on real data
 - ✅ Asset cleanup outbox records failed file deletions and a scheduled workflow drains it.
 - ✅ Focused regression checks cover auth status, claim flow, new-brand review, owner edit review, directory, OCR, Premium lifecycle and static export.
 
+### Screens (owner rules)
+
+- ✅ Screen check of 30 December 2026: top menu reachable at every width, sign-in links in the phone menu, listing warnings aligned, sign-up fields and tool headers aligned on phones, profile tabs open into view.
+
 ### Publishing and operations
 
 - ✅ Public page writes queue rebuild requests from dashboard approvals, profile edits, Premium lifecycle and test-data actions.

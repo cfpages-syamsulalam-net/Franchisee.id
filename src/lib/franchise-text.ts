@@ -127,7 +127,7 @@ export function escapeAttr(value: unknown) {
 }
 
 export function normalizeGeneratedHtml(html: string) {
-  const normalized = sanitizeLegacyWordPressRuntime(html)
+  const normalized = addPhoneAccountLinks(sanitizeLegacyWordPressRuntime(html))
     .replace(/<link\b[^>]*id=(['"])legacy-shell-css\1[^>]*>\s*/gi, "");
   const withLegacyShell = normalized.replace(
     /<\/head>/i,
@@ -269,4 +269,5 @@ function ensureFinalPunctuation(text: string) {
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+import { addPhoneAccountLinks } from "./phone-account-links.mjs";
 import { canonicalCategoryPath } from "../shared/franchise-category-route.mjs";

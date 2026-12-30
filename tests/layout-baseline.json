@@ -1693,7 +1693,7 @@
    "centred": true
   },
   "page": {
-   "sideScroll": 2509
+   "sideScroll": 202
   }
  },
  "daftar-franchisor @ tablet": {
@@ -1853,7 +1853,7 @@
    "centred": true
   },
   "page": {
-   "sideScroll": 2509
+   "sideScroll": 202
   }
  },
  "daftar-klaim @ tablet": {
@@ -2020,7 +2020,7 @@
    "centred": true
   },
   "page": {
-   "sideScroll": 2509
+   "sideScroll": 202
   }
  },
  "login @ tablet": {
@@ -2159,7 +2159,7 @@
    "centred": true
   },
   "page": {
-   "sideScroll": 2509
+   "sideScroll": 202
   }
  },
  "home @ tablet": {
@@ -2564,7 +2564,7 @@
    "centred": true
   },
   "page": {
-   "sideScroll": 2168
+   "sideScroll": 184
   }
  },
  "peraturan-waralaba @ tablet": {
@@ -2786,7 +2786,7 @@
    "centred": true
   },
   "page": {
-   "sideScroll": 2168
+   "sideScroll": 184
   }
  },
  "profil-franchisee @ tablet": {
@@ -3195,7 +3195,7 @@
    "centred": false
   },
   "page": {
-   "sideScroll": 2640
+   "sideScroll": 202
   }
  },
  "daftar-franchisor @ tablet-wide": {
@@ -3362,7 +3362,7 @@
    "centred": false
   },
   "page": {
-   "sideScroll": 2640
+   "sideScroll": 202
   }
  },
  "daftar-klaim @ tablet-wide": {
@@ -3536,7 +3536,7 @@
    "centred": false
   },
   "page": {
-   "sideScroll": 2640
+   "sideScroll": 202
   }
  },
  "login @ tablet-wide": {
@@ -3682,7 +3682,7 @@
    "centred": false
   },
   "page": {
-   "sideScroll": 2640
+   "sideScroll": 202
   }
  },
  "home @ tablet-wide": {
@@ -4094,7 +4094,7 @@
    "centred": false
   },
   "page": {
-   "sideScroll": 2499
+   "sideScroll": 184
   }
  },
  "peraturan-waralaba @ tablet-wide": {
@@ -4323,7 +4323,7 @@
    "centred": false
   },
   "page": {
-   "sideScroll": 2499
+   "sideScroll": 184
   }
  },
  "profil-franchisee @ tablet-wide": {
@@ -4725,7 +4725,7 @@
    "centred": true
   },
   "page": {
-   "sideScroll": 1669
+   "sideScroll": 202
   }
  },
  "daftar-franchisor @ phone": {
@@ -4885,7 +4885,7 @@
    "centred": true
   },
   "page": {
-   "sideScroll": 1669
+   "sideScroll": 202
   }
  },
  "daftar-klaim @ phone": {
@@ -5052,7 +5052,7 @@
    "centred": true
   },
   "page": {
-   "sideScroll": 1669
+   "sideScroll": 202
   }
  },
  "login @ phone": {
@@ -5191,7 +5191,7 @@
    "centred": true
   },
   "page": {
-   "sideScroll": 1669
+   "sideScroll": 202
   }
  },
  "home @ phone": {
@@ -5596,7 +5596,7 @@
    "centred": true
   },
   "page": {
-   "sideScroll": 1669
+   "sideScroll": 184
   }
  },
  "peraturan-waralaba @ phone": {
@@ -5818,7 +5818,7 @@
    "centred": true
   },
   "page": {
-   "sideScroll": 1669
+   "sideScroll": 184
   }
  },
  "profil-franchisee @ phone": {

@@ -314,6 +314,7 @@
       if (tab) {
         state.activeTab = tab.getAttribute("data-profile-tab");
         render();
+        showPanelOnNarrowScreens();
         return;
       }
 
@@ -1131,6 +1132,16 @@
     } catch (err) {
       setStatus(err?.message || "Aksi bukti merek gagal.");
     }
+  }
+
+  // On a phone the tab list fills the screen, so a tap looks like nothing happened unless the panel is brought up.
+  function showPanelOnNarrowScreens() {
+    if (!window.matchMedia?.("(max-width: 860px)").matches) return;
+    const panel = root.querySelector(".fr-profile-panel");
+    if (!panel) return;
+    const header = document.querySelector(".fr-profile-header");
+    panel.style.scrollMarginTop = `${(header?.offsetHeight || 0) + 8}px`;
+    panel.scrollIntoView({ block: "start" });
   }
 
   function scrollProfileHashTarget() {

@@ -37,6 +37,57 @@
     width: 100%;
     flex-shrink: 0;
   }
+
+  /* Phone and tablet menu: icon and word share one left edge; a submenu arrow stays on the right. */
+  .elementor-element-66d02b6 .hfe-dropdown.menu-is-active a.hfe-menu-item {
+    gap: 8px;
+    justify-content: flex-start;
+  }
+
+  .elementor-element-66d02b6 .hfe-dropdown.menu-is-active a.hfe-menu-item > i {
+    flex: 0 0 20px;
+    text-align: center;
+  }
+
+  .elementor-element-66d02b6 .hfe-dropdown.menu-is-active a.hfe-menu-item > .hfe-menu-toggle {
+    margin-left: auto;
+  }
+}
+
+/* Top bar: when the links do not fit, start at the first one and let the row be swiped; never cut both ends.
+   The box around the menu scrolls, because the theme's script writes a stale width on the menu after a resize. */
+.elementor-element-75cea4fb.e-con {
+  justify-content: safe center;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.elementor-element-e81b515 nav.hfe-nav-menu__layout-horizontal {
+  width: auto !important; /* beats that inline width */
+}
+
+.elementor-element-e81b515 nav.hfe-nav-menu__layout-horizontal ul.hfe-nav-menu {
+  width: max-content;
+}
+
+/* Sign-in links of the phone menu; wider screens have "Masuk" in the top bar. */
+.hfe-nav-menu li.menu-item.fr-phone-account {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .hfe-nav-menu li.menu-item.fr-phone-account {
+    display: block;
+  }
+}
+
+/* Listing warnings sit in the same column as the rest of the page, not against the screen edge. */
+.listing-notice {
+  box-sizing: border-box;
+  margin: 0 auto;
+  max-width: 1200px;
+  padding: 12px 20px;
 }
 
 /* Listing warnings: the theme paints links white, so these need their own readable colour. */

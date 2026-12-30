@@ -16,7 +16,9 @@ const root = mkdtempSync(join(tmpdir(), "franchisee-export-check-"));
 try {
   for (const dir of ["scripts", "json", "dist/json", "css"]) mkdirSync(join(root, dir), { recursive: true });
   for (const name of ["copy-legacy-static.mjs", "static-export-policy.mjs"]) copyFileSync(new URL(name, import.meta.url), join(root, "scripts", name));
-  writeFileSync(join(root, "index.html"), '<html><head></head><body><footer></footer></body></html>');
+  mkdirSync(join(root, "src/lib"), { recursive: true });
+  copyFileSync(new URL("../src/lib/phone-account-links.mjs", import.meta.url), join(root, "src/lib/phone-account-links.mjs"));
+  writeFileSync(join(root, "index.html"), '<html><head></head><body><nav><ul id="menu-1-66d02b6"><li><a href="/">Home</a><ul class="sub-menu"><li></li></ul></li></ul></nav><footer></footer></body></html>');
   writeFileSync(join(root, "json/d1-franchise-static-data.json"), '{"private":"fixture"}');
   writeFileSync(join(root, "dist/json/d1-franchise-static-data.json"), '{"stale":"fixture"}');
   writeFileSync(join(root, "json/site-page-history.json"), '{"private":"history"}');
@@ -34,6 +36,8 @@ try {
   assert.equal(existsSync(join(root, "dist/css/.env")), false);
   assert.equal(readFileSync(join(root, "dist/json/unclaimed-brands.json"), "utf8"), '[]');
   assert.match(readFileSync(join(root, "dist/index.html"), "utf8"), /href="\/css\/legacy-shell\.css"/);
+  const home = readFileSync(join(root, "dist/index.html"), "utf8");
+  assert.match(home, /<\/ul><\/li><li[^>]*fr-phone-account[^>]*><a href="\/login"[^>]*>.*Masuk<\/a><\/li><li[^>]*fr-phone-account[^>]*><a href="\/login\/\?mode=register"[^>]*>.*Daftar<\/a><\/li><\/ul>\s*<\/nav>/, "the phone menu carries the sign-in links, after its last item");
   console.log("Static export privacy and legacy shell checks passed.");
 } finally {
   // root is the exact directory returned by mkdtempSync, never a supplied path.

@@ -458,6 +458,8 @@
   function switchMode(root, mode) {
     const nextMode = normalizeAuthMode(mode, root?.getAttribute("data-auth-variant") === "staff", { allowReset: true });
     syncAuthHeading(nextMode);
+    const cardTitle = root.querySelector("[data-auth-card-title]");
+    if (cardTitle) cardTitle.textContent = nextMode === "register" ? "Buat akun baru" : "Masuk ke akun Anda";
     root.querySelector(".fr-auth-shell")?.setAttribute("data-current-mode", nextMode);
     root.querySelectorAll("[data-auth-switch]").forEach(function (button) {
       button.classList.toggle("is-active", button.getAttribute("data-auth-switch") === nextMode);

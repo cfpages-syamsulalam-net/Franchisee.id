@@ -1,3 +1,12 @@
+## 2026-12-30 — Screen-by-screen check on phone, tablet and laptop
+
+- The top menu starts at its first link and can be swiped when it does not fit; it was cut off at both ends on phones and tablets.
+- The phone menu has `Masuk` and `Daftar` (there was no sign-in link on phones), and its icons and words share one left edge.
+- Listing pages: the warnings sit in the page's column, not against the screen edge.
+- Phones: sign-up fields fill the card; the headers of the comparison and budget tools are left aligned; tapping a profile tab brings its content into view.
+- The sign-up card says `Buat akun baru` (it said `Masuk ke akun Anda`).
+- The layout check now loads the shared stylesheet as the build does; the large sideways overflow it had recorded was not real.
+
 ## 2026-12-30 — Sign-up and login layout restored, and a layout guard
 
 - The header banner and spacing on `/daftar/` and `/login/` are back; the sign-up form is centred and full width again.

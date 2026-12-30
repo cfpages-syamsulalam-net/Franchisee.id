@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSyn
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPublicLegacyFile } from "./static-export-policy.mjs";
+import { addPhoneAccountLinks } from "../src/lib/phone-account-links.mjs";
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DIST_DIR = join(ROOT_DIR, "dist");
@@ -196,7 +197,7 @@ function copyFileNoOverwrite(sourcePath, targetPath) {
 
   mkdirSync(dirname(targetPath), { recursive: true });
   if (sourcePath.toLowerCase().endsWith(".html")) {
-    writeFileSync(targetPath, applyBrandName(applyDirectoryCounts(addLegacyLegalFooterLinks(sanitizeLegacyWordPressRuntime(rewriteLegacyHtmlLinks(readFileSync(sourcePath, "utf8")))))));
+    writeFileSync(targetPath, addPhoneAccountLinks(applyBrandName(applyDirectoryCounts(addLegacyLegalFooterLinks(sanitizeLegacyWordPressRuntime(rewriteLegacyHtmlLinks(readFileSync(sourcePath, "utf8"))))))));
   } else {
     copyFileSync(sourcePath, targetPath);
   }

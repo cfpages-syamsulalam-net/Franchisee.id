@@ -27,7 +27,7 @@
             </div>
           ` : `
             <div class="fr-auth-context">
-              <h2>Masuk ke akun Anda</h2>
+              <h2 data-auth-card-title>${isRegister ? "Buat akun baru" : "Masuk ke akun Anda"}</h2>
               <p>Satu akun untuk semua situs jaringan. <button class="fr-auth-info" type="button" aria-label="Info akun jaringan" data-fr-tooltip="Gunakan email yang sama seperti di situs jaringan lain agar brand, langganan, dan pengaturan tersinkron. Login pertama dengan email baru otomatis membuat akun."><i class="fas fa-circle-info" aria-hidden="true"></i></button></p>
             </div>
           `}
