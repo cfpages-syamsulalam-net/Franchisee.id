@@ -9,7 +9,7 @@
 
     function franchisorPanel() {
       var profile = state.data.franchisor_profile;
-      if (!profile) return emptyState("fa-store", "Data brand belum lengkap", "/daftar/?role=franchisor&continue=1");
+      if (!profile) return emptyState("fa-store", "Data brand Anda belum lengkap", "/daftar/?role=franchisor&continue=1", "Isi data perusahaan dan brand Anda agar halaman brand bisa dibuat dan calon franchisee bisa menghubungi Anda.");
       var listings = (state.data.owned_franchises || []).filter(function (item) {
         return item && item.can_edit !== false;
       });
@@ -57,7 +57,7 @@
 
     function listingPanel() {
       var listings = state.data.owned_franchises || [];
-      if (!listings.length) return emptyState("fa-pen-to-square", "Belum ada listing milik akun ini", "/daftar/?role=franchisor&continue=1");
+      if (!listings.length) return emptyState("fa-pen-to-square", "Akun Anda belum punya halaman brand", "/daftar/?role=franchisor&continue=1", "Buat halaman brand Anda agar orang yang mencari peluang usaha bisa menemukan dan menghubungi Anda.");
       var selected = listings.find(function (item) { return item.id === state.selectedFranchiseId; }) || listings[0];
       return `
         <h2 class="fr-profile-section-title"><i class="fas fa-pen-to-square" aria-hidden="true"></i> Listing Brand</h2>

@@ -756,7 +756,7 @@ async function main() {
         }
 
         // Build minimal disposable copy of app (including functions/ and migrations/ for build:astro gates)
-        for (const dir of ["src", "templates", "scripts", "public", "js", "css", "data", "functions", "migrations"]) {
+        for (const dir of ["src", "templates", "scripts", "public", "js", "css", "data", "functions", "migrations", "peraturan-waralaba"]) {
           const srcDir = path.join(appRoot, dir);
           if (fs.existsSync(srcDir)) fs.cpSync(srcDir, path.join(fxRoot, dir), { recursive: true });
         }

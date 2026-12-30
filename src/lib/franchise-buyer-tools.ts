@@ -68,7 +68,7 @@ export function renderBuyerToolsPage(rows: FranchiseStaticRow[]) {
         <section class="fr-tool-grid">
           <article class="fr-tool-panel">
             <h2>Budget matcher</h2>
-            <label><span>Budget investasi</span><input type="number" inputmode="numeric" min="0" step="1000000" placeholder="Contoh: 50000000" data-budget-input></label>
+            <label><span>Budget investasi</span><input type="text" name="budget_match" inputmode="numeric" placeholder="Contoh: 50.000.000" data-budget-input></label>
             <div class="fr-tool-actions">
               <button type="button" data-budget-match><i class="fas fa-filter" aria-hidden="true"></i><span>Cari yang cocok</span></button>
               <a class="fr-tool-secondary" href="/peluang-usaha/modal/">Lihat semua modal</a>
@@ -78,10 +78,10 @@ export function renderBuyerToolsPage(rows: FranchiseStaticRow[]) {
           <article class="fr-tool-panel">
             <h2>Kalkulator BEP</h2>
             <div class="fr-bep-grid">
-              <label><span>Modal awal</span><input type="number" min="0" step="1000000" placeholder="75000000" data-bep-investment></label>
-              <label><span>Omzet per bulan</span><input type="number" min="0" step="1000000" placeholder="30000000" data-bep-revenue></label>
-              <label><span>Margin bersih %</span><input type="number" min="0" max="100" step="1" placeholder="20" data-bep-margin></label>
-              <label><span>Biaya tetap per bulan</span><input type="number" min="0" step="500000" placeholder="3000000" data-bep-fixed></label>
+              <label><span>Modal awal</span><input type="text" name="bep_investment" inputmode="numeric" placeholder="75.000.000" data-bep-investment></label>
+              <label><span>Omzet per bulan</span><input type="text" name="bep_revenue" inputmode="numeric" placeholder="30.000.000" data-bep-revenue></label>
+              <label><span>Margin bersih %</span><input type="text" name="bep_margin" inputmode="decimal" placeholder="20" data-bep-margin></label>
+              <label><span>Biaya tetap per bulan</span><input type="text" name="bep_fixed" inputmode="numeric" placeholder="3.000.000" data-bep-fixed></label>
             </div>
             <button type="button" data-bep-calculate><i class="fas fa-calculator" aria-hidden="true"></i><span>Hitung BEP</span></button>
             <div data-bep-result class="fr-tool-result"></div>

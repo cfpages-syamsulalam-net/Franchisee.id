@@ -4,6 +4,7 @@
 // Uses native Web Crypto (`crypto.subtle.digest` for upload SHA-256 and RS256 OIDC JWT verification
 // for the protected scheduled GitHub Actions pyHanko job).
 
+import { sanitizeBody } from "./_sanitize.js";
 import { requireD1User, authErrorResponse } from "./_clerk-auth.js";
 import { JsonBoundaryError, parseStrictJsonObject } from "./_strict-json.js";
 import { randomId } from "./_dashboard-utils.js";
@@ -530,7 +531,7 @@ async function authenticatedCancel(request, env, db) {
   try {
     if (!checkSameOrigin(request)) return null;
     if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("application/json")) return null;
-    const body = parseStrictJsonObject(await readJsonTextBounded(request, MAX_APPLICANT_JSON_BYTES), { maxBytes: MAX_APPLICANT_JSON_BYTES });
+    const body = sanitizeBody(parseStrictJsonObject(await readJsonTextBounded(request, MAX_APPLICANT_JSON_BYTES), { maxBytes: MAX_APPLICANT_JSON_BYTES }));
     if (body.action !== "cancel") return null;
     assertOnlyKeys(body, ALLOWED_SIMPLE_ACTION_KEYS);
     const actor = await requireD1User(request, env, db);
@@ -603,7 +604,7 @@ export async function onRequestPost(context) {
     if (!contentType.startsWith("application/json")) {
       return noStoreJson({ success: false, error: "UNSUPPORTED_MEDIA_TYPE" }, 415);
     }
-    const body = parseStrictJsonObject(await readJsonTextBounded(request, MAX_APPLICANT_JSON_BYTES), { maxBytes: MAX_APPLICANT_JSON_BYTES });
+    const body = sanitizeBody(parseStrictJsonObject(await readJsonTextBounded(request, MAX_APPLICANT_JSON_BYTES), { maxBytes: MAX_APPLICANT_JSON_BYTES }));
     const action = typeof body.action === "string" ? body.action.trim() : "";
 
     const actor = await requireD1User(request, env, db);

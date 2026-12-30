@@ -154,7 +154,7 @@ function generateFaqTab(row: D1FranchiseRow): DetailTabEntry {
     ["Berapa estimasi modal awal?", investment === "Tanya Admin" ? "Modal belum ditampilkan lengkap. Gunakan tombol minta info untuk mendapatkan rincian terbaru dari brand." : `Estimasi modal yang tersedia mulai dari ${investment}.`],
     ["Cocok untuk siapa?", `${brandName} cocok dipertimbangkan oleh calon mitra yang mencari peluang di ${category}.`],
     ["Apa support yang diberikan?", support ? support.slice(0, 220) : "Detail support akan dijelaskan langsung oleh brand saat Anda meminta info."],
-    ["Bagaimana langkah berikutnya?", "Simpan peluang ini, hubungi brand, atau minta info agar percakapan kemitraan bisa dilanjutkan dari profil Anda."],
+    ["Apa langkah berikutnya untuk calon franchisee?", "Simpan peluang ini, hubungi brand, atau minta info agar percakapan kemitraan bisa dilanjutkan dari profil Anda."],
   ];
 
   return {

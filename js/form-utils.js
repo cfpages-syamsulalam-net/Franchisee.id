@@ -85,95 +85,10 @@ window.scrollToTopForm = function() {
 }
 
 /**
- * Bind auto-formatting for specific fields
- * Should be called once on DOM ready
+ * Formatting on leaving a field is done by js/form-sanitizer.js on every page. Kept as a name
+ * because the sign-up start-up calls it.
  */
-window.bindAutoFormatting = function() {
-    // Auto uppercase PT/CV in company name
-    const companyNameInput = document.querySelector('input[name="company_name"]');
-    if (companyNameInput) {
-        companyNameInput.addEventListener('blur', function() {
-            if (this.value && this.value.trim() !== '') {
-                const original = this.value.trim();
-                // Uppercase PT, CV, UD at start of company name
-                const formatted = original.replace(/\b(pt|cv|ud)\b/gi, (match) => match.toUpperCase());
-
-                if (formatted !== original) {
-                    this.value = formatted;
-                    console.log('[AutoFormat] Company name formatted:', original, '→', formatted);
-
-                    // Visual feedback: flash highlight
-                    if (typeof window.flashHighlight === 'function') {
-                        window.flashHighlight(this);
-                    }
-
-                    // Trigger validation to update visual state
-                    if (typeof window.validateSpecificField === 'function') {
-                        window.validateSpecificField(this);
-                    }
-                }
-            }
-        });
-    }
-
-    // Auto title-case name fields on blur
-    document.querySelectorAll('input[name="name"], input[name="brand_name"], input[name="pic_name"]').forEach((input) => {
-        input.addEventListener('blur', function() {
-            if (this.value && this.value.trim() !== '') {
-                const original = this.value.trim();
-                const formatted = window.autoTitleCase(original);
-                
-                if (formatted !== original) {
-                    this.value = formatted;
-                    console.log('[AutoFormat] Name formatted:', original, '→', formatted);
-                    
-                    // Visual feedback: flash highlight
-                    if (typeof window.flashHighlight === 'function') {
-                        window.flashHighlight(this);
-                    }
-                    
-                    // Trigger validation to update visual state
-                    if (typeof window.validateSpecificField === 'function') {
-                        window.validateSpecificField(this);
-                    }
-                }
-            }
-        });
-    });
-
-    // Auto-format WhatsApp numbers on blur
-    document.querySelectorAll('input[name="whatsapp"]').forEach((input) => {
-        input.addEventListener('blur', function() {
-            if (this.value && this.value.trim() !== '') {
-                // Only format as Indonesian phone number if country_code is +62 or not specified
-                const form = this.closest('form');
-                const countryCodeInput = form ? form.querySelector('select[name="country_code"], input[name="country_code"]') : null;
-                const countryCode = countryCodeInput ? (countryCodeInput.value || '').trim() : '+62';
-                if (countryCode && countryCode !== '+62') {
-                    return; // Preserve international phone number formatting
-                }
-
-                const raw = this.value.trim();
-                const formatted = window.formatWhatsAppNumber(raw);
-                
-                if (formatted !== raw && formatted.length >= 9) {
-                    this.value = formatted;
-                    console.log('[AutoFormat] Phone formatted:', raw, '→', formatted);
-                    
-                    // Visual feedback: flash highlight
-                    if (typeof window.flashHighlight === 'function') {
-                        window.flashHighlight(this);
-                    }
-                    
-                    // Trigger validation to update visual state
-                    if (typeof window.validateSpecificField === 'function') {
-                        window.validateSpecificField(this);
-                    }
-                }
-            }
-        });
-    });
-};
+window.bindAutoFormatting = function() {};
 
 window.updateProgressBar = function(step, totalSteps) {
     document.querySelectorAll('.step-item').forEach(item => {

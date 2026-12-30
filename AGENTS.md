@@ -194,7 +194,11 @@ A plan for a new feature says what it costs against this table. If it cannot fit
 ## UI rules (owner, 2026-12-29)
 
 - The next step is understood without reading: guide franchisee and franchisor step by step.
-- Little text. A long explanation goes into a tooltip (`data-fr-tooltip`, `js/shared-tooltip.js`) and shows only when needed. Never shorten away warnings, declarations, error messages or rules links.
+- Little text, but never vague (owner, 2026-12-30). Specific and complete comes first: say who the reader is, whose thing is meant and what happens. Extra detail not everyone needs goes into a tooltip (`data-fr-tooltip`, `js/shared-tooltip.js`). Never shorten away warnings, declarations, error messages or rules links.
+- Name the role (owner, 2026-12-30): a next-step heading or instruction says who it is for, for example `Langkah berikutnya untuk Franchisor`. Example of complete copy: `Lengkapi profil brand gratis Anda agar orang yang mencari peluang usaha seperti milik Anda merasa cocok dan punya alasan jelas untuk menghubungi Anda.`
+- Never send someone away from a form (owner, 2026-12-30): inside sign-up or any form, links to terms, policy or help open in a closable window on the same page (`js/info-window.js`); typed data stays. The page keeps its own address.
+- No form without the sanitizer (owner, 2026-12-30, strict): every field of every form is handled by `js/form-sanitizer.js` in the browser and by `functions/_sanitize.js` on the server. The same field has the same control everywhere. `node scripts/check-form-sanitizers.mjs` runs in the build and fails on any uncovered field.
+- Phone views are planned per page (owner, 2026-12-30): follow and update `docs/ux/mobile/README.md` and the page's own plan there before changing how a page looks on a phone.
 - Keep the look of the site: header banners, spacing and colours stay unless the owner asks to change them. "Less text" means less text, not a tighter page.
 - Change only what the task names. New styles are scoped to the new element (its id or class); never override theme or layout classes (`.elementor-*`) or use `!important` on them.
 - Removing content can move a layout: check the page after deleting anything.

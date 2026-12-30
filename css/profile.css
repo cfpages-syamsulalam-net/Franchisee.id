@@ -824,8 +824,31 @@ body.fr-profile-body {
     flex-direction: column;
   }
 
+  /* Tabs are one row above the content, kept in reach, instead of a long list before it. */
   .fr-profile-tabs {
-    position: static;
+    background: #fff;
+    display: flex;
+    overflow-x: auto;
+    position: sticky;
+    top: var(--fr-top, 0px);
+    z-index: 30;
+  }
+
+  .fr-profile-tab {
+    border-bottom: 3px solid transparent;
+    border-left: 0;
+    flex: 0 0 auto;
+    min-height: 48px;
+    white-space: nowrap;
+    width: auto;
+  }
+
+  .fr-profile-tab.is-active {
+    border-bottom-color: var(--ast-global-color-0, #ffc03d);
+  }
+
+  .fr-profile-layout {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

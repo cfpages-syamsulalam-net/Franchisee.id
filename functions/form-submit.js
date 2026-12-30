@@ -1,4 +1,5 @@
 // /functions/form-submit.js
+import { sanitizeBody } from "./_sanitize.js";
 import { authErrorResponse, requireD1User } from "./_clerk-auth.js";
 import {
   BaseSubmissionSchema,
@@ -73,7 +74,7 @@ export async function onRequestPost({ request, env }) {
     } catch {
       throw new JsonBoundaryError("JSON_INVALID", "Isi permintaan tidak dapat dibaca.", 400);
     }
-    const rawData = parseStrictJsonObject(rawText, { maxBytes: 128 * 1024 });
+    const rawData = sanitizeBody(parseStrictJsonObject(rawText, { maxBytes: 128 * 1024 }));
     const baseParsed = BaseSubmissionSchema.safeParse(rawData);
     if (!baseParsed.success) return validationError(baseParsed.error);
 

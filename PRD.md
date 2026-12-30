@@ -229,3 +229,9 @@ A part counts as done when its acceptance tests pass, including one on real data
 
 - ❌ Gallery image uploads for owners.
 - ❌ Weekly content workflow.
+
+## Forms and phone views (2026-12-30)
+
+- 🟡 Every form field cleaned and checked by one rule set in the browser and on the server, with a build gate.
+- 🟡 Terms and rules open in a window on pages with a form.
+- 🟡 Phone views planned and built page by page (`docs/ux/mobile/README.md`).

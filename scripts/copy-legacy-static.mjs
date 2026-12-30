@@ -148,7 +148,12 @@ function framePages() {
   const frame = preparePage(template);
   for (const name of FRAMED_PAGES) {
     const path = join(DIST_DIR, name);
-    if (!existsSync(path)) throw new Error(`framed page missing from the build: ${name}`);
+    if (!existsSync(path)) {
+      // A full site build (it has Astro's _astro folder) must contain every framed page. A copy step
+      // run on its own, as the tests do, has only some of them.
+      if (existsSync(join(DIST_DIR, "_astro"))) throw new Error(`framed page missing from the build: ${name}`);
+      continue;
+    }
     const page = readFileSync(path, "utf8");
     if (!page.includes("fr-framed")) writeFileSync(path, useSiteShell(page, frame));
   }

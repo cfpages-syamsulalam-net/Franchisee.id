@@ -455,7 +455,7 @@ function generateFranchisorDirectoryCta() {
       <div class="fr-owner-cta__content">
         <span class="fr-owner-cta__eyebrow">Untuk pemilik brand</span>
         <h2>Punya peluang usaha franchise? Tampilkan brand franchise Anda gratis di Franchisee.id.</h2>
-        <p>Lengkapi profil brand agar calon mitra dapat memahami penawaran, modal, dukungan, dan cara menghubungi tim Anda.</p>
+        <p>Lengkapi profil brand Anda agar calon mitra dapat memahami penawaran, modal, dukungan, dan cara menghubungi tim Anda.</p>
       </div>
       <div class="fr-owner-cta__actions">
         <a class="fr-owner-cta__primary" href="/login/?mode=register&amp;role=franchisor&amp;next=%2Fdaftar%2F%3Frole%3Dfranchisor%26continue%3D1">Tampilkan Brand Gratis</a>
@@ -470,7 +470,7 @@ function generateFranchisorDetailCta() {
               <div class="fr-owner-cta__content">
                 <span class="fr-owner-cta__eyebrow">Untuk pemilik brand</span>
                 <h2>Ingin brand Anda lebih mudah dipercaya calon mitra?</h2>
-                <p>Mulai dengan halaman brand gratis. Saat sudah siap menerima lebih banyak perhatian, aktifkan Premium agar langkah berikutnya lebih jelas bagi calon mitra.</p>
+                <p>Mulai dengan halaman brand gratis. Saat sudah siap menerima lebih banyak perhatian, aktifkan Premium agar calon mitra yang tertarik pada brand Anda lebih jelas cara menghubungi Anda.</p>
               </div>
               <div class="fr-owner-cta__actions">
                 <a class="fr-owner-cta__primary" href="/login/?mode=register&amp;role=franchisor&amp;next=%2Fdaftar%2F%3Frole%3Dfranchisor%26continue%3D1">Mulai Gratis</a>

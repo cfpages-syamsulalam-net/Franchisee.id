@@ -5,6 +5,10 @@ This file documents every input field for the three registration tabs in `/dafta
 ## Migration Direction
 The field inventory is storage-provider neutral. The current frontend posts these names to `/form-submit`, which writes to D1 through Clerk-authenticated Pages Functions. Future D1/R2/Clerk work must preserve or explicitly map every field here before changing the UI.
 
+## Cleaning and validation (all forms)
+
+`js/form-rules.js` holds the kind of every field name (person, company, phone, money, city, choice, link and so on), how it is cleaned and which message it gives. `/daftar/`, `/profil/` and every other form use it through `js/form-sanitizer.js`; the server cleans them again by field name (it removes tags, control characters and script links without restyling words). Money typed short is read as on the original form: under 100 means millions, 100 to 999 means thousands.
+
 ## 1. Tab: Franchisee (Calon Mitra)
 *Target: Individuals looking to buy a franchise.*
 

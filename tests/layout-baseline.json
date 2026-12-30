@@ -3298,7 +3298,7 @@
   "aside.fr-profile-tabs": {
    "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(0, 0, 0, 0)",
+   "background": "none rgb(255, 255, 255)",
    "widthPercent": 100,
    "centred": true
   },
@@ -3458,7 +3458,7 @@
   "aside.fr-profile-tabs": {
    "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(0, 0, 0, 0)",
+   "background": "none rgb(255, 255, 255)",
    "widthPercent": 100,
    "centred": true
   },
@@ -3632,7 +3632,7 @@
   "aside.fr-profile-tabs": {
    "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(0, 0, 0, 0)",
+   "background": "none rgb(255, 255, 255)",
    "widthPercent": 100,
    "centred": true
   },
@@ -5178,7 +5178,7 @@
   "aside.fr-profile-tabs": {
    "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(0, 0, 0, 0)",
+   "background": "none rgb(255, 255, 255)",
    "widthPercent": 100,
    "centred": true
   },
@@ -5345,7 +5345,7 @@
   "aside.fr-profile-tabs": {
    "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(0, 0, 0, 0)",
+   "background": "none rgb(255, 255, 255)",
    "widthPercent": 100,
    "centred": true
   },
@@ -5526,7 +5526,7 @@
   "aside.fr-profile-tabs": {
    "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(0, 0, 0, 0)",
+   "background": "none rgb(255, 255, 255)",
    "widthPercent": 100,
    "centred": true
   },
@@ -7016,7 +7016,7 @@
   "aside.fr-profile-tabs": {
    "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(0, 0, 0, 0)",
+   "background": "none rgb(255, 255, 255)",
    "widthPercent": 100,
    "centred": true
   },
@@ -7176,7 +7176,7 @@
   "aside.fr-profile-tabs": {
    "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(0, 0, 0, 0)",
+   "background": "none rgb(255, 255, 255)",
    "widthPercent": 100,
    "centred": true
   },
@@ -7350,7 +7350,7 @@
   "aside.fr-profile-tabs": {
    "padding": "0px",
    "margin": "0px 0px",
-   "background": "none rgba(0, 0, 0, 0)",
+   "background": "none rgb(255, 255, 255)",
    "widthPercent": 100,
    "centred": true
   },

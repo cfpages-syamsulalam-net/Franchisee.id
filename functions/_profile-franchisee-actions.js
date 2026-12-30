@@ -153,7 +153,7 @@ function sanitizeBuyerContext(value) {
 export async function saveFranchiseOpportunity(db, actor, data, loaders) {
   const franchiseeProfile = await loaders.loadFranchiseeProfile(db, actor.id);
   if (!franchiseeProfile) {
-    return incompleteFranchiseeProfileResponse("Lengkapi minat usaha terlebih dahulu agar peluang bisa disimpan.");
+    return incompleteFranchiseeProfileResponse("Lengkapi minat usaha Anda terlebih dahulu agar peluang ini bisa disimpan di akun Anda.");
   }
 
   const franchise = await loaders.loadPublicOpportunity(db, data.franchise_id);

@@ -6,8 +6,22 @@ const item = (href, icon, label) =>
 // Browsers keep a stylesheet for hours, so its address changes with its content (check-layout enforces it).
 export const LEGACY_SHELL_HREF = "/css/legacy-shell.css?v=32f5361a";
 
+// Every page gets the same input cleaning, on-page windows and phone behaviour, whichever way it is built.
+export const SHARED_ASSETS_VERSION = "20261230";
+const SHARED_ASSETS = [
+  `<script type="module" src="/js/form-sanitizer.js?v=${SHARED_ASSETS_VERSION}"></script>`,
+  `<script type="module" src="/js/info-window.js?v=${SHARED_ASSETS_VERSION}"></script>`,
+  `<link rel="stylesheet" href="/css/phone-ui.css?v=${SHARED_ASSETS_VERSION}">`,
+  `<script type="module" src="/js/phone-ui.js?v=${SHARED_ASSETS_VERSION}"></script>`,
+].join("\n");
+
+function addSharedAssets(page) {
+  if (page.includes("/js/form-sanitizer.js") || !page.includes("</head>")) return page;
+  return page.replace("</head>", () => `${SHARED_ASSETS}\n</head>`);
+}
+
 export function addPhoneAccountLinks(page) {
-  const html = page.replaceAll('href="/css/legacy-shell.css"', `href="${LEGACY_SHELL_HREF}"`);
+  const html = addSharedAssets(page).replaceAll('href="/css/legacy-shell.css"', `href="${LEGACY_SHELL_HREF}"`);
   if (html.includes("fr-phone-account")) return html;
   return html.replace(
     /(<ul id="menu-1-66d02b6"[\s\S]*?)(<\/ul>\s*<\/nav>)/,

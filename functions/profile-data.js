@@ -1,3 +1,4 @@
+import { sanitizeBody } from "./_sanitize.js";
 import {
   authErrorResponse,
   requireD1User,
@@ -71,7 +72,7 @@ export async function onRequestPost({ request, env }) {
     } catch {
       throw new JsonBoundaryError("JSON_INVALID", "Isi permintaan tidak dapat dibaca.", 400);
     }
-    const raw = parseStrictJsonObject(rawText, { maxBytes: 128 * 1024 });
+    const raw = sanitizeBody(parseStrictJsonObject(rawText, { maxBytes: 128 * 1024 }));
     const parsed = MutationSchema.safeParse(raw);
     if (!parsed.success) return validationError(parsed.error);
 

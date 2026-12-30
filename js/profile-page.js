@@ -1139,7 +1139,7 @@
     if (!window.matchMedia?.("(max-width: 860px)").matches) return;
     const panel = root.querySelector(".fr-profile-panel");
     if (!panel) return;
-    panel.style.scrollMarginTop = "8px";
+    panel.style.scrollMarginTop = "calc(64px + var(--fr-top, 0px))";
     panel.scrollIntoView({ block: "start" });
   }
 
@@ -1199,9 +1199,9 @@
         return nextActionCard({
           icon: "fa-square-check",
           tone: "premium",
-          kicker: "Langkah berikutnya",
+          kicker: "Langkah berikutnya untuk Franchisor",
           title: "Centang dua pernyataan agar halaman Anda tayang.",
-          copy: "Datanya sudah kami terima.",
+          copy: "Data brand Anda sudah kami terima. Halaman brand Anda tayang setelah Anda mencentang kedua pernyataan.",
           primaryHref: "/profil/?tab=listing#bukti-merek",
           primaryLabel: "Lengkapi Pernyataan",
         });
@@ -1210,9 +1210,9 @@
         return nextActionCard({
           icon: "fa-store",
           tone: "premium",
-          kicker: "Langkah berikutnya",
+          kicker: "Langkah berikutnya untuk Franchisor",
           title: "Buat brand Anda siap ditemukan calon mitra.",
-          copy: "Lengkapi profil brand gratis agar orang yang sedang mencari peluang usaha punya alasan jelas untuk menghubungi Anda.",
+          copy: "Lengkapi profil brand gratis Anda agar orang yang mencari peluang usaha seperti milik Anda merasa cocok dan punya alasan jelas untuk menghubungi Anda.",
           primaryHref: "/daftar/?role=franchisor&continue=1",
           primaryLabel: "Lengkapi Brand",
           secondaryHref: "/premium/",
@@ -1226,9 +1226,9 @@
         return nextActionCard({
           icon: "fa-chart-line",
           tone: "success",
-          kicker: "Siap ditumbuhkan",
+          kicker: "Langkah berikutnya untuk Franchisor",
           title: `${brandName} sudah punya dorongan Premium.`,
-          copy: "Pantau minat calon mitra dan rapikan informasi brand agar setiap pengunjung lebih mudah mengambil keputusan.",
+          copy: "Pantau minat calon mitra terhadap brand Anda, lalu rapikan informasinya agar mereka lebih mudah memutuskan untuk menghubungi Anda.",
           primaryHref: "/profil/?tab=analytics",
           primaryLabel: "Pantau Minat Calon Mitra",
           secondaryHref: "/profil/?tab=listing",
@@ -1242,11 +1242,11 @@
         return nextActionCard({
           icon: waitingReview ? "fa-clock" : "fa-crown",
           tone: "premium",
-          kicker: waitingReview ? "Sedang dicek" : "Hampir aktif",
-          title: waitingReview ? "Pembayaran sedang dicek." : "Selesaikan pembayaran agar brand mendapat dorongan lebih kuat.",
+          kicker: "Langkah berikutnya untuk Franchisor",
+          title: waitingReview ? "Pembayaran Premium Anda sedang kami cek." : "Selesaikan pembayaran Anda agar brand Anda mendapat dorongan lebih kuat.",
           copy: waitingReview
-            ? "Setelah cocok, manfaat Premium akan mulai berjalan untuk brand ini tanpa perlu membuat tagihan baru."
-            : "Premium membantu brand tampil lebih meyakinkan dan lebih mudah ditindaklanjuti oleh calon mitra.",
+            ? "Setelah pembayaran Anda cocok, manfaat Premium mulai berjalan untuk brand ini. Anda tidak perlu membuat tagihan baru."
+            : "Premium membantu brand Anda tampil lebih meyakinkan dan lebih mudah dihubungi oleh calon mitra.",
           primaryHref: "/profil/?tab=membership",
           primaryLabel: waitingReview ? "Lihat Status Premium" : "Selesaikan Aktivasi",
           secondaryHref: "/profil/?tab=listing",
@@ -1257,9 +1257,9 @@
       return nextActionCard({
         icon: "fa-crown",
         tone: "premium",
-        kicker: "Siap mendapat perhatian lebih",
+        kicker: "Langkah berikutnya untuk Franchisor",
         title: "Bantu calon mitra lebih yakin memilih brand Anda.",
-        copy: "Aktifkan Premium saat data brand sudah rapi supaya halaman Anda terlihat lebih lengkap, mudah dipercaya, dan siap menerima prospek.",
+        copy: "Aktifkan Premium setelah data brand Anda rapi, supaya halaman brand Anda terlihat lebih lengkap, lebih dipercaya, dan siap menerima calon mitra yang bertanya.",
         primaryHref: "/profil/?tab=membership",
         primaryLabel: "Aktifkan Premium",
         secondaryHref: "/profil/?tab=listing",
@@ -1272,9 +1272,9 @@
         return nextActionCard({
           icon: "fa-user-tie",
           tone: "warm",
-          kicker: "Langkah berikutnya",
-          title: "Dapatkan rekomendasi yang lebih sesuai dengan modal dan minat Anda.",
-          copy: "Lengkapi preferensi usaha agar peluang yang muncul lebih relevan, bukan sekadar daftar panjang yang harus Anda saring sendiri.",
+          kicker: "Langkah berikutnya untuk Franchisee",
+          title: "Dapatkan rekomendasi usaha yang sesuai dengan modal dan minat Anda.",
+          copy: "Isi modal, kota, dan jenis usaha yang Anda minati agar peluang yang kami tampilkan cocok untuk Anda, bukan daftar panjang yang harus Anda saring sendiri.",
           primaryHref: "/daftar/?role=franchisee&continue=1",
           primaryLabel: "Lengkapi Minat Usaha",
           secondaryHref: "/peluang-usaha/",
@@ -1285,9 +1285,9 @@
       return nextActionCard({
         icon: "fa-magnifying-glass-chart",
         tone: "warm",
-        kicker: "Mulai membandingkan",
+        kicker: "Langkah berikutnya untuk Franchisee",
         title: "Temukan peluang yang paling masuk akal untuk Anda tindaklanjuti.",
-        copy: "Simpan brand menarik, bandingkan dengan modal Anda, lalu minta info ketika sudah siap bicara dengan pemilik brand.",
+        copy: "Simpan brand yang Anda minati, bandingkan biayanya dengan modal Anda, lalu minta info dari pemilik brand saat Anda siap bicara.",
         primaryHref: "/profil/?tab=opportunities",
         primaryLabel: "Lihat Peluang Saya",
         secondaryHref: "/peluang-usaha/",
@@ -1300,7 +1300,7 @@
 
   function nextActionCard(config) {
     return `
-      <section class="fr-profile-next-action is-${attr(config.tone || "warm")}" aria-label="Langkah berikutnya">
+      <section class="fr-profile-next-action is-${attr(config.tone || "warm")}" aria-label="${attr(config.kicker || "Langkah berikutnya")}">
         <div class="fr-profile-next-icon"><i class="fas ${attr(config.icon || "fa-arrow-right")}" aria-hidden="true"></i></div>
         <div class="fr-profile-next-copy">
           <span>${escapeHtml(config.kicker || "Langkah berikutnya")}</span>
@@ -1346,10 +1346,10 @@
         <div class="fr-profile-notice">
           <i class="fas fa-circle-info" aria-hidden="true"></i>
           <div>
-            <strong>Ada data yang belum lengkap.</strong>
+            <strong>Data Anda belum lengkap.</strong>
             <div class="fr-profile-notice-actions">
-              ${showFranchisee && !data.completion.franchisee ? `<a class="fr-profile-inline-cta" href="/daftar/?role=franchisee&continue=1"><i class="fas fa-user-tie" aria-hidden="true"></i> Lengkapi minat usaha</a>` : ""}
-              ${showFranchisor && !data.completion.franchisor ? `<a class="fr-profile-inline-cta" href="/daftar/?role=franchisor&continue=1"><i class="fas fa-store" aria-hidden="true"></i> Lengkapi data brand</a>` : ""}
+              ${showFranchisee && !data.completion.franchisee ? `<a class="fr-profile-inline-cta" href="/daftar/?role=franchisee&continue=1"><i class="fas fa-user-tie" aria-hidden="true"></i> Franchisee: lengkapi minat usaha Anda</a>` : ""}
+              ${showFranchisor && !data.completion.franchisor ? `<a class="fr-profile-inline-cta" href="/daftar/?role=franchisor&continue=1"><i class="fas fa-store" aria-hidden="true"></i> Franchisor: lengkapi data brand Anda</a>` : ""}
             </div>
           </div>
         </div>

@@ -10,7 +10,7 @@
 
   if (budgetButton && budgetInput && budgetResult) {
     budgetButton.addEventListener("click", function () {
-      var budget = Number(budgetInput.value || 0);
+      var budget = Number(budgetInput.value.replace(/\D/g, "") || 0); // shown as 50.000.000
       if (!budget || budget < 1) {
         budgetResult.innerHTML = '<p>Masukkan budget terlebih dahulu agar rekomendasi bisa ditampilkan.</p>';
         return;
@@ -64,7 +64,9 @@
 
   function number(selector) {
     var input = document.querySelector(selector);
-    return Number(input && input.value || 0);
+    var value = input && input.value || "";
+    // Money is shown as 75.000.000; only the margin may carry decimals.
+    return Number(selector === "[data-bep-margin]" ? value.replace(",", ".") : value.replace(/\D/g, ""));
   }
 
   function rupiah(value) {

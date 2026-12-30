@@ -301,6 +301,6 @@ function optionalNumber() {
 function optionalMoney() {
   return z.preprocess((value) => {
     if (value === "" || value === null || value === undefined) return undefined;
-    return Number(String(value).replace(/[^\d.-]/g, ""));
+    return Number(String(value).replace(/\D/g, "")); // "150.000.000" is grouped digits, not a decimal
   }, z.number().int().optional());
 }

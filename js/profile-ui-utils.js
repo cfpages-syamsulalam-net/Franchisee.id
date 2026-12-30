@@ -32,10 +32,10 @@
     return roleList.map((role) => `<span class="fr-profile-badge"><i class="fas fa-id-badge" aria-hidden="true"></i>${escapeHtml(role)}</span>`).join("");
   }
 
-  function emptyState(icon, text, href) {
+  function emptyState(icon, text, href, why) {
     return `
       <h2 class="fr-profile-section-title"><i class="fas ${icon}" aria-hidden="true"></i> ${escapeHtml(text)}</h2>
-      <p class="fr-profile-copy">Lengkapi form singkat agar bagian ini siap digunakan.</p>
+      <p class="fr-profile-copy">${escapeHtml(why)}</p>
       <p><a class="fr-profile-button" href="${attr(href)}"><i class="fas fa-arrow-right" aria-hidden="true"></i> Lengkapi Sekarang</a></p>
     `;
   }

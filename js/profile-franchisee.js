@@ -14,7 +14,7 @@
 
     function franchiseePanel() {
       var profile = state.data.franchisee_profile;
-      if (!profile) return emptyState("fa-user-tie", "Minat usaha belum lengkap", "/daftar/?role=franchisee&continue=1");
+      if (!profile) return emptyState("fa-user-tie", "Minat usaha Anda belum lengkap", "/daftar/?role=franchisee&continue=1", "Isi kota, modal, dan bidang usaha yang Anda minati agar franchisor yang Anda hubungi tahu apa yang Anda cari.");
       return `
         <h2 class="fr-profile-section-title"><i class="fas fa-user-tie" aria-hidden="true"></i> Minat Usaha</h2>
         <p class="fr-profile-copy">Nama dan email mengikuti akun Anda. Minat dan preferensi bisa diperbarui di sini.</p>
@@ -40,7 +40,7 @@
 
     function opportunitiesPanel() {
       var profile = state.data.franchisee_profile;
-      if (!profile) return emptyState("fa-heart", "Peluang belum bisa dipersonalisasi", "/daftar/?role=franchisee&continue=1");
+      if (!profile) return emptyState("fa-heart", "Kami belum bisa memilihkan peluang untuk Anda", "/daftar/?role=franchisee&continue=1", "Isi modal dan bidang usaha yang Anda minati agar peluang yang tampil di sini sesuai dengan Anda.");
       var recommendations = state.data.franchisee_recommendations || [];
       var inquiries = state.data.inquiry_history || [];
       return `

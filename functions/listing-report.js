@@ -1,4 +1,5 @@
 import { PUBLIC_LISTING_PREDICATE, isValidListingSlug } from "../src/lib/public-listing.js";
+import { sanitizeBody } from "./_sanitize.js";
 import { JsonBoundaryError, parseStrictJsonObject } from "./_strict-json.js";
 import { logOperationEvent } from "./_telemetry.js";
 
@@ -42,7 +43,7 @@ export async function onRequestPost({ request, env }) {
     } catch {
       throw new JsonBoundaryError("JSON_INVALID", "Isi laporan tidak dapat dibaca.", 400);
     }
-    const body = parseStrictJsonObject(rawText, { maxBytes: MAX_BODY_BYTES });
+    const body = sanitizeBody(parseStrictJsonObject(rawText, { maxBytes: MAX_BODY_BYTES }));
     const keys = Object.keys(body).sort();
     if (keys.length !== REPORT_KEYS.length || keys.some((key, index) => key !== [...REPORT_KEYS].sort()[index])) {
       return jsonResponse({ success: false, error: "UNEXPECTED_FIELD", message: "Kolom laporan tidak dikenali." }, 400);

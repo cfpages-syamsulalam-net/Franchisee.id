@@ -1,3 +1,11 @@
+## 2026-12-30 — Phone views per page, one sanitizer for every form, terms in a window
+
+- Every form field is now cleaned and checked by one set of rules (`js/form-rules.js`), in the browser (`js/form-sanitizer.js`) and again on the server (`functions/_sanitize.js`). `/profil` offers the same dropdowns, city list and money and phone formats as `/daftar/`. Money grouping on `/daftar/`, lost in an earlier rebuild, is back.
+- `scripts/check-form-sanitizers.mjs` runs in the build and fails for a field without a rule, a page with a form that does not load the sanitizer, or an endpoint that reads input without it.
+- Terms, rules and privacy links on a page with a form open in a window over it (`js/info-window.js`); nothing typed is lost.
+- Phones: small round WhatsApp and telephone buttons that open and close; a claim bar that starts small; footer, side menu, premium benefits and rule sections open by touch; listing tabs and `/profil` tabs in one row; the directory shows twenty brands at a time with filters behind one button; categories two by two. Plans and progress: `docs/ux/mobile/README.md`.
+- Next-step cards on `/profil` name the role and say what completing the step gives; empty sections and two prompts do the same.
+
 ## 2026-12-30 — One top bar everywhere, and /profil in the site's own style
 
 - Premium, Bandingkan, Alat franchise, Peraturan waralaba, Laporkan, the account deletion page, Privacy, Terms, the not-found page and `/profil` now have the main top bar and footer. Each had its own.
