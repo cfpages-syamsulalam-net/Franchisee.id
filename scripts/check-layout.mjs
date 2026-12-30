@@ -132,7 +132,10 @@ function differences(before, after) {
     for (const prop of ["padding", "margin", "background", "widthPercent", "centred", "fontSize", "sideScroll"]) {
       const a = before[key][prop];
       const b = after[key][prop];
-      if (prop === "widthPercent" ? Math.abs((a || 0) - (b || 0)) > 3 : a !== b) list.push(key + " " + prop + ": " + a + " -> " + b);
+      // Fonts differ between Windows and the Linux check machine, so an already-overflowing page may
+      // measure a few pixels apart. Overflow appearing or disappearing still fails.
+      const sameOverflow = prop === "sideScroll" && a > 0 && b > 0 && Math.abs(a - b) <= 8;
+      if (prop === "widthPercent" ? Math.abs((a || 0) - (b || 0)) > 3 : a !== b && !sameOverflow) list.push(key + " " + prop + ": " + a + " -> " + b);
     }
   }
   return list;
