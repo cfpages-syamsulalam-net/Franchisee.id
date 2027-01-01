@@ -23,7 +23,7 @@ export function highestDay(rows, field) {
 
 // Storage is a size, not a sum of events: the largest size of each bucket on a day, added together.
 export function storedBytes(rows) {
-  return highestDay(rows.map((row) => ({ dimensions: row.dimensions, sum: { bytes: row.max.payloadSize } })), "bytes");
+  return highestDay(rows.map((row) => ({ dimensions: row.dimensions, sum: { bytes: row.max?.payloadSize } })), "bytes");
 }
 
 export function overHalf(usage) {
