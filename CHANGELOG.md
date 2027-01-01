@@ -1,3 +1,11 @@
+## 2027-01-02 — Upload size limits and lighter file handling
+
+- Every upload now has a size limit, shown next to the picker, refused in the page before sending and by the server before reading: logo 2 MB, cover photo 5 MB, brochure PDF 10 MB, trademark certificate and signed letter 2 MB each, payment receipt 3 MB, QRIS picture 2 MB.
+- Sizes were measured on the real platform. Certificates and receipts are now read in one step, and profile files go straight to storage.
+- Brochure downloads are sent while the pages arrive, with pictures passed through by the runtime, which is much lighter for large brochures.
+- Removed: reading the text of an uploaded PDF brochure at upload time. It cannot finish within the processing time a request gets, and no brochure had been uploaded that way. The file is stored and downloadable as before.
+- `scripts/check-upload-limits.mjs` fails the build when a file-taking address has no limit or a page states a different number.
+
 ## 2027-01-02 — Brand proof checking opened
 
 - A franchisor can now send the trademark certificate and the signed letter; a scheduled job decides, and the only public result is that the signer's name matches the mark holder's name.

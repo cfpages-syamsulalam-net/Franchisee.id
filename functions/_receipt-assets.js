@@ -1,8 +1,10 @@
 import { isReadablePdf } from "./_receipt-pdf.js";
+import { UPLOAD_LIMITS, megabytes } from "./_upload-limits.js";
 
 export const RECEIPT_KEY_VERSION = "v1";
 export const RECEIPT_BUCKET = "FRANCHISE_ASSETS_PRIVATE";
-export const MAX_RECEIPT_BYTES = 6 * 1024 * 1024;
+export const MAX_RECEIPT_BYTES = UPLOAD_LIMITS.receipt;
+const TOO_LARGE_MESSAGE = `Ukuran bukti transfer maksimal ${megabytes(MAX_RECEIPT_BYTES)} MB.`;
 export const MAX_RECEIPT_REQUEST_BYTES = MAX_RECEIPT_BYTES + 128 * 1024;
 export const RECEIPT_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
 
@@ -197,8 +199,10 @@ function isValidJpeg(b) {
       let hasData = false;
       while (p < b.length) {
         if (b[p] !== 0xff) {
+          // A native search: stepping byte by byte cost about 8 ms of processing per MB.
           hasData = true;
-          p++;
+          const marker = b.indexOf(0xff, p);
+          p = marker < 0 ? b.length : marker;
           continue;
         }
         if (p + 1 >= b.length) return false;
@@ -287,9 +291,15 @@ export async function parseReceiptUpload(request) {
   }
   const declaredLength = request.headers.get("content-length");
   if (declaredLength && /^\d+$/.test(declaredLength.trim()) && Number(declaredLength) > MAX_RECEIPT_REQUEST_BYTES) {
-    throw new ReceiptRequestError("RECEIPT_TOO_LARGE", 413, "Ukuran bukti transfer maksimal 6 MB.");
+    throw new ReceiptRequestError("RECEIPT_TOO_LARGE", 413, TOO_LARGE_MESSAGE);
   }
-  const bodyBytes = await readBoundedBody(request, MAX_RECEIPT_REQUEST_BYTES);
+  // With a declared length inside the limit the body is read in one native call; piece by piece costs several times more.
+  const declared = /^\d+$/.test((declaredLength || "").trim()) && typeof request.arrayBuffer === "function";
+  const bodyBytes = declared ? new Uint8Array(await request.arrayBuffer().catch(() => invalidRequest()))
+    : await readBoundedBody(request, MAX_RECEIPT_REQUEST_BYTES);
+  if (bodyBytes.byteLength > MAX_RECEIPT_REQUEST_BYTES) {
+    throw new ReceiptRequestError("RECEIPT_TOO_LARGE", 413, TOO_LARGE_MESSAGE);
+  }
   return parseMultipartReceipt(bodyBytes, contentType);
 }
 
@@ -307,7 +317,7 @@ async function readBoundedBody(request, maxBytes) {
     if (!bytes.byteLength) return;
     total += bytes.byteLength;
     if (total > maxBytes) {
-      throw new ReceiptRequestError("RECEIPT_TOO_LARGE", 413, "Ukuran bukti transfer maksimal 6 MB.");
+      throw new ReceiptRequestError("RECEIPT_TOO_LARGE", 413, TOO_LARGE_MESSAGE);
     }
     chunks.push(bytes);
   };
@@ -341,7 +351,7 @@ async function readBoundedBody(request, maxBytes) {
     try { buffer = await request.arrayBuffer(); } catch { throw new ReceiptRequestError("RECEIPT_INVALID_REQUEST", 400, "Permintaan unggah tidak valid."); }
     const bytes = new Uint8Array(buffer);
     if (bytes.byteLength > maxBytes) {
-      throw new ReceiptRequestError("RECEIPT_TOO_LARGE", 413, "Ukuran bukti transfer maksimal 6 MB.");
+      throw new ReceiptRequestError("RECEIPT_TOO_LARGE", 413, TOO_LARGE_MESSAGE);
     }
     push(bytes);
   } else {
@@ -438,7 +448,7 @@ export async function parseMultipartReceipt(bytes, contentType) {
     throw new ReceiptRequestError("RECEIPT_INVALID_FILE", 400, "Berkas bukti transfer tidak valid.");
   }
   if (file.bytes.length > MAX_RECEIPT_BYTES) {
-    throw new ReceiptRequestError("RECEIPT_TOO_LARGE", 413, "Ukuran bukti transfer maksimal 6 MB.");
+    throw new ReceiptRequestError("RECEIPT_TOO_LARGE", 413, TOO_LARGE_MESSAGE);
   }
   if (!RECEIPT_MIME_TYPES.includes(file.mimeType)) {
     throw new ReceiptRequestError("RECEIPT_INVALID_FILE", 400, "Bukti transfer harus JPG, PNG, WebP, atau PDF.");
@@ -540,15 +550,10 @@ function startsWith(haystack, offset, needle) {
 }
 
 function indexOfBytes(haystack, needle, from) {
-  const nlen = needle.length;
-  if (nlen === 0) return from;
-  const limit = haystack.length - nlen;
-  outer: for (let i = Math.max(0, from); i <= limit; i++) {
-    if (haystack[i] !== needle[0]) continue;
-    for (let j = 1; j < nlen; j++) {
-      if (haystack[i + j] !== needle[j]) continue outer;
-    }
-    return i;
+  if (needle.length === 0) return from;
+  // The first byte is found natively: a loop over a whole upload costs more processing than one request is given.
+  for (let i = haystack.indexOf(needle[0], Math.max(0, from)); i !== -1; i = haystack.indexOf(needle[0], i + 1)) {
+    if (startsWith(haystack, i, needle)) return i;
   }
   return -1;
 }

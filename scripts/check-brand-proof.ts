@@ -1107,6 +1107,7 @@ print('F01_ISOLATION_GATE_OK')
       .replace("&& routeApproved", "")
       .replace('"./_site-publish-queue.js"', '"../../functions/_site-publish-queue.js"')
       .replace('"./_review-guards.js"', '"../../functions/_review-guards.js"')
+      .replace('"./_upload-limits.js"', '"../../functions/_upload-limits.js"')
       .replace('"../src/lib/public-predicate.mjs"', '"../../src/lib/public-predicate.mjs"')
       .replace('"../src/lib/brand-proof-versions.mjs"', '"../../src/lib/brand-proof-versions.mjs"');
     writeFileSync(path.join(tmpDir, "_brand-proof-core.js"), brokenCore, "utf8");

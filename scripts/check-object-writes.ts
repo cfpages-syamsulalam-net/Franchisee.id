@@ -53,13 +53,13 @@ async function run(seed: string, work: (db: any, D: any, n: (from: string) => nu
 const erase = async (D: any) =>
   (await deleteAccount({ franchise_db: D, USER_BLOCK_SALT: "dummy-salt" }, D, testActor(), deletionPayload())).status as number;
 
+const uploadRequest = (size: number = PNG.length) => new Request("https://local.invalid/profile-upload?franchise_id=a&asset_type=logo", {
+  method: "POST", headers: { "Content-Type": "image/png", "Content-Length": String(size) }, body: new Uint8Array(PNG),
+});
+
 async function post(D: any, put: (key: string, body: any, options: any) => any) {
-  const form = new FormData();
-  form.set("franchise_id", "a");
-  form.set("asset_type", "logo");
-  form.set("file", new File([PNG], "r.png", { type: "image/png" }));
   const response = await upload.onRequestPost({
-    request: new Request("https://local.invalid/profile-upload", { method: "POST", body: form }),
+    request: uploadRequest(),
     env: { franchise_db: D, FRANCHISE_ASSETS_PUBLIC_BASE_URL: "https://static.invalid", FRANCHISE_ASSETS: { put } },
   });
   return { status: response.status as number, text: await response.text() };

@@ -176,12 +176,15 @@
       var key = state.selectedFranchiseId + ":" + assetType;
       var isBusy = state.uploadBusyKey === key;
       var accept = assetType === "proposal" ? "application/pdf" : "image/jpeg,image/png,image/webp";
+      var maxMb = { logo: 2, cover: 5, proposal: 10 }[assetType];
+      var hint = (assetType === "proposal" ? "PDF" : "JPG, PNG, atau WebP") + ", maks. " + maxMb + " MB";
       return `
         <section class="fr-profile-media-item">
           <div class="fr-profile-media-icon"><i class="fas ${icon}" aria-hidden="true"></i></div>
           <div class="fr-profile-media-body">
             <strong>${escapeHtml(label)}</strong>
             <span>${value ? "Sudah tersedia" : "Belum ada file"}</span>
+            <span class="fr-profile-muted">${hint}</span>
             ${value ? `<a class="fr-profile-text-link" href="${attr(value)}" target="_blank" rel="noopener">Lihat file</a>` : ""}
           </div>
           <label class="fr-profile-upload-button ${isBusy ? "is-busy" : ""}">

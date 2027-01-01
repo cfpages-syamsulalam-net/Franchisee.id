@@ -4,7 +4,7 @@ import { SITE_FRANCHISEE_ID, siteRebuildStatements } from "./_site-publish-queue
 import { logOperationEvent } from "./_telemetry.js";
 import { OWNER_REVIEW_REASON, queueOwnerReview } from "./_profile-owner-review.js";
 import { ownableFranchiseSql } from "./_ownership.js";
-import { extractProposalKnowledge, proposalKnowledgeStatements } from "./_proposal-knowledge.js";
+import { UPLOAD_LIMITS, megabytes } from "./_upload-limits.js";
 import { activeActorCondition, ownedListingCondition } from "./_active-actor.js";
 import { linkedWriteStatements, putOnce, reserveObjectWrite, writeClock, writeSettled } from "./_object-writes.js";
 
@@ -12,19 +12,19 @@ const ASSET_TYPES = {
   logo: {
     column: "logo_url",
     directory: "logos",
-    maxBytes: 5 * 1024 * 1024,
+    maxBytes: UPLOAD_LIMITS.logo,
     mimeTypes: ["image/jpeg", "image/png", "image/webp"],
   },
   cover: {
     column: "cover_url",
     directory: "covers",
-    maxBytes: 8 * 1024 * 1024,
+    maxBytes: UPLOAD_LIMITS.cover,
     mimeTypes: ["image/jpeg", "image/png", "image/webp"],
   },
   proposal: {
     column: "proposal_url",
     directory: "proposals",
-    maxBytes: 15 * 1024 * 1024,
+    maxBytes: UPLOAD_LIMITS.proposal,
     mimeTypes: ["application/pdf"],
   },
 };
@@ -55,20 +55,28 @@ export async function onRequestPost(context) {
     }
     const bucket = getBucket(env);
     const publicBaseUrl = getPublicBaseUrl(env);
-    const form = await request.formData();
-    const franchiseId = normalizeText(form.get("franchise_id"));
-    const assetType = normalizeText(form.get("asset_type"));
-    const file = form.get("file");
-    const config = ASSET_TYPES[assetType];
+    // The file is the whole body and the two choices are in the address: unpacking a form costs processing time for
+    // every MB, passing the body to storage costs none.
+    const mimeType = (request.headers.get("content-type") || "").toLowerCase().split(";")[0].trim();
+    if (mimeType === "multipart/form-data") {
+      return jsonResponse({ success: false, message: "Muat ulang halaman profil lalu unggah lagi." }, { status: 400 });
+    }
+    const query = new URL(request.url).searchParams;
+    const franchiseId = normalizeText(query.get("franchise_id"));
+    const assetType = normalizeText(query.get("asset_type"));
+    const config = Object.hasOwn(ASSET_TYPES, assetType) ? ASSET_TYPES[assetType] : null;
 
     if (!config) return jsonResponse({ success: false, message: "Jenis file belum didukung." }, { status: 400 });
     if (!franchiseId) return jsonResponse({ success: false, message: "Pilih listing terlebih dahulu." }, { status: 400 });
-    if (!isUploadFile(file)) return jsonResponse({ success: false, message: "Pilih file yang ingin diunggah." }, { status: 400 });
-    if (!config.mimeTypes.includes(file.type)) {
+    if (!config.mimeTypes.includes(mimeType)) {
       return jsonResponse({ success: false, message: supportedTypeMessage(assetType) }, { status: 400 });
     }
-    if (file.size > config.maxBytes) {
-      return jsonResponse({ success: false, message: `Ukuran file maksimal ${formatMb(config.maxBytes)} MB.` }, { status: 400 });
+    // The declared length is what the transport delivers, so it is checked before a byte is read.
+    const declared = (request.headers.get("content-length") || "").trim();
+    const size = /^\d+$/.test(declared) ? Number(declared) : 0;
+    if (!size || !request.body) return jsonResponse({ success: false, message: "Pilih file yang ingin diunggah." }, { status: 400 });
+    if (size > config.maxBytes) {
+      return jsonResponse({ success: false, message: `Ukuran file maksimal ${megabytes(config.maxBytes)} MB.` }, { status: 413 });
     }
 
     const listing = await loadOwnedListing(db, actor, franchiseId);
@@ -86,11 +94,10 @@ export async function onRequestPost(context) {
         .bind(listing.id, actor.id, OWNER_REVIEW_REASON).first();
       if (pending) return jsonResponse({ success: false, message: 'Perubahan sebelumnya masih diperiksa admin. Tunggu keputusan sebelum mengunggah lagi.' }, { status: 409 });
     }
-    const extension = extensionFor(file.name, file.type);
+    const extension = extensionFor(mimeType);
     const objectKey = `franchises/${slugPart(listing.slug || listing.id)}/${config.directory}/${Date.now()}-${randomId()}${extension}`;
     const publicUrl = joinUrl(publicBaseUrl, objectKey);
 
-    const proposalBuffer = assetType === "proposal" ? await file.arrayBuffer() : null;
     const ownership = ownedListingCondition(listing.id, actor.id);
     // Recorded before the file is stored, so account erasure waits and the object is never untracked. One deadline
     // covers reservation, put, link and reconciliation.
@@ -101,9 +108,9 @@ export async function onRequestPost(context) {
       franchiseId: listing.id,
       requires: [activeActorCondition(actor.id), ownership],
     }));
-    await run(() => putOnce(bucket, objectKey, proposalBuffer || file.stream(), file.size, {
+    await run(() => putOnce(bucket, objectKey, request.body, size, {
       httpMetadata: {
-        contentType: file.type || "application/octet-stream",
+        contentType: mimeType,
       },
       customMetadata: {
         franchise_id: listing.id,
@@ -122,7 +129,7 @@ export async function onRequestPost(context) {
            )
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`
         )
-        .bind(assetId, listing.id, actor.id, assetType, "FRANCHISE_ASSETS", objectKey, publicUrl, file.type || null, file.size || null),
+        .bind(assetId, listing.id, actor.id, assetType, "FRANCHISE_ASSETS", objectKey, publicUrl, mimeType, size),
       ...(!published ? [db.prepare(`UPDATE franchises SET ${config.column} = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(publicUrl, listing.id)] : []),
       auditStatement(db, "profile.listing.media_upload", "franchise_assets", assetId, {
         franchise_id: listing.id,
@@ -181,22 +188,6 @@ export async function onRequestPost(context) {
       if (!review.pending) return jsonResponse({ success: false, message: review.refused ? review.message : "Usulan baru saja diputuskan. Muat ulang dan unggah lagi." }, { status: 409 });
     }
 
-    let knowledgeStatus = null;
-    if (proposalBuffer) {
-      knowledgeStatus = "processing";
-      const extraction = persistProposalKnowledge({
-        ownership,
-        db,
-        env,
-        buffer: proposalBuffer,
-        listing,
-        assetId,
-        actorUserId: actor.id,
-      });
-      if (typeof context.waitUntil === "function") context.waitUntil(extraction);
-      else await extraction;
-    }
-
     return jsonResponse({
       success: true,
       status: published ? "pending" : "saved",
@@ -207,9 +198,8 @@ export async function onRequestPost(context) {
         asset_type: assetType,
         field: config.column,
         public_url: publicUrl,
-        mime_type: file.type || "",
-        file_size_bytes: file.size || 0,
-        knowledge_status: knowledgeStatus,
+        mime_type: mimeType,
+        file_size_bytes: size,
       },
     });
   } catch (error) {
@@ -247,36 +237,6 @@ async function loadOwnedListing(db, actor, franchiseId) {
     .first();
 }
 
-async function persistProposalKnowledge({ db, env, buffer, listing, assetId, actorUserId, ownership }) {
-  try {
-    const result = await extractProposalKnowledge(buffer, listing);
-    const run = writeClock();
-    const statements = await proposalKnowledgeStatements(db, {
-      assetId,
-      listing,
-      result,
-      env,
-      actorUserId,
-      siteId: SITE_FRANCHISEE_ID,
-      requires: [ownership],
-      run,
-    });
-    try {
-      await run(() => db.batch(statements));
-    } catch (error) {
-      if (!(await run(() => writeSettled(db, statements.reservation, statements.proof)))) throw error;
-    }
-  } catch (error) {
-    await logOperationEvent(db, {
-      eventType: "proposal.knowledge.extract_failed",
-      severity: "warning",
-      route: "/profile-upload",
-      message: "PROPOSAL_EXTRACT_FAILED",
-      metadata: { franchise_id: listing.id, asset_id: assetId },
-    }).catch(() => {});
-  }
-}
-
 function getDb(env) {
   if (!env.franchise_db) throw new Error("Upload belum siap. Silakan coba lagi nanti.");
   return env.franchise_db;
@@ -293,27 +253,16 @@ function getPublicBaseUrl(env) {
   return value;
 }
 
-function isUploadFile(value) {
-  return value && typeof value === "object" && typeof value.name === "string" && typeof value.stream === "function";
-}
-
 function supportedTypeMessage(assetType) {
   if (assetType === "proposal") return "Proposal harus berupa file PDF.";
   return "Gambar harus berupa JPG, PNG, atau WebP.";
 }
 
-function formatMb(bytes) {
-  return Math.round(bytes / 1024 / 1024);
-}
-
-function extensionFor(name, mimeType) {
-  const match = String(name || "").toLowerCase().match(/\.[a-z0-9]{2,8}$/);
-  if (match) return match[0];
+function extensionFor(mimeType) {
   if (mimeType === "image/jpeg") return ".jpg";
   if (mimeType === "image/png") return ".png";
   if (mimeType === "image/webp") return ".webp";
-  if (mimeType === "application/pdf") return ".pdf";
-  return "";
+  return ".pdf";
 }
 
 function joinUrl(baseUrl, key) {

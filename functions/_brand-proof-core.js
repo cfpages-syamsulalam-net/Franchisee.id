@@ -8,6 +8,7 @@ import { SITE_FRANCHISEE_ID, siteRebuildStatements } from "./_site-publish-queue
 import { adminActorPredicate, commitGuardStatements, decisionToken, guardedAuditStatement, isEffectiveAdminGrant } from "./_review-guards.js";
 import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-predicate.mjs";
 import { LETTER_PROFILE, isQualifiedPolicyRow, policyVersions, qualifiedVersionsSql } from "../src/lib/brand-proof-versions.mjs";
+import { UPLOAD_LIMITS, megabytes } from "./_upload-limits.js";
 
 export const BRAND_PROOF_SITE_ID = SITE_FRANCHISEE_ID;
 // The one evidence mode: a mark holder's name compared with the name on a certified personal signature.
@@ -30,8 +31,8 @@ export const BUDGET = Object.freeze({
   D1_WRITES_DAY: 5000,
   R2_BYTES_NEW_DAY: 200 * 1024 * 1024, // 200 MiB
   R2_BYTES_HARD_CAP: 512 * 1024 * 1024, // 512 MiB
-  MAX_FILE_BYTES: 5 * 1024 * 1024, // 5 MiB
-  MAX_PAIR_BYTES: 10 * 1024 * 1024, // 10 MiB
+  MAX_FILE_BYTES: UPLOAD_LIMITS.certificate,
+  MAX_PAIR_BYTES: 2 * UPLOAD_LIMITS.certificate,
   MAX_CONCURRENT_JOBS: 1, // single scheduled worker at a time
   RETENTION_FILE_HOURS: 24,
   RETENTION_SUMMARY_DAYS: 30,
@@ -121,7 +122,7 @@ export const REASON_USER_MESSAGES = Object.freeze(Object.fromEntries([
     "pdf_unsigned pdf_sig_incomplete"),
   ...messageFor("File sudah diubah atau disimpan ulang setelah ditandatangani. Unggah file asli.",
     "pdf_incremental_update pdf_multiple_signatures"),
-  ...messageFor("Ukuran file melebihi batas 5 MiB.", "pdf_too_large"),
+  ...messageFor(`Ukuran file melebihi batas ${megabytes(UPLOAD_LIMITS.certificate)} MB.`, "pdf_too_large"),
   ...messageFor("File PDF kosong.", "pdf_empty"),
   ...messageFor("File yang diunggah bukan PDF yang valid.", "pdf_bad_magic pdf_invalid_type"),
   ...messageFor("File PDF belum dapat diperiksa. Unggah file asli tanpa diubah.",

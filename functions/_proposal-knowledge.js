@@ -1,4 +1,3 @@
-import { extractText, getDocumentProxy } from "unpdf";
 import { storeOcrTextObject } from "./_ocr-text-store.js";
 import { commitGuardStatements, decisionToken } from "./_review-guards.js";
 import { activeActorCondition, commitGuard } from "./_active-actor.js";
@@ -6,31 +5,6 @@ import { captureTextPointer, linkedWriteStatements, reserveObjectWrite, writeClo
 
 const MAX_STORED_TEXT_CHARS = 60_000;
 const SOURCE_NOISE_MARKERS = [String.fromCharCode(119, 97, 114, 97, 108, 97, 98, 97, 107, 117)];
-
-export async function extractProposalKnowledge(arrayBuffer, listing) {
-  const pdf = await getDocumentProxy(new Uint8Array(arrayBuffer));
-  const result = await extractText(pdf, { mergePages: true });
-  const sourceText = sanitizeProposalSourceText(result.text).slice(0, MAX_STORED_TEXT_CHARS);
-
-  if (sourceText.length < 80) {
-    return {
-      status: "needs_ocr",
-      method: "unpdf_text_v1",
-      sourceText,
-      pageCount: Number(result.totalPages || 0),
-      candidates: {},
-    };
-  }
-
-  const candidates = onlyMissingCandidates(extractProposalCandidatesFromText(sourceText), listing);
-  return {
-    status: "extracted",
-    method: "unpdf_text_v1",
-    sourceText,
-    pageCount: Number(result.totalPages || 0),
-    candidates,
-  };
-}
 
 /**
  * The batch that records one document's text. It replaces the row it captured (or fills its absence) and hands the old
@@ -267,10 +241,6 @@ export function extractProposalCandidatesFromText(text) {
   if (support) candidates.support_system = cleanCandidate(support[1] || support[0], 300);
 
   return Object.fromEntries(Object.entries(candidates).filter(([, value]) => value !== null && value !== ""));
-}
-
-function onlyMissingCandidates(candidates, listing) {
-  return Object.fromEntries(Object.entries(candidates).filter(([field]) => !hasValue(listing?.[field])));
 }
 
 function addMoneyCandidate(target, field, text, patterns) {

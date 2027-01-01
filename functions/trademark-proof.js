@@ -218,8 +218,13 @@ async function readPdfStreamBounded(request, { framed = false } = {}) {
   }
 
   let bytes;
-  if (!request.body || typeof request.body.getReader !== "function") {
-    bytes = new Uint8Array(await request.arrayBuffer());
+  if (declaredLen !== null || !request.body || typeof request.body.getReader !== "function") {
+    // A declared length inside the cap: one native read. Collecting pieces costs several times the processing time.
+    try {
+      bytes = new Uint8Array(await request.arrayBuffer());
+    } catch {
+      return { ok: false, status: 400, error: "UPLOAD_INTERRUPTED", message: "Unggahan terputus. Coba lagi." };
+    }
   } else {
     const reader = request.body.getReader();
     const chunks = [];

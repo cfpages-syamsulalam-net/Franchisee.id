@@ -1,8 +1,9 @@
 import { authErrorResponse, requireD1User } from "./_clerk-auth.js";
 import { SITE_FRANCHISEE_ID } from "./_site-publish-queue.js";
 import { logOperationEvent } from "./_telemetry.js";
+import { UPLOAD_LIMITS, megabytes } from "./_upload-limits.js";
 
-const MAX_QRIS_BYTES = 3 * 1024 * 1024;
+const MAX_QRIS_BYTES = UPLOAD_LIMITS.qris;
 const QRIS_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 export async function onRequestGet() {
@@ -27,6 +28,10 @@ export async function onRequestPost({ request, env }) {
     const actor = await requireD1User(request, env, db, { requiredRole: "admin" });
     const bucket = getBucket(env);
     const publicBaseUrl = getPublicBaseUrl(env);
+    // Refused by its declared length before the form is unpacked; the allowance is for the form around the file.
+    if (Number(request.headers.get("content-length") || 0) > MAX_QRIS_BYTES + 64 * 1024) {
+      return jsonResponse({ success: false, message: `Ukuran gambar QRIS maksimal ${megabytes(MAX_QRIS_BYTES)} MB.` }, { status: 413 });
+    }
     const form = await request.formData();
     const code = slugPart(normalizeText(form.get("code")) || "manual_bca");
     const file = form.get("qris_image");
@@ -36,7 +41,7 @@ export async function onRequestPost({ request, env }) {
       return jsonResponse({ success: false, message: "Gambar QRIS harus JPG, PNG, atau WebP." }, { status: 400 });
     }
     if (file.size > MAX_QRIS_BYTES) {
-      return jsonResponse({ success: false, message: "Ukuran gambar QRIS maksimal 3 MB." }, { status: 400 });
+      return jsonResponse({ success: false, message: `Ukuran gambar QRIS maksimal ${megabytes(MAX_QRIS_BYTES)} MB.` }, { status: 400 });
     }
 
     const extension = extensionFor(file.name, file.type);

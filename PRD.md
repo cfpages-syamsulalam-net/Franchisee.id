@@ -173,7 +173,7 @@ A part counts as done when its acceptance tests pass, including one on real data
 - ✅ Public `/premium/` page with Rp 3.000.000/year price, benefits, add-on prices, steps and FAQ.
 - ✅ Manual transfer order with unique code, 24-hour window, payable amount and admin-managed payment instructions.
 - ✅ Optional QRIS image upload for payment instructions by admin.
-- ✅ Proof-of-payment upload for JPG/PNG/WebP/PDF up to 6 MB into file storage.
+- ✅ Proof-of-payment upload for JPG/PNG/WebP/PDF up to 3 MB into file storage.
 - ✅ Admin payment review: approve/reject, one-year subscription, Premium tier, network site publication and page rebuild queue.
 - ✅ Renewal window, renewal orders, expiry after grace, 30/14/7/1-day reminders, annual reports, multi-brand discount and promo ribbon settings.
 - ✅ Premium funnel events, owner/admin notifications and queued email records.
@@ -198,7 +198,8 @@ A part counts as done when its acceptance tests pass, including one on real data
 - ✅ Masked Auth Debug panel on the locked dashboard.
 - ✅ OCR tab: provider priority and encrypted credentials, scheduler config, batch runs, dry run, retry, no-text resolution, result search, enrichment review bundles and run lease.
 - ✅ Protected OCR worker endpoint with shared secret, preflight support and quota-aware small chunks.
-- ✅ Digital proposal uploads extract text and candidate facts into a pending admin review queue; long text is stored in file storage.
+- ➖ Reading the text of an uploaded PDF brochure at upload time was removed on 2027-01-02: it cannot finish within the processing time a request gets on the free plan.
+- ✅ Every upload has a size limit, shown next to the picker and enforced in the page and on the server.
 - ❌ AI extraction job, supplemental proposal insights table and extra public tabs (Paket & Investasi, richer Proyeksi, Operasional, Dukungan Mitra, Produk/Layanan, Legal & Bukti).
 - ❌ Optional GitHub Actions cron for OCR worker and `OCR_WORKER_ENABLED` variable.
 - ❌ Admin-only manual deploy endpoint for urgent publishing.

@@ -234,6 +234,14 @@
     root.innerHTML = errorBox(SIGN_IN_CHANGED);
   }
 
+  // Largest file each picker takes, in MB; the server refuses the same sizes (functions/_upload-limits.js).
+  const UPLOAD_LIMIT_MB = { logo: 2, cover: 5, proposal: 10, certificate: 2, receipt: 3 };
+
+  function oversizeMessage(kind, file) {
+    const max = UPLOAD_LIMIT_MB[kind];
+    return file && file.size > max * 1024 * 1024 ? `File terlalu besar. Maksimal ${max} MB. Perkecil file atau pilih file lain.` : "";
+  }
+
   // The one test for an asynchronous profile answer: no later refresh, and still the sign-in that asked (F11).
   function isCurrentProfile(generation, asker) {
     dropSignedOutProfile();
@@ -355,6 +363,14 @@
     });
 
     root.addEventListener("change", function (event) {
+      if (event.target.matches('input[name="certificate_pdf"], input[name="signed_letter_pdf"]')) {
+        const tooLarge = oversizeMessage("certificate", event.target.files?.[0]);
+        const status = event.target.closest("form")?.querySelector("[data-proof-status]");
+        if (tooLarge) event.target.value = "";
+        if (status) status.textContent = tooLarge;
+        return;
+      }
+
       if (event.target.matches("[data-media-upload]")) {
         uploadListingMedia(event.target);
         return;
@@ -1677,6 +1693,13 @@
     const file = input.files?.[0];
     const listing = (state.data?.owned_franchises || []).find((item) => item.id === state.selectedFranchiseId);
     if (!file || !listing) return;
+    const tooLarge = oversizeMessage(assetType, file);
+    if (tooLarge) {
+      input.value = "";
+      state.uploadMessage = { type: "error", text: tooLarge };
+      render();
+      return;
+    }
     const key = `${listing.id}:${assetType}`;
     state.uploadBusyKey = key;
     state.uploadMessage = null;
@@ -1684,14 +1707,12 @@
 
     try {
       const headers = await Auth.getAuthHeaders();
-      const body = new FormData();
-      body.append("franchise_id", listing.id);
-      body.append("asset_type", assetType);
-      body.append("file", file);
-      const response = await fetch("/profile-upload", {
+      const query = new URLSearchParams({ franchise_id: listing.id, asset_type: assetType });
+      // The file is the whole body, so the server passes it to storage without unpacking it.
+      const response = await fetch("/profile-upload?" + query, {
         method: "POST",
-        headers,
-        body,
+        headers: { ...headers, "Content-Type": file.type },
+        body: file,
       });
       const payload = await readProfileJson(response, "File belum bisa diunggah.");
       if (!payload.success) throw new Error(payload.message || "File belum bisa diunggah.");
@@ -1701,9 +1722,7 @@
       }
       state.uploadMessage = {
         type: "success",
-        text: payload.status === "pending" ? (payload.message || "File menunggu pemeriksaan admin.") : assetType === "proposal" && asset.knowledge_status === "processing"
-          ? "Proposal berhasil diunggah. Informasinya sedang dibaca dan hasilnya akan masuk ke tinjauan data."
-          : "File berhasil diunggah.",
+        text: payload.status === "pending" ? (payload.message || "File menunggu pemeriksaan admin.") : "File berhasil diunggah.",
       };
     } catch (error) {
       state.uploadMessage = { type: "error", text: error.message || "File belum bisa diunggah." };
@@ -1820,6 +1839,11 @@
     const message = form.querySelector("[data-profile-message]");
     const formData = new FormData(form);
     const receipt = formData.get("receipt");
+    const tooLarge = receipt && receipt.name ? oversizeMessage("receipt", receipt) : "";
+    if (tooLarge) {
+      setMessage(message, tooLarge, "error");
+      return;
+    }
     const body = Object.fromEntries(formData.entries());
     delete body.receipt;
     setMessage(message, "Mengirim konfirmasi...", "");

@@ -225,6 +225,8 @@
     }
 
     async function uploadQrisImage(form, file) {
+      var QRIS_LIMIT_MB = 2; // The server refuses the same size (functions/_upload-limits.js).
+      if (file.size > QRIS_LIMIT_MB * 1024 * 1024) throw new Error("Ukuran gambar QRIS maksimal " + QRIS_LIMIT_MB + " MB.");
       if (!window.FranchiseAuth || typeof window.FranchiseAuth.getAuthHeaders !== "function") {
         throw new Error("Sesi admin belum siap untuk upload QRIS.");
       }

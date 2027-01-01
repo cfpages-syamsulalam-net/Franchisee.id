@@ -462,7 +462,7 @@ const tests: Record<string, () => Promise<void>> = {
         assert.ok(res.status >= 400 && res.status < 500, `${label}: ${res.status} ${JSON.stringify(res.json)}`);
         assert.deepEqual([baseFiles(w, proofId).length, outstanding(w), preparations(w, proofId).length], [0, before, 0], label);
       }
-      const huge = new Uint8Array(5 * 1024 * 1024 + 1);
+      const huge = new Uint8Array(2 * 1024 * 1024 + 1);
       huge.set(Buffer.from("%PDF-1.7"));
       const res = await w.workerUploadBase(proofId, lease.lease_token, huge, cert.ver.receipt_sha256, meta);
       assert.equal(res.status, 413, JSON.stringify(res.json));

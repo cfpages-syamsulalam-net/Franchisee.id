@@ -278,10 +278,10 @@
           <input id="bp-reg" name="claimed_registration_number" type="text" placeholder="IDM000123456" pattern="IDM[0-9]{6,12}" ${resumeProof ? "" : "required"} autocomplete="off" />
           <label for="bp-class">Kelas merek (Nice 1-45)</label>
           <input id="bp-class" name="claimed_class" type="text" placeholder="43" pattern="[0-9]{1,2}" ${resumeProof ? "" : "required"} autocomplete="off" />
-          <label for="bp-cert">Unggah sertifikat merek asli dari DJKI (maks. 5 MiB)</label>
+          <label for="bp-cert">Unggah sertifikat merek asli dari DJKI (maks. 2 MB)</label>
           <input id="bp-cert" name="certificate_pdf" type="file" accept="application/pdf,.pdf" ${formEnabled ? "" : "disabled"} />
           <p class="fr-profile-muted">Nama merek dibaca otomatis dari gambar pada sertifikat. Gambar merek dikirim ke Cloudflare dan Z.ai untuk dibaca.</p>
-          <label for="bp-letter">Unggah surat yang sudah ditandatangani (maks. 5 MiB)</label>
+          <label for="bp-letter">Unggah surat yang sudah ditandatangani (maks. 2 MB)</label>
           <input id="bp-letter" name="signed_letter_pdf" type="file" accept="application/pdf,.pdf" ${formEnabled ? "" : "disabled"} />
           <p class="fr-profile-muted">Yang tampil ke publik bila cocok: tanda “Nama penanda tangan sesuai dengan nama pemegang merek”, tanggal pemeriksaan, nomor merek dan kelas. Nama Anda, alamat pemegang merek dan berkas tidak ditampilkan. <a href="/peraturan-waralaba/#data-merek">Aturan data merek</a>.</p>
           <button type="submit" class="fr-profile-button" ${formEnabled && !waiting ? "" : "disabled"}>${awaitingProof ? "Unggah surat yang sudah ditandatangani" : (startedProof ? "Unggah ulang sertifikat DJKI" : "Mulai pemeriksaan nama")}</button>

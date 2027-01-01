@@ -28,6 +28,11 @@ A plan for a new feature says what it costs against this table. If it cannot fit
 - Before shipping, count the rows a new query reads and writes per call, and what many repeated calls would cost.
 - Every address in `functions/` has a limit in `functions/_request-limits.js`, goes through the sign-in check, or is exempt with a reason in `scripts/check-request-limits.mjs`. The build fails otherwise. Never raise or remove a limit to get something working without the owner's yes.
 
+**Nothing that can be foreseen to fail ships** (owner, 2027-01-02). A known way to cause an error is prevented before release, not noted for later.
+
+- Every upload has a size limit in `functions/_upload-limits.js`, set from what such a file normally weighs, refused by the server before the file is read and by the page before it is sent, with the limit shown next to the picker. `scripts/check-upload-limits.mjs` runs in the build and fails otherwise.
+- A request gets 10 ms of processing time. Never work through a file's bytes in JavaScript: pass a body or response straight on, read it with one native call, or search it with native methods. Measure on a temporary program with generated files before raising a size, and delete the program afterwards.
+
 ## Persistent Rules
 - **Immediate Live Deployment Upon Fix**: Always commit and push code immediately upon completing and validating a fix/repair without delay so that users directly experience and test the fix on the live site. Never hold back validated bug fixes or wait for subsequent batch prompts to deploy. This stays inside the Free Plan Hard Limits above: one push per finished fix, and no extra builds for documents.
 - Every file create/update/delete in this repository must be recorded in `CHANGELOG.md` in the same work session.

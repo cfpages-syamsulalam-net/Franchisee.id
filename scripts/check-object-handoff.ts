@@ -1563,12 +1563,10 @@ async function ocrRunner() {
     if (writesModule.writeLimits) writesModule.writeLimits.budgetMs = 250;
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
-    const form = new FormData();
-    form.set("franchise_id", "a");
-    form.set("asset_type", "logo");
-    form.set("file", new File([PNG], "r.png", { type: "image/png" }));
     const running = upload.onRequestPost({
-      request: new Request("https://local.invalid/profile-upload", { method: "POST", body: form }),
+      request: new Request("https://local.invalid/profile-upload?franchise_id=a&asset_type=logo", {
+        method: "POST", headers: { "Content-Type": "image/png", "Content-Length": String(PNG.length) }, body: new Uint8Array(PNG),
+      }),
       env: {
         franchise_db: world.D,
         FRANCHISE_ASSETS_PUBLIC_BASE_URL: "https://static.invalid",

@@ -187,7 +187,7 @@
               <textarea name="notes" rows="3" placeholder="Tambahkan catatan bila perlu"></textarea>
             </label>
             <label class="fr-profile-field is-wide">
-              <span>Bukti transfer</span>
+              <span>Bukti transfer (JPG, PNG, WebP, atau PDF, maks. 3 MB)</span>
               <input name="receipt" type="file" accept="image/jpeg,image/png,image/webp,application/pdf">
             </label>
           </div>
