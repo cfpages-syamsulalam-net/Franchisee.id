@@ -2,6 +2,7 @@ import { PUBLIC_LISTING_PREDICATE, isValidListingSlug } from "../src/lib/public-
 import { sanitizeBody } from "./_sanitize.js";
 import { JsonBoundaryError, parseStrictJsonObject } from "./_strict-json.js";
 import { logOperationEvent } from "./_telemetry.js";
+import { limitRequest } from "./_request-limits.js";
 
 const SITE_ID = "site_franchisee_id";
 const MAX_BODY_BYTES = 8 * 1024;
@@ -25,6 +26,8 @@ export async function onRequestDelete() {
 }
 
 export async function onRequestPost({ request, env }) {
+  const limited = await limitRequest(request, env, "listing-report");
+  if (limited) return limited;
   try {
     if (!env || !env.franchise_db) {
       return jsonResponse({ success: false, error: "D1_BINDING_MISSING", message: "Layanan laporan belum siap. Silakan coba lagi nanti." }, 503);

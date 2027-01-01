@@ -4,7 +4,8 @@
     "https://cdn.jsdelivr.net/npm/@clerk/clerk-js@6.17.0/dist/clerk.browser.js",
     "https://unpkg.com/@clerk/clerk-js@6.17.0/dist/clerk.browser.js",
   ];
-  // Comes from the Cloudflare Pages variable of the same name (served by /auth-config).
+  // Filled in at build time from the Cloudflare Pages variable of the same name
+  // (scripts/copy-legacy-static.mjs). When it is empty the page asks /auth-config.
   const PUBLIC_CLERK_PUBLISHABLE_KEY = "";
   const PENDING_ROLE_KEY = "franchise_auth_pending_role";
   const PENDING_NEXT_KEY = "franchise_auth_pending_next";
@@ -77,7 +78,9 @@
 
       clerkPromise = (async function () {
         recordDebug("init:start", { href: sanitizedLocation() });
-        const config = await fetchAuthConfig();
+        const config = PUBLIC_CLERK_PUBLISHABLE_KEY
+          ? { publishableKey: PUBLIC_CLERK_PUBLISHABLE_KEY, configured: true, source: "build" }
+          : await fetchAuthConfig();
         const publishableKey = normalizePublishableKey(config.publishableKey) || PUBLIC_CLERK_PUBLISHABLE_KEY;
         recordDebug("config:resolved", {
           configured: Boolean(config.configured),

@@ -3,8 +3,11 @@ import { GetFranchisesQuerySchema } from "./_shared-schemas.js";
 import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-listing.js";
 import { listingDescriptionForDisplay, renderDisclosureJson } from "../src/lib/listing-disclosure.js";
 import { effectiveBrandProofJoinSql, effectiveBrandProofSelectColsSql } from "../src/lib/listing-projection-sql.mjs";
+import { limitRequest } from "./_request-limits.js";
 
 export async function onRequestGet({ request, env }) {
+  const limited = await limitRequest(request, env, "get-franchises");
+  if (limited) return limited;
   try {
     const { searchParams } = new URL(request.url);
     const parsedQuery = GetFranchisesQuerySchema.safeParse({

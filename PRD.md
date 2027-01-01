@@ -14,6 +14,14 @@ Current product goal: transform the static franchise directory into an authentic
 
 ✅ Every feature must fit inside what is left of the free plans, so the site is never switched off for overuse. The limits are in `AGENTS.md`, "Free Plan Hard Limits".
 
+Owner rule, 2027-01-01: use as little as possible, keep a wide margin below every limit, and limit requests so others cannot harm the site.
+
+| Status | Item |
+|---|---|
+| 🟡 | A signed-out page view asks the server for nothing |
+| 🟡 | Every server address has a request limit, checked in the build |
+| 🟡 | A daily check warns when a free limit passes half |
+
 ## Publishing, labels and brand proof (owner rules, 2026-12-26)
 
 Standing product rules. Every future change keeps them. Reasoning and sources:

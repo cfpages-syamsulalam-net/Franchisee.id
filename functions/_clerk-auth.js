@@ -1,5 +1,6 @@
 import { createClerkClient, verifyToken } from "@clerk/backend";
 import { logOperationEvent } from "./_telemetry.js";
+import { accountCapReached } from "./_request-limits.js";
 
 const SITE_ID = "site_franchisee_id";
 const SELF_ASSIGNABLE_ROLES = new Set(["franchisee", "franchisor"]);
@@ -645,6 +646,9 @@ async function authenticateClerkSession(request, env) {
 
     if (!payload?.sub) {
       throw new AuthError("Sesi login tidak valid.", 401, "INVALID_SESSION");
+    }
+    if (await accountCapReached(request, env, payload.sub)) {
+      throw new AuthError("Batas harian akun ini sudah tercapai. Coba lagi besok.", 429, "REQUEST_LIMIT");
     }
 
     return {

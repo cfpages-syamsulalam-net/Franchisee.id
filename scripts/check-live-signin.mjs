@@ -21,6 +21,9 @@ export async function checkSignin(fetchImpl = fetch, site = SITE) {
     const text = response.ok ? await response.text() : "";
     if (!response.ok) problems.push(`${page} answers ${response.status}`);
     if (/placeholder_review|\b(pk|sk)_placeholder|data-[a-z-]*token="removed"/i.test(text)) problems.push(`${page} holds a dummy value`);
+    // A key built into the script is used without asking, so it must be the one the site serves.
+    const built = page.endsWith(".js") ? text.match(/const PUBLIC_CLERK_PUBLISHABLE_KEY = "([^"]+)";/)?.[1] : "";
+    if (built && built !== key) problems.push(`${page} has a different sign-in setting from /auth-config`);
   }
   const script = await get(`${site}/clerk/clerk.browser.js`);
   if (!script.ok) problems.push(`the sign-in script answers ${script.status}`);

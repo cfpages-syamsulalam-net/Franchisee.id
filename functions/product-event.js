@@ -1,6 +1,9 @@
 import { recordProductEvent, ProductEventSchema } from "./_analytics.js";
+import { limitRequest } from "./_request-limits.js";
 
 export async function onRequestPost({ request, env }) {
+  const limited = await limitRequest(request, env, "product-event");
+  if (limited) return limited;
   try {
     if (!env.franchise_db) {
       return jsonResponse({ success: false, message: "Aktivitas belum bisa dicatat." }, { status: 503 });

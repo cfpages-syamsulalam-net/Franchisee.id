@@ -1,3 +1,10 @@
+## 2027-01-01 — Less work per visit, and limits on the server addresses
+
+- A page view no longer asks the server for the sign-in setting: the public key is written into the sign-in script at build time, and `/auth-config` is only asked when that is empty.
+- Server addresses open to anyone, and signed-in actions, have request limits (`functions/_request-limits.js`, table `request_limits`, migration `0066`). A refused call gets a short "try again" message.
+- The promo answer is kept on Cloudflare's side for 15 minutes; an index speeds up the location lookup in the page build.
+- `scripts/check-request-limits.mjs` fails the build for a server address without a limit; `pnpm run limits:check` also tests the limiter. A daily workflow (`free-tier-usage.yaml`) fails when any daily free limit passes half.
+
 ## 2026-12-30 — Phone views per page, one sanitizer for every form, terms in a window
 
 - Every form field is now cleaned and checked by one set of rules (`js/form-rules.js`), in the browser (`js/form-sanitizer.js`) and again on the server (`functions/_sanitize.js`). `/profil` offers the same dropdowns, city list and money and phone formats as `/daftar/`. Money grouping on `/daftar/`, lost in an earlier rebuild, is back.

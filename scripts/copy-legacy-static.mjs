@@ -130,11 +130,13 @@ if (existsSync(CLERK_JS_SOURCE_DIR)) {
 }
 
 framePages();
+bakeSignInKey();
 
 console.log("Legacy static copy:");
 console.log(`- directories_scanned=${stats.directories}`);
 console.log(`- files_copied=${stats.filesCopied}`);
 console.log(`- files_skipped=${stats.filesSkipped}`);
+console.log(`- sign_in_key=${stats.signInKey ? "built in" : "asked at run time"}`);
 console.log(`- clerk_assets=${existsSync(CLERK_JS_TARGET_DIR) ? "copied" : "missing"}`);
 console.log("- skipped_routes=peluang-usaha,category,kategori,rekomendasi,populer,abjad,direktori-franchise,category-aliases");
 
@@ -143,6 +145,18 @@ function preparePage(html) {
 }
 
 // Pages written on their own get the same top bar and footer as the rest of the site.
+// Only a publishable key is ever written: it is the public half that every visitor's browser receives.
+function bakeSignInKey() {
+  const key = (process.env.PUBLIC_CLERK_PUBLISHABLE_KEY || "").trim();
+  if (!/^pk_(live|test)_[A-Za-z0-9+/=_$-]+$/.test(key)) return;
+  const path = join(DIST_DIR, "js", "auth-clerk-core.js");
+  const source = readFileSync(path, "utf8");
+  const empty = 'const PUBLIC_CLERK_PUBLISHABLE_KEY = "";';
+  if (!source.includes(empty)) throw new Error("The sign-in script has no place for the public key.");
+  writeFileSync(path, source.replace(empty, () => `const PUBLIC_CLERK_PUBLISHABLE_KEY = ${JSON.stringify(key)};`));
+  stats.signInKey = true;
+}
+
 function framePages() {
   const template = readFileSync(join(ROOT_DIR, "templates", "peluang-usaha-tpl.html"), "utf8");
   const frame = preparePage(template);

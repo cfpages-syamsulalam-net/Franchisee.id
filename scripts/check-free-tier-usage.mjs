@@ -1,0 +1,65 @@
+// Fails when yesterday or today passed half of a daily free limit, so the owner hears about it
+// early. Prints pass or fail only: the run log of a public repository is public.
+const LIMITS = { "server requests": 100000, "database rows read": 5000000, "database rows written": 100000 };
+const WARN_AT = 0.5;
+
+const token = process.env.CLOUDFLARE_API_TOKEN;
+const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+
+const QUERY = `query($account: string!, $since: Date!) {
+  viewer { accounts(filter: { accountTag: $account }) {
+    pages: pagesFunctionsInvocationsAdaptiveGroups(limit: 1000, filter: { date_geq: $since }) { sum { requests } dimensions { date } }
+    workers: workersInvocationsAdaptive(limit: 1000, filter: { date_geq: $since }) { sum { requests } dimensions { date } }
+    d1: d1AnalyticsAdaptiveGroups(limit: 1000, filter: { date_geq: $since }) { sum { rowsRead rowsWritten } dimensions { date } }
+  } }
+}`;
+
+export function highestDay(rows, field) {
+  const days = new Map();
+  for (const row of rows) days.set(row.dimensions.date, (days.get(row.dimensions.date) || 0) + Number(row.sum[field] || 0));
+  return Math.max(0, ...days.values());
+}
+
+export function overHalf(usage) {
+  return Object.keys(LIMITS).filter((name) => (usage[name] || 0) >= LIMITS[name] * WARN_AT);
+}
+
+async function main() {
+  if (!token || !account) throw new Error("The Cloudflare account and token are not set.");
+  const since = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const response = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ query: QUERY, variables: { account, since } }),
+  });
+  const body = await response.json().catch(() => null);
+  const data = body?.data?.viewer?.accounts?.[0];
+  if (!response.ok || body?.errors?.length || !data) throw new Error("Usage could not be read with this token.");
+
+  const over = overHalf({
+    "server requests": highestDay([...data.pages, ...data.workers], "requests"),
+    "database rows read": highestDay(data.d1, "rowsRead"),
+    "database rows written": highestDay(data.d1, "rowsWritten"),
+  });
+  for (const name of Object.keys(LIMITS)) console.log(`${over.includes(name) ? "FAIL" : "PASS"} ${name}`);
+  if (over.length) process.exit(1);
+}
+
+if (process.argv.includes("--self-test")) {
+  const rows = [
+    { dimensions: { date: "a" }, sum: { requests: 30000 } },
+    { dimensions: { date: "a" }, sum: { requests: 25000 } },
+    { dimensions: { date: "b" }, sum: { requests: 10 } },
+  ];
+  const result = overHalf({ "server requests": highestDay(rows, "requests"), "database rows read": 1 });
+  if (result.join() !== "server requests") {
+    console.error("FAIL self-test");
+    process.exit(1);
+  }
+  console.log("PASS self-test");
+} else {
+  main().catch((error) => {
+    console.error(`FAIL ${error.message}`);
+    process.exit(1);
+  });
+}

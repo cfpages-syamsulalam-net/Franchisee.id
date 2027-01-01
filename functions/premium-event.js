@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { recordPremiumEvent } from "./_premium-ops.js";
+import { limitRequest } from "./_request-limits.js";
 
 const PublicPremiumEventSchema = z.object({
   event_type: z.enum(["premium_page_view", "premium_cta_click", "promo_ribbon_view", "promo_ribbon_click"]),
@@ -9,6 +10,8 @@ const PublicPremiumEventSchema = z.object({
 });
 
 export async function onRequestPost({ request, env }) {
+  const limited = await limitRequest(request, env, "premium-event");
+  if (limited) return limited;
   try {
     if (!env.franchise_db) throw new Error("Event belum bisa dicatat.");
     const parsed = PublicPremiumEventSchema.safeParse(await request.json());

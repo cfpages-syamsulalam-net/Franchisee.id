@@ -21,6 +21,13 @@ Franchisee.id runs on free plans. Going over a limit can stop publishing or take
 
 A plan for a new feature says what it costs against this table. If it cannot fit, it does not ship until the owner decides.
 
+**Use as little as possible, and limit every server address** (owner, 2027-01-01):
+
+- Keep normal use under 20% of each daily limit, so there is a wide margin before any ceiling.
+- Answer from files made at build time when you can. A page view by a signed-out visitor should ask the server for nothing.
+- Before shipping, count the rows a new query reads and writes per call, and what many repeated calls would cost.
+- Every address in `functions/` has a limit in `functions/_request-limits.js`, goes through the sign-in check, or is exempt with a reason in `scripts/check-request-limits.mjs`. The build fails otherwise. Never raise or remove a limit to get something working without the owner's yes.
+
 ## Persistent Rules
 - **Immediate Live Deployment Upon Fix**: Always commit and push code immediately upon completing and validating a fix/repair without delay so that users directly experience and test the fix on the live site. Never hold back validated bug fixes or wait for subsequent batch prompts to deploy. This stays inside the Free Plan Hard Limits above: one push per finished fix, and no extra builds for documents.
 - Every file create/update/delete in this repository must be recorded in `CHANGELOG.md` in the same work session.
