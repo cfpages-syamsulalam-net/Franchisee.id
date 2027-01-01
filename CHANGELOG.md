@@ -3,6 +3,7 @@
 - A franchisor can now send the trademark certificate and the signed letter; a scheduled job decides, and the only public result is that the signer's name matches the mark holder's name.
 - The checker job names itself (the site's edge refused the library's default name) and runs on the server image that lets it cut the document reader off from the network.
 - The daily usage check keeps uploads open only while every free limit is under half.
+- An account with no brand page is told to create one first, with a link, instead of being asked for a certificate.
 - Not yet seen: a complete run with an applicant's own certificate, and the processor time of the largest upload.
 
 ## 2027-01-02 — Brand proof checking released, switched off

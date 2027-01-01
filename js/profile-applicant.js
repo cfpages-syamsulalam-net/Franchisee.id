@@ -265,7 +265,9 @@
         <div class="fr-profile-notice" data-proof-instructions>
           <i class="fas fa-circle-info" aria-hidden="true"></i>
           <div>
-            ${formEnabled
+            ${formEnabled && !owned.length
+              ? `<p>Buat halaman brand Anda dulu, lalu kembali ke sini untuk mencocokkan nama. <a href="/daftar/?role=franchisor&amp;continue=1">Buat halaman brand</a></p>`
+              : formEnabled
               ? `<p>Unggah sertifikat merek asli dari DJKI. Berkas disimpan sementara secara privat, paling lama 24 jam.</p>`
               : `<p>Pemeriksaan nama pemegang merek belum dibuka. Penawaran Anda tetap tayang tanpa pemeriksaan ini. Jangan kirim sertifikat lewat kolom foto atau brosur. Untuk bantuan, hubungi email@franchisee.id.</p>`}
           </div>

@@ -169,6 +169,10 @@ const tests: Record<string, () => Promise<void>> = {
     assert.ok(section.includes(">Apa arti kecocokan nama?</h2>"));
     assert.ok(!paragraphs.some((paragraph) => paragraph.includes("belum dibuka")), "the check is open");
   },
+  async "135b"() {
+    const section = proofSection(await profile("?tab=listing", { brand_proof_auto_enabled: true, owned_franchises: [] }));
+    assert.ok(section.includes("Buat halaman brand Anda dulu"), "with no brand page it says what comes first");
+  },
   async "136"() {
     const html = await profile("?tab=listing", { brand_proof_auto_enabled: false });
     const section = proofSection(html);
