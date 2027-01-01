@@ -6,6 +6,7 @@
 - A new file in `functions/` needs an entry there, the sign-in check, or an exemption with a reason in `scripts/check-request-limits.mjs` (runs in the build).
 - `scripts/copy-legacy-static.mjs` writes `PUBLIC_CLERK_PUBLISHABLE_KEY` into `dist/js/auth-clerk-core.js`; `/auth-config` is the fallback.
 - `scripts/check-free-tier-usage.mjs` with `.github/workflows/free-tier-usage.yaml`: daily pass or fail at half of each daily limit.
+- `scripts/d1-static-publish-poller.mjs`, publication check: a served placeholder of a removed listing is compared after `withoutInjectedAnalytics` takes out Cloudflare's visit counter (nothing else), and a request with no answer is tried up to four times.
 
 ## 2026-09-26 directory and brand URL contract
 

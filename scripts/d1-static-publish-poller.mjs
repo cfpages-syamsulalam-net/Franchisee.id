@@ -789,21 +789,35 @@ function verificationTimeoutMs(env) {
   return value;
 }
 
+// A page now and then takes far longer than usual to answer. One such page must not leave a finished
+// publication unconfirmed, so a request that gets no answer is tried again. Any answer is final.
+const FETCH_TRIES = 4;
+
 async function fetchBounded(env, fetchImpl, url, deadlineMs, label) {
-  const remaining = deadlineMs - Date.now();
-  if (remaining <= 0) throw new PollerError('public verification deadline exceeded');
-  const timeoutMs = Math.max(1, Math.min(requestTimeoutMs(env), remaining));
-  try {
-    return await fetchImpl(url, {
-      method: 'GET',
-      redirect: 'manual',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: { accept: '*/*' },
-    });
-  } catch {
-    throw new PollerError(label + ' could not be fetched');
+  for (let tried = 1; ; tried += 1) {
+    const remaining = deadlineMs - Date.now();
+    if (remaining <= 0) throw new PollerError('public verification deadline exceeded');
+    const timeoutMs = Math.max(1, Math.min(requestTimeoutMs(env), remaining));
+    try {
+      return await fetchImpl(url, {
+        method: 'GET',
+        redirect: 'manual',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { accept: '*/*' },
+      });
+    } catch {
+      if (tried >= FETCH_TRIES) throw new PollerError(label + ' could not be fetched');
+    }
   }
+}
+
+// Cloudflare adds its visit counter to every HTML page it serves. Only that exact block is set aside
+// before a placeholder page is compared with the one the build wrote.
+const INJECTED_ANALYTICS = /<!-- Cloudflare Pages Analytics --><script defer src='https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js' data-cf-beacon='\{"token": "[0-9a-f]+"\}'><\/script><!-- Cloudflare Pages Analytics -->/;
+
+export function withoutInjectedAnalytics(bytes) {
+  return Buffer.from(bytes.toString('utf8').replace(INJECTED_ANALYTICS, ''), 'utf8');
 }
 
 async function fetchProductionReceipt(env, cfg, attempt, expected, fetchImpl) {
@@ -885,7 +899,7 @@ async function fetchProductionReceipt(env, cfg, attempt, expected, fetchImpl) {
       if (error instanceof PollerError) throw error;
       throw new PollerError('removed listing stub could not be read');
     }
-    if (!stubBytes.equals(REMOVED_LISTING_STUB_BYTES)) throw new PollerError(`removed listing stub is invalid at ${route}`);
+    if (!withoutInjectedAnalytics(stubBytes).equals(REMOVED_LISTING_STUB_BYTES)) throw new PollerError(`removed listing stub is invalid at ${route}`);
   }
   for (const route of normalized.removedRoutes) {
     if (Date.now() > deadlineMs) throw new PollerError('public verification deadline exceeded');

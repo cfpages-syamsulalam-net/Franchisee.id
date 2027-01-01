@@ -1,5 +1,6 @@
 ## 2027-01-01 — Less work per visit, and limits on the server addresses
 
+- Fixed: automatic publishing had been unable to confirm a finished publication since 31 December. The placeholder of a hidden listing was compared exactly, including the visit counter Cloudflare adds while serving, and one slow page was enough to fail the check. The counter is now set aside and an unanswered request is tried again.
 - A page view no longer asks the server for the sign-in setting: the public key is written into the sign-in script at build time, and `/auth-config` is only asked when that is empty.
 - Server addresses open to anyone, and signed-in actions, have request limits (`functions/_request-limits.js`, table `request_limits`, migration `0066`). A refused call gets a short "try again" message.
 - The promo answer is kept on Cloudflare's side for 15 minutes; an index speeds up the location lookup in the page build.

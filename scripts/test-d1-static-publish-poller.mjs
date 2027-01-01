@@ -1131,9 +1131,26 @@ await test('prepare-receipt requires an exact noindex stub for each previously p
     await assert.rejects(() => finalizeAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:04.000Z' }), /removed listing stub is invalid/);
     made.state.files['peluang-usaha/gone-brand.html'] = `${renderRemovedListingPage()}\n<p>Extra listing text</p><script>alert(1)</script>`;
     await assert.rejects(() => finalizeAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:04.500Z' }), /removed listing stub is invalid/);
-    made.state.files['peluang-usaha/gone-brand.html'] = renderRemovedListingPage();
-    const finalized = await finalizeAttempt(directConfig, made.fetch, { now: '2026-01-02T10:00:05.000Z' });
+    // The placeholder as Cloudflare serves it, with its visit counter added.
+    const counter = `<!-- Cloudflare Pages Analytics --><script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "0123abc"}'></script><!-- Cloudflare Pages Analytics -->`;
+    made.state.files['peluang-usaha/gone-brand.html'] = renderRemovedListingPage().replace('</body>', `${counter}</body>`);
+    const isStub = (url) => String(url).endsWith('/peluang-usaha/gone-brand');
+    const silent = async (url, init) => {
+      if (isStub(url)) throw new TypeError('no answer');
+      return made.fetch(url, init);
+    };
+    await assert.rejects(() => finalizeAttempt(directConfig, silent, { now: '2026-01-02T10:00:04.800Z' }), /could not be fetched/);
+    let dropped = 0;
+    const slowOnce = async (url, init) => {
+      if (isStub(url) && dropped === 0) {
+        dropped += 1;
+        throw new TypeError('no answer');
+      }
+      return made.fetch(url, init);
+    };
+    const finalized = await finalizeAttempt(directConfig, slowOnce, { now: '2026-01-02T10:00:05.000Z' });
     assert.equal(finalized.verified, true);
+    assert.equal(dropped, 1);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
