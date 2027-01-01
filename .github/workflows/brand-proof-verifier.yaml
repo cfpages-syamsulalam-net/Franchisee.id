@@ -17,7 +17,9 @@ jobs:
   verify-and-maintain:
     # Off until brand proof checking is opened: set the repository variable BRAND_PROOF_ENABLED to 1.
     if: vars.BRAND_PROOF_ENABLED == '1' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
-    runs-on: ubuntu-24.04
+    # 22.04 lets the job open its own network-less namespace (unshare); 24.04 blocks that by default, and the job then
+    # refuses to open any document. Revisit before GitHub retires this image.
+    runs-on: ubuntu-22.04
     timeout-minutes: 5
     env:
       SITE_URL: ${{ vars.FRANCHISEE_SITE_URL || 'https://franchisee.id' }}
