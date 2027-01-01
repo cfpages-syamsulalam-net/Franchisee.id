@@ -46,7 +46,7 @@ browse.
 
 A mark cancelled or transferred after its certificate was issued can keep its name-match line until someone reports it.
 
-**Name match (part 5, built 2026-12-30, switched off).** In place of an ownership check, a listing can earn one narrow
+**Name match (part 5, built 2026-12-30, open since 2027-01-02).** In place of an ownership check, a listing can earn one narrow
 line: the signer's certified name matches the individual holder on the trademark certificate. Ownership keeps reading
 "not verified", the label "partly verified" is gone, visitors see no holder name, and there is no takedown by proof.
 
@@ -63,8 +63,8 @@ authenticates, stores privately, queues, serves the private base letter, commits
 
 | Status | Job | Tool | Licence |
 |---|---|---|---|
-| 🟡 | Check the DJKI certificate and the VIDA-signed letter, produce the one-page letter (scheduled, isolated runner). Passes synthetic documents only | [pyHanko](https://github.com/MatthiasValvekens/pyHanko) 0.38.2 | MIT |
-| ❌ | Name match switch | Off. Needs a private run with a real certificate and a real VIDA letter, and a CPU measurement (CODEBASE.md, part 5). There is no takedown switch any more | — |
+| 🟡 | Check the DJKI certificate and the VIDA-signed letter, produce the one-page letter (scheduled, isolated runner). Passes synthetic documents and one real VIDA letter | [pyHanko](https://github.com/MatthiasValvekens/pyHanko) 0.38.2 | MIT |
+| 🟡 | Name match switch | On. A real VIDA letter passed; no applicant's own certificate has gone through yet, and CPU time is unmeasured (CODEBASE.md, part 5) | — |
 
 Full signing platforms (DocuSeal, Documenso, LibreSign, OpenSign) were not chosen: they need their own server and do not
 confirm the signer's identity.

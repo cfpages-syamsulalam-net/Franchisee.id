@@ -1,3 +1,10 @@
+## 2027-01-02 — Brand proof checking opened
+
+- A franchisor can now send the trademark certificate and the signed letter; a scheduled job decides, and the only public result is that the signer's name matches the mark holder's name.
+- The checker job names itself (the site's edge refused the library's default name) and runs on the server image that lets it cut the document reader off from the network.
+- The daily usage check keeps uploads open only while every free limit is under half.
+- Not yet seen: a complete run with an applicant's own certificate, and the processor time of the largest upload.
+
 ## 2027-01-02 — Brand proof checking released, switched off
 
 - The rebuilt holder name match (database migrations `0064` and `0065`, private storage for the certificate and signed letter, the scheduled checker) is in place. It is not offered to anyone until it passes a real signed letter.

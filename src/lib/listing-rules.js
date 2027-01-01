@@ -29,7 +29,6 @@ export const RULES_COPY = {
     "Pemeriksaan ini hanya tersedia untuk merek atas nama satu orang. Merek atas nama perusahaan atau badan lain belum dapat diperiksa.",
     "Kepemilikan merek dapat berubah setelah sertifikat diterbitkan. Anda dapat memeriksa nomor merek di daftar resmi DJKI.",
     "Kami tidak menampilkan surat, sertifikat, atau alamat pemegang merek.",
-    "Pemeriksaan ini belum dibuka.",
   ],
   lapor:
     "Pilih “Laporkan penawaran ini” pada halaman usaha, pilih alasan, lalu jelaskan masalahnya. Tim kami memeriksa laporan dan dapat menyembunyikan penawaran.",

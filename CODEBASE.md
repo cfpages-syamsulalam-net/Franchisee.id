@@ -960,7 +960,7 @@ scripts/check-profile-boundaries.ts exercises profile GET read model keys with a
 
 This replaces the part 2b linkage. There is no ownership or licence result, no operator attestation, no objection
 (takedown) flow and no manual inspection. Where the older brand proof sections below or above disagree, this one holds;
-their upload, lease, quota, capacity, budget and cleanup rules still apply. **Switched off.**
+their upload, lease, quota, capacity, budget and cleanup rules still apply. **Open since 2027-01-02.**
 
 **What it does.** The applicant uploads the DJKI certificate, gets a one-page letter (`bp-letter-2.0` or `3.0`),
 signs it with a personal VIDA account and uploads it. The scheduled job accepts it only when the signature is a genuine
@@ -1013,23 +1013,24 @@ refresh window left; active account, franchisor role and identity; no account bl
 summaries: 30 days after the revision closes. `name_match_registration` is kept only while the grant stands. Account
 erasure clears all the new columns. No signer or holder name appears in public JSON or pages.
 
-**Before it can be opened** (owner work, none of it in code):
-1. A private run with a real DJKI certificate and a real VIDA letter. It supplies `APPROVED_STAMP_FONT_SHA256` and
-   `QUALIFIED_HOLDER_CATEGORY_LABEL` in `brand_proof_policy.py`, both empty now: every letter stops as "verifier not
-   configured" and every v1 certificate holder is of unknown category (v2 asks for no category). It also confirms the
-   holder heading wording.
-2. Measure the largest upload and decision against the 10 ms Function limit.
-3. Then: `brand_proof_policies.enabled = 1` for the policy; in `brand_proof_control` set `active_policy_version`,
-   raise `activation_version`, `auto_enabled = 1` and `capacity_confirmed_until`; set the Actions variable
-   `BRAND_PROOF_ENABLED=1` and the Pages variable `BRAND_PROOF_AUTO_ENABLED=1`; keep `BRAND_PROOF_ALLOW_TEST_PINS`
-   unset; remove "Pemeriksaan ini belum dibuka." from the rules page and `src/lib/listing-rules.js`.
+**Open since 2027-01-02.** A real VIDA letter, signed on a fresh site letter, passed the released code offline.
+The switches: `brand_proof_policies.enabled` and `brand_proof_control` (`active_policy_version`
+`bp-vida-personal-name-v2`, `activation_version`, `auto_enabled`, `capacity_confirmed_until`), the Actions variable
+`BRAND_PROOF_ENABLED` and the Pages variables in `wrangler.toml`. The readers use the Actions secrets
+`BRAND_OCR_CF_TOKEN`, `BRAND_OCR_ZAI_KEY` and variable `BRAND_OCR_CF_ACCOUNT_ID`.
+`scripts/check-free-tier-usage.mjs` (daily) moves `capacity_confirmed_until` seven days ahead when no limit is over
+half; otherwise new uploads close by themselves when the date passes.
+The job runs on `ubuntu-22.04`: 24.04 blocks the network-less namespace it must open.
+**Still unproven:** a complete run with an applicant's own certificate, and the 10 ms Function limit on the largest
+upload (read the CPU figures after the first real uploads). `APPROVED_STAMP_FONT_SHA256` is set;
+`QUALIFIED_HOLDER_CATEGORY_LABEL` stays empty (only the v1 policy needs it). Keep `BRAND_PROOF_ALLOW_TEST_PINS` unset.
 
 **Tests (from `app/`, offline, needs `.venv-proof`).** `pnpm exec tsx scripts/check-brand-proof-letter.ts` (documents),
 `check-brand-proof-server.ts` (decisions), `check-brand-proof-public.ts` (label and screens). The documents are
-synthetic (`scripts/brand-proof-vida-fixtures.py`); no real letter has passed.
+synthetic (`scripts/brand-proof-vida-fixtures.py`); the real letter is private and never in the repository.
 
-**Undo.** Revert the code only; the columns stay empty and harmless. To stop a running check: `auto_enabled = 0` and
-unset the two variables.
+**Undo.** First set `auto_enabled = 0` and `BRAND_PROOF_AUTO_ENABLED = "0"` (no new uploads), then suspend the policy
+if labels must come down; keep the job enabled until private files are gone. Reverting code comes last.
 
 ### Part 2b brand ownership proof — redesigned pyHanko scheduled verifier (rounds 3–4, 2026-12-27)
 - **Architecture:** Single protected scheduled `pyHanko 0.38.2` verifier (`.github/scripts/brand_proof_verifier.py` + `.github/workflows/brand-proof-verifier.yaml`) with slim Cloudflare Pages Functions edge handlers (`functions/trademark-proof.js`, `functions/_brand-proof-core.js`). The 4 handwritten JS verifier/probe modules remain deleted. Default state stays **disabled** (`brand_proof_control.auto_enabled = 0`, `hides_enabled = 0`, `BRAND_PROOF_AUTO_ENABLED` unset) until **O1–O4** are completed.

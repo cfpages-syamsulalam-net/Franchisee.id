@@ -167,7 +167,7 @@ const tests: Record<string, () => Promise<void>> = {
     const section = page.slice(page.indexOf('id="data-merek"'), page.indexOf('id="lapor"'));
     assert.deepEqual([...section.matchAll(/<p>([^<]*)<\/p>/g)].map((m) => m[1]), paragraphs, "page and shared copy, paragraph by paragraph");
     assert.ok(section.includes(">Apa arti kecocokan nama?</h2>"));
-    assert.equal(paragraphs.at(-1), "Pemeriksaan ini belum dibuka.");
+    assert.ok(!paragraphs.some((paragraph) => paragraph.includes("belum dibuka")), "the check is open");
   },
   async "136"() {
     const html = await profile("?tab=listing", { brand_proof_auto_enabled: false });

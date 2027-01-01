@@ -25,7 +25,8 @@ bucket_name = "franchise-assets-private"
 binding = "BRAND_PROOF_PRIVATE_BUCKET"
 bucket_name = "franchise-brand-proof-private"
 
-# The one scheduled job the brand proof route trusts. Public values, not secrets.
+# The one scheduled job the brand proof route trusts, and the applicant switch. Public values, not secrets.
 [vars]
+BRAND_PROOF_AUTO_ENABLED = "1"
 BRAND_PROOF_OIDC_REPOSITORY = "cfpages-syamsulalam-net/Franchisee.id"
 BRAND_PROOF_OIDC_WORKFLOW_REF = "cfpages-syamsulalam-net/Franchisee.id/.github/workflows/brand-proof-verifier.yaml@refs/heads/main"
