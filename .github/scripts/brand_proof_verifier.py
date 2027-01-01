@@ -84,6 +84,8 @@ PARSER_SHUTDOWN_SECONDS = 5
 # Taken out of a call's own time to stop and reap the process that carries it.
 TRANSPORT_SHUTDOWN_SECONDS = 1.0
 TRANSPORT_HEAD_BYTES = 4096
+# The site's edge refuses the HTTP library's default client name (error 1010), so every call says what it is.
+WORKER_USER_AGENT = "franchisee-brand-proof-verifier/1.0"
 TRANSPORT_SCRIPT = os.path.join(_SCRIPT_DIR, "brand_proof_transport.py")
 # What a transport process may inherit: enough to start Python and reach the site, never a token or key.
 TRANSPORT_ENV = ("PATH", "SYSTEMROOT", "LD_LIBRARY_PATH", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY",
@@ -1512,6 +1514,7 @@ def _exchange(request: urllib.request.Request, timeout_s: float, cap: int) -> tu
     start = time.monotonic()
     hard_end = min(start + timeout_s, getattr(timeout_s, "end", float("inf")))
     end = hard_end - min(TRANSPORT_SHUTDOWN_SECONDS, max(0.0, hard_end - start) / 4)
+    request.add_header("User-Agent", WORKER_USER_AGENT)
     head = json.dumps({
         "url": request.full_url, "method": request.get_method(), "headers": request.headers,
         "unredirected": request.unredirected_hdrs, "end": end, "cap": cap,
