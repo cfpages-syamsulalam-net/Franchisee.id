@@ -7,8 +7,9 @@ const astro = fs.readFileSync(new URL("../../src/pages/profil/index.astro", impo
 const scripts = [...astro.matchAll(/src="\/js\/(profile-[a-z-]+)\.js/g)].map((m) => m[1]);
 const sources = scripts.map((name) => fs.readFileSync(new URL("../../js/" + name + ".js", import.meta.url), "utf8"));
 
-export async function renderProfile(user, { search = "", hash = "", data = {} } = {}) {
-  const root = { innerHTML: "", querySelector: () => null, addEventListener() {} };
+export async function renderProfile(user, { search = "", hash = "", data = {}, listeners = {}, calls = [] } = {}) {
+  // `listeners` and `calls` let a check act on the page and see what it sends.
+  const root = { innerHTML: "", querySelector: () => null, addEventListener(type, handler) { listeners[type] = handler; } };
   const document = { querySelector: () => root, getElementById: () => null, addEventListener() {} };
   const payload = {
     success: true,
@@ -28,7 +29,7 @@ export async function renderProfile(user, { search = "", hash = "", data = {} } 
   };
   const context = {
     window, document, localStorage: window.localStorage, console, setTimeout, clearTimeout, URLSearchParams, URL, AbortController, Intl,
-    fetch: async (url) => ({ ok: true, json: async () => (String(url).startsWith("/profile-data") ? payload : { success: true, data: [] }) }),
+    fetch: async (url, options) => (calls.push({ url: String(url), options }), { ok: true, json: async () => (String(url).startsWith("/profile-data") ? payload : { success: true, data: [] }) }),
   };
   window.fetch = context.fetch;
   vm.createContext(context);

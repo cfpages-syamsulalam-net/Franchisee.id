@@ -14,7 +14,7 @@
     "astro:sync": "pnpm run build:d1:franchises",
     "build": "pnpm run build:astro",
     "build:astro": "node scripts/check-no-review-dummies.mjs && pnpm run auth:status:check && pnpm run resolver:parity:check && node scripts/host-publish-build.mjs && node scripts/check-form-sanitizers.mjs && node scripts/check-request-limits.mjs && node scripts/check-upload-limits.mjs",
-    "limits:check": "node scripts/check-request-limits.mjs && tsx scripts/check-request-limits.ts && node scripts/check-upload-limits.mjs",
+    "limits:check": "node scripts/check-request-limits.mjs && tsx scripts/check-request-limits.ts && node scripts/check-upload-limits.mjs && node scripts/check-profile-uploads.mjs",
     "build:astro:site": "pnpm run astro:sync && astro build && pnpm run copy:legacy-static && pnpm run build:sitemap",
     "astro:check": "astro check",
     "copy:legacy-static": "node scripts/copy-legacy-static.mjs",
