@@ -41,9 +41,12 @@ for (const path of all) {
     if (!REQUEST_LIMITS.has(limit)) problems.push(`${name} uses an undeclared limit "${limit}"`);
   }
   if (!limited.length && !SIGN_IN.test(source) && !EXEMPT[name]) problems.push(`${name} has no request limit`);
+  if (/\.formData\(\)|parseReceiptUpload\(/.test(source) && !/uploadCapReached\(request, env, actor\)|requiredRole: "admin"/.test(source)) {
+    problems.push(`${name} takes a file without the upload limit`);
+  }
 }
 for (const limit of REQUEST_LIMITS) {
-  if (limit !== "signed-in" && !named.has(limit)) problems.push(`the limit "${limit}" is declared but no address uses it`);
+  if (limit !== "signed-in" && limit !== "upload" && !named.has(limit)) problems.push(`the limit "${limit}" is declared but no address uses it`);
 }
 for (const name of Object.keys(EXEMPT)) {
   if (!all.some((path) => relative(functions, path).split(sep).join("/") === name)) problems.push(`${name} is exempt but does not exist`);

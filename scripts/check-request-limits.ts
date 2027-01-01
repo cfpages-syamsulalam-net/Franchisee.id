@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 
 // @ts-ignore Pages Functions are plain JavaScript modules.
-import { REQUEST_LIMITS, burstExceeded, dailyCapReached, limitRequest, resetBurstMemory, visitorAddress } from "../functions/_request-limits.js";
+import { REQUEST_LIMITS, burstExceeded, dailyCapReached, limitRequest, resetBurstMemory, uploadCapReached, visitorAddress } from "../functions/_request-limits.js";
 // @ts-ignore
 import { onRequestGet as brandMatch } from "../functions/brand-match.js";
 import { createTestDb, makeD1 } from "./db-fixtures";
@@ -57,6 +57,12 @@ async function main() {
   assert.equal(refused!.status, 429, "the address refuses a burst");
   assert.ok(refused!.headers.get("Retry-After"));
   assert.ok(!JSON.stringify(rows()).includes("203.0.113.9"), "visitor addresses are not stored");
+
+  const owner = { id: "u1", roles: [{ role: "franchisor" }] };
+  const allowedUploads = REQUEST_LIMITS.upload.visitor;
+  for (let call = 0; call < allowedUploads; call += 1) assert.equal(await uploadCapReached(request("203.0.113.11"), env, owner), false);
+  assert.equal(await uploadCapReached(request("203.0.113.11"), env, owner), true, "an account has a daily upload cap");
+  assert.equal(await uploadCapReached(request("203.0.113.11"), env, { id: "u1", roles: [{ role: "admin" }] }), false, "the admin is not held back");
 
   resetBurstMemory();
   sqlite.exec("DROP TABLE request_limits");

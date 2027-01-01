@@ -4,6 +4,8 @@
 - A page view no longer asks the server for the sign-in setting: the public key is written into the sign-in script at build time, and `/auth-config` is only asked when that is empty.
 - Server addresses open to anyone, and signed-in actions, have request limits (`functions/_request-limits.js`, table `request_limits`, migration `0066`). A refused call gets a short "try again" message.
 - The promo answer is kept on Cloudflare's side for 15 minutes; an index speeds up the location lookup in the page build.
+- File uploads have a smaller daily limit per account and in total (the admin is not held back), and the daily check also watches stored file size.
+- Cloudflare settings: one burst rule on the server addresses, and the spare `franchisee-id.pages.dev` address redirects to `franchisee.id` (the sign-in webhook excepted).
 - `scripts/check-request-limits.mjs` fails the build for a server address without a limit; `pnpm run limits:check` also tests the limiter. A daily workflow (`free-tier-usage.yaml`) fails when any daily free limit passes half.
 
 ## 2026-12-30 — Phone views per page, one sanitizer for every form, terms in a window

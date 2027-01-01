@@ -18,9 +18,12 @@ Owner rule, 2027-01-01: use as little as possible, keep a wide margin below ever
 
 | Status | Item |
 |---|---|
-| 🟡 | A signed-out page view asks the server for nothing |
-| 🟡 | Every server address has a request limit, checked in the build |
-| 🟡 | A daily check warns when a free limit passes half |
+| ✅ | A signed-out page view asks the server for no setting |
+| ✅ | Every server address has a request limit, checked in the build |
+| ✅ | A burst from one visitor is also refused by Cloudflare before it reaches the server |
+| ✅ | The spare hosting address goes to franchisee.id |
+| ✅ | File uploads have their own daily limit |
+| ✅ | A daily check warns when a free limit, storage included, passes half |
 
 ## Publishing, labels and brand proof (owner rules, 2026-12-26)
 

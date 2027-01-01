@@ -15,6 +15,8 @@ export const REQUEST_LIMITS = {
   "product-event": { burst: 10, visitor: 50, total: 2000 },
   "proposal-download": { burst: 3 },
   "signed-in": { visitor: 1000, total: 20000 },
+  // Files stay stored and storage beyond the free 10 GB is billed, so uploads have their own, smaller cap.
+  "upload": { visitor: 20, total: 100 },
 };
 
 export const BURST_SECONDS = 10;
@@ -108,6 +110,13 @@ export async function limitRequest(request, env, name) {
 export async function accountCapReached(request, env, accountId) {
   if (!visitorAddress(request)) return false;
   return dailyCapReached(env.franchise_db, "signed-in", accountId, REQUEST_LIMITS["signed-in"]);
+}
+
+// For a file upload, after sign-in and before the file is read. The admin is not held back.
+export async function uploadCapReached(request, env, actor) {
+  if (!visitorAddress(request)) return false;
+  if ((actor.roles || []).some((item) => (item.role || item) === "admin")) return false;
+  return dailyCapReached(env.franchise_db, "upload", actor.id, REQUEST_LIMITS.upload);
 }
 
 // Addresses are not stored: only a fingerprint that changes every day.

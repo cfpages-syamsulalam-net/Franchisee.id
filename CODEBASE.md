@@ -5,7 +5,9 @@
 - `functions/_request-limits.js`: `REQUEST_LIMITS` (per address: burst per visitor in memory; daily per visitor and in total in D1 table `request_limits`), `limitRequest(request, env, name)` returns a 429 response or null, `accountCapReached` is applied by the shared sign-in check in `functions/_clerk-auth.js`. Only requests carrying Cloudflare's visitor address are counted; a refused call writes nothing; a database error lets the call through.
 - A new file in `functions/` needs an entry there, the sign-in check, or an exemption with a reason in `scripts/check-request-limits.mjs` (runs in the build).
 - `scripts/copy-legacy-static.mjs` writes `PUBLIC_CLERK_PUBLISHABLE_KEY` into `dist/js/auth-clerk-core.js`; `/auth-config` is the fallback.
-- `scripts/check-free-tier-usage.mjs` with `.github/workflows/free-tier-usage.yaml`: daily pass or fail at half of each daily limit.
+- `scripts/check-free-tier-usage.mjs` with `.github/workflows/free-tier-usage.yaml`: daily pass or fail at half of each daily limit, and of the free file storage.
+- `uploadCapReached` (same module) caps file uploads; the build check fails for an address that reads a file without it or an admin requirement.
+- Set in the Cloudflare account, not in this repository: one rate-limit rule on the zone for the server addresses, and a bulk redirect from `franchisee-id.pages.dev` (subdomains included, `/clerk-webhook` excepted) to `franchisee.id`. A new server address is added to that rule too.
 - `scripts/d1-static-publish-poller.mjs`, publication check: a served placeholder of a removed listing is compared after `withoutInjectedAnalytics` takes out Cloudflare's visit counter (nothing else), and a request with no answer is tried up to four times.
 
 ## 2026-09-26 directory and brand URL contract

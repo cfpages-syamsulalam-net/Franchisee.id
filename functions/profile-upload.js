@@ -1,4 +1,5 @@
 import { authErrorResponse, requireD1User } from "./_clerk-auth.js";
+import { uploadCapReached } from "./_request-limits.js";
 import { SITE_FRANCHISEE_ID, siteRebuildStatements } from "./_site-publish-queue.js";
 import { logOperationEvent } from "./_telemetry.js";
 import { OWNER_REVIEW_REASON, queueOwnerReview } from "./_profile-owner-review.js";
@@ -49,6 +50,9 @@ export async function onRequestPost(context) {
   try {
     const db = getDb(env);
     const actor = await requireD1User(request, env, db);
+    if (await uploadCapReached(request, env, actor)) {
+      return jsonResponse({ success: false, message: "Batas unggah harian sudah tercapai. Coba lagi besok." }, { status: 429 });
+    }
     const bucket = getBucket(env);
     const publicBaseUrl = getPublicBaseUrl(env);
     const form = await request.formData();

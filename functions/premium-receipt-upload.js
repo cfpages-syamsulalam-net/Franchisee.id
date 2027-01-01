@@ -1,4 +1,5 @@
 import { authErrorResponse, requireD1User } from "./_clerk-auth.js";
+import { uploadCapReached } from "./_request-limits.js";
 import { ownableFranchiseSql } from "./_ownership.js";
 import { commitGuardStatements, decisionToken, networkAdminActorPredicate } from "./_review-guards.js";
 import { SITE_FRANCHISEE_ID } from "./_site-publish-queue.js";
@@ -150,6 +151,9 @@ export async function onRequestPost({ request, env }) {
     const actor = await requireD1User(request, env, db);
     if (!env.FRANCHISE_ASSETS_PRIVATE) {
       return receiptError("RECEIPT_STORAGE_UNAVAILABLE", 503, "Penyimpanan bukti transfer tidak tersedia. Silakan coba lagi nanti.");
+    }
+    if (await uploadCapReached(request, env, actor)) {
+      return receiptError("REQUEST_LIMIT", 429, "Batas unggah harian sudah tercapai. Coba lagi besok.");
     }
     const bucket = env.FRANCHISE_ASSETS_PRIVATE;
     let upload;

@@ -1,6 +1,6 @@
 // Fails when yesterday or today passed half of a daily free limit, so the owner hears about it
 // early. Prints pass or fail only: the run log of a public repository is public.
-const LIMITS = { "server requests": 100000, "database rows read": 5000000, "database rows written": 100000 };
+const LIMITS = { "server requests": 100000, "database rows read": 5000000, "database rows written": 100000, "stored file bytes": 10e9 };
 const WARN_AT = 0.5;
 
 const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -11,6 +11,7 @@ const QUERY = `query($account: string!, $since: Date!) {
     pages: pagesFunctionsInvocationsAdaptiveGroups(limit: 1000, filter: { date_geq: $since }) { sum { requests } dimensions { date } }
     workers: workersInvocationsAdaptive(limit: 1000, filter: { date_geq: $since }) { sum { requests } dimensions { date } }
     d1: d1AnalyticsAdaptiveGroups(limit: 1000, filter: { date_geq: $since }) { sum { rowsRead rowsWritten } dimensions { date } }
+    r2: r2StorageAdaptiveGroups(limit: 1000, filter: { date_geq: $since }) { max { payloadSize } dimensions { date bucketName } }
   } }
 }`;
 
@@ -18,6 +19,11 @@ export function highestDay(rows, field) {
   const days = new Map();
   for (const row of rows) days.set(row.dimensions.date, (days.get(row.dimensions.date) || 0) + Number(row.sum[field] || 0));
   return Math.max(0, ...days.values());
+}
+
+// Storage is a size, not a sum of events: the largest size of each bucket on a day, added together.
+export function storedBytes(rows) {
+  return highestDay(rows.map((row) => ({ dimensions: row.dimensions, sum: { bytes: row.max.payloadSize } })), "bytes");
 }
 
 export function overHalf(usage) {
@@ -40,6 +46,7 @@ async function main() {
     "server requests": highestDay([...data.pages, ...data.workers], "requests"),
     "database rows read": highestDay(data.d1, "rowsRead"),
     "database rows written": highestDay(data.d1, "rowsWritten"),
+    "stored file bytes": storedBytes(data.r2),
   });
   for (const name of Object.keys(LIMITS)) console.log(`${over.includes(name) ? "FAIL" : "PASS"} ${name}`);
   if (over.length) process.exit(1);
@@ -52,7 +59,11 @@ if (process.argv.includes("--self-test")) {
     { dimensions: { date: "b" }, sum: { requests: 10 } },
   ];
   const result = overHalf({ "server requests": highestDay(rows, "requests"), "database rows read": 1 });
-  if (result.join() !== "server requests") {
+  const stored = storedBytes([
+    { dimensions: { date: "a", bucketName: "x" }, max: { payloadSize: 3e9 } },
+    { dimensions: { date: "a", bucketName: "y" }, max: { payloadSize: 2e9 } },
+  ]);
+  if (result.join() !== "server requests" || stored !== 5e9) {
     console.error("FAIL self-test");
     process.exit(1);
   }
