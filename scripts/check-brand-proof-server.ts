@@ -158,6 +158,21 @@ const tests: Record<string, () => Promise<void>> = {
     assert.equal(stateOf(w, ok.json.proof.id), "started");
   },
 
+  // A browser declares the length, which takes the one-read path rather than the piece-by-piece one.
+  async "declared length"() {
+    const w = await makeWorld();
+    const id = (await startProof(w)).json.proof.id;
+    const cert = budiCert();
+    const send = (bytes: Uint8Array, length: number) => w.upload("user_owner", "upload_certificate", id, bytes, { "Content-Length": String(length) });
+    assert.equal((await send(cert, cert.length + 1)).json.error, "LENGTH_MISMATCH");
+    assert.equal((await send(cert, 2 * 1024 * 1024 + 1)).status, 413, "refused by the declared length");
+    const huge = new Uint8Array(2 * 1024 * 1024 + 1);
+    huge.set(Buffer.from("%PDF-1.7"));
+    assert.equal((await send(huge, 100)).status, 413, "refused by the bytes that arrived");
+    assert.equal(stateOf(w, id), "started");
+    assert.equal((await send(cert, cert.length)).status, 202);
+  },
+
   async "110"() {
     for (const [remove, label] of [["r_own_site", "network role only"], ["r_own_net", "site role only"]] as const) {
       const w = await makeWorld();

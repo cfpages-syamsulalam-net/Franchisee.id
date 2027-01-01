@@ -155,10 +155,10 @@ export async function makeWorld() {
     }),
     env,
   }));
-  const upload = async (userId: string, action: string, proofId: string, bytes: Uint8Array) => respond(await route.onRequestPost({
+  const upload = async (userId: string, action: string, proofId: string, bytes: Uint8Array, extra: Record<string, string> = {}) => respond(await route.onRequestPost({
     request: new Request(`${ORIGIN}/trademark-proof?action=${action}&proof_id=${encodeURIComponent(proofId)}`, {
       method: "POST",
-      headers: { "Content-Type": "application/pdf", Origin: ORIGIN, "x-test-user": userId },
+      headers: { "Content-Type": "application/pdf", Origin: ORIGIN, "x-test-user": userId, ...extra },
       body: Buffer.from(bytes),
     }),
     env,
