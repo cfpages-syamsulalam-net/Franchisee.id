@@ -42,12 +42,17 @@ jobs:
             "pyhanko-certvalidator==0.33.2" \
             "asn1crypto==1.5.1" \
             "cryptography==51.0.1" \
+            "pillow==13.0.0" \
             "tzdata==2026.6"
       - name: Check runner isolation capability and run verifier
         shell: bash
         env:
           # Marks only the cleanup call for the edge rule's reserve; empty until that rule exists.
           BRAND_PROOF_CLEANUP_KEY: ${{ secrets.BRAND_PROOF_CLEANUP_KEY }}
+          # The two readers of a certificate's brand picture. Until all three exist no picture is sent.
+          BRAND_OCR_CF_ACCOUNT_ID: ${{ vars.BRAND_OCR_CF_ACCOUNT_ID }}
+          BRAND_OCR_CF_TOKEN: ${{ secrets.BRAND_OCR_CF_TOKEN }}
+          BRAND_OCR_ZAI_KEY: ${{ secrets.BRAND_OCR_ZAI_KEY }}
         run: |
           set -euo pipefail
           expected='https://franchisee.id'

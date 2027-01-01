@@ -66,7 +66,8 @@ const EXEMPT = {
   "functions/premium-email-worker.js": "internal job runner", "functions/premium-event.js": "click counting, fixed values",
   "functions/product-event.js": "click counting, fixed values", "functions/payment-method-upload.js": "staff image upload",
   "functions/profile-upload.js": "file upload; its two values are checked against fixed lists",
-  "functions/clerk-webhook.js": "signed message from the sign-in provider", "functions/_strict-json.js": "the parser itself",
+  "functions/clerk-webhook.js": "signed message from the sign-in provider",
+  "functions/_brand-proof-preparation.js": "reply of the signed checker job: strict schema, sealed by a receipt that rewriting would break", "functions/_strict-json.js": "the parser itself",
 };
 for (const file of walk("functions", /\.js$/)) {
   const text = read(file);

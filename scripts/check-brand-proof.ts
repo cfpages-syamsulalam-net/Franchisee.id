@@ -1,9 +1,10 @@
-// Comprehensive offline acceptance suite for Part 2b redesigned pyHanko architecture (F01–F14).
+// Offline acceptance suite for the brand-proof service (Part 2b findings F01–F14, personal name match).
 // Shared fixtures: brand-proof-harness.ts. Handler-level reproductions: check-brand-proof-round6.ts.
-// Uses real SQLite (jobs/part2-proof/real/live-schema.sql + migrations/0061_brand_proofs.sql ONLY,
+// Uses real SQLite (the live schema in FRANCHISEE_LIVE_SCHEMA, else the migration-built one, plus later migrations,
 // foreign_keys = ON, D1 50-byte LIKE/GLOB check, trigger-inclusive meta.changes via total_changes()),
 // real pyHanko 0.38.2 in an isolated subprocess (`.venv-proof\Scripts\python.exe`), real Web Crypto
-// RS256 OIDC JWT verification, binary streaming, and synthetic RSA-2048 certs/CRLs/PDFs.
+// RS256 OIDC JWT verification, binary streaming, and synthetic certificates, letters and PDFs.
+// Signed-letter refusals are in check-brand-proof-letter.ts; state rules in check-brand-proof-server.ts.
 // Zero network calls, zero real applicant data.
 
 import assert from "node:assert/strict";
@@ -16,18 +17,16 @@ import vm from "node:vm";
 
 import {
   OID,
-  buildSignedX509Crl,
   buildSyntheticDjkiCertPdf,
   generateRsa2048KeyPair,
   issueSyntheticCert,
-  sha256Bytes,
-  signAuthorizationLetterIncremental,
 } from "./brand-proof-fixtures";
 import { BUILD_LISTING_SQL, buildListingSql } from "../src/lib/listing-projection-sql.mjs";
 import { listingDisclosure, renderDisclosureList, renderDisclosureJson } from "../src/lib/listing-disclosure.js";
 
 import {
   PY_BIN,
+  PY_TICK_OK,
   PY_VERIFIER,
   b64,
   buildOidcEnv,
@@ -37,6 +36,8 @@ import {
   runPyVerifier,
   runPyVerifierBatch,
   seedFixtures,
+  signVidaLetter,
+  V1_VERSIONS,
 } from "./brand-proof-harness";
 import { runRound6 } from "./check-brand-proof-round6";
 import { runRound7 } from "./check-brand-proof-round7";
@@ -59,6 +60,10 @@ const {
   handleSuspendBrandProofPolicy,
   handleRestoreModeratedListing,
 } = req("../functions/_dashboard-actions.js");
+
+// The columns a grant cannot be written without (the database refuses an incomplete one).
+const GRANT_COLUMNS = "evidence_mode, holder_kind, linkage_method, letter_profile, jurisdiction, certificate_sha256, base_pdf_sha256, signed_letter_sha256, statement_digest, challenge_hash, evidence_valid_until, decision_at";
+const GRANT_VALUES = `'personal_name_match_v1', 'individual', 'certified_name_match', 'vida-personal-v1', 'ID', '${"a".repeat(64)}', '${"b".repeat(64)}', '${"c".repeat(64)}', '${"d".repeat(64)}', '${"e".repeat(64)}', '2027-01-01 00:00:00', '2026-12-27 04:00:00'`;
 
 async function main() {
   const nowIso = "2026-12-27T05:00:00Z";
@@ -105,70 +110,6 @@ async function main() {
   });
   const djkiPinHex = djkiLeafCert.fingerprintSha256.replace(/:/g, "").toLowerCase();
 
-  const provCaKey = generateRsa2048KeyPair();
-  const provIssuerDn: Array<[string, string]> = [[OID.COMMON_NAME, "Synthetic Provider CA"], [OID.COUNTRY, "ID"]];
-  const provCaCert = issueSyntheticCert({
-    subject: provIssuerDn,
-    issuer: provIssuerDn,
-    issuerPrivateKey: provCaKey.privateKey,
-    subjectPublicKeyDer: provCaKey.publicKeyDer,
-    serial: 0x10,
-    notBefore: new Date("2025-01-01T00:00:00Z"),
-    notAfter: new Date("2035-01-01T00:00:00Z"),
-    isCa: true,
-    keyUsageByte: 0x06,
-  });
-  const ownerLeafKey = generateRsa2048KeyPair();
-  const ownerLeafCert = issueSyntheticCert({
-    subject: [[OID.COMMON_NAME, "Budi Sintetis"], [OID.COUNTRY, "ID"]],
-    issuer: provIssuerDn,
-    issuerPrivateKey: provCaKey.privateKey,
-    subjectPublicKeyDer: ownerLeafKey.publicKeyDer,
-    serial: 0x20,
-    notBefore: new Date("2025-01-01T00:00:00Z"),
-    notAfter: new Date("2030-01-01T00:00:00Z"),
-    keyUsageByte: 0xc0,
-    akiBytes: provCaCert.skiBytes,
-    holderIdAssertion: "HOLDER-ID-BUDI-001",
-  });
-  const noKeyUsageLeaf = issueSyntheticCert({
-    subject: [[OID.COMMON_NAME, "Budi Sintetis"], [OID.COUNTRY, "ID"]],
-    issuer: provIssuerDn,
-    issuerPrivateKey: provCaKey.privateKey,
-    subjectPublicKeyDer: ownerLeafKey.publicKeyDer,
-    serial: 0x21,
-    notBefore: new Date("2025-01-01T00:00:00Z"),
-    notAfter: new Date("2030-01-01T00:00:00Z"),
-    akiBytes: provCaCert.skiBytes,
-    holderIdAssertion: "HOLDER-ID-BUDI-001",
-  });
-  const companyLeafKey = generateRsa2048KeyPair();
-  const companyLeafNoAuth = issueSyntheticCert({
-    subject: [[OID.COMMON_NAME, "PT Kopi Maju"], [OID.COUNTRY, "ID"]],
-    issuer: provIssuerDn,
-    issuerPrivateKey: provCaKey.privateKey,
-    subjectPublicKeyDer: companyLeafKey.publicKeyDer,
-    serial: 0x22,
-    notBefore: new Date("2025-01-01T00:00:00Z"),
-    notAfter: new Date("2030-01-01T00:00:00Z"),
-    keyUsageByte: 0x80,
-    akiBytes: provCaCert.skiBytes,
-    holderIdAssertion: "HOLDER-ID-PT-001",
-  });
-  const goodCrl = buildSignedX509Crl({
-    issuerDer: provCaCert.issuerDer,
-    issuerPrivateKey: provCaKey.privateKey,
-    thisUpdate: new Date("2026-12-20T00:00:00Z"),
-    nextUpdate: new Date("2027-01-10T00:00:00Z"),
-  });
-  const revokedCrl = buildSignedX509Crl({
-    issuerDer: provCaCert.issuerDer,
-    issuerPrivateKey: provCaKey.privateKey,
-    thisUpdate: new Date("2026-12-20T00:00:00Z"),
-    nextUpdate: new Date("2027-01-10T00:00:00Z"),
-    revokedSerials: [ownerLeafCert.serialBytes],
-  });
-
   // ── 2. F04 / F05 / F06 on real isolated pyHanko 0.38.2 ─────────────────
   const goodCertPdf = buildSyntheticDjkiCertPdf({
     signerKey: djkiLeafKey.privateKey,
@@ -178,7 +119,7 @@ async function main() {
     registrationNumber: "IDM000123456",
     trademarkClass: "43",
     goodsServices: "Jasa penyediaan makanan dan minuman, kafe dan restoran",
-    holderLines: ["1. Budi", "Sintetis"],
+    holderLines: ["Budi Sintetis"],
     addressLines: ["Jl. Privat Rahasia 99", "SECRET_ADDR_MARKER Jakarta"],
     startDate: "2020-01-01",
     endDate: "2035-01-01",
@@ -192,14 +133,15 @@ async function main() {
     registrationNumber: "IDM000123456",
     trademarkClass: "43",
     goodsServices: "Jasa penyediaan makanan dan minuman, kafe dan restoran",
-    holderLines: ["1. Budi", "Sintetis"],
+    holderLines: ["Budi Sintetis"],
     addressLines: ["Jl. Privat Rahasia 99", "SECRET_ADDR_MARKER Jakarta"],
     startDate: "2020-01-01",
     endDate: "2035-01-01",
   });
 
-  // One real isolated-subprocess positive check (exercises full process isolation, exit code 0, network block)
-  const certRes = runPyVerifier({
+  // One real isolated-subprocess run through the shipped entry point (process isolation, exit code, network block).
+  // The shipped trust holds no qualified holder-category label, so it must refuse to write a letter.
+  const certRequest = {
     op: "verify_certificate",
     certificate_b64: b64(goodCertPdf),
     pinned_fingerprints: [djkiPinHex],
@@ -207,21 +149,31 @@ async function main() {
     listing: { brand_name: "Kopi Sintetis", category: "Makanan & Minuman", subcategory: "Kafe" },
     claimed: { registration_number: "IDM000123456", trademark_class: "43" },
     purpose: "badge",
+    policy: V1_VERSIONS,
     letter_payload: {
-      purpose: "badge", grant_type: "owner", policy_version: "pol-test-v1", wording_version: "bp-id-2026-12-27-v1",
+      purpose: "badge", grant_type: "owner", ...V1_VERSIONS,
       revision_id: "bp_py_1", account_ref: "user_owner", account_identity: "Budi Sintetis",
       publication_id: "pub_1", franchise_id: "fr_1", slug: "kopi-sintetis",
-      public_contacts: ["08111111111"], permission_start: "2026-12-27", permission_end: "2030-01-01",
-      nonce: "a".repeat(64), deadline_at: "2026-12-28 05:00:00",
+      public_contacts: ["08111111111"], nonce: "a".repeat(64), deadline_at: "2026-12-28 05:00:00",
     },
-  });
+  };
+  const shipped = runPyVerifier(certRequest);
+  assert.equal(shipped.reason_code, "djki_holder_type_unknown", `shipped trust fails closed: ${JSON.stringify(shipped)}`);
+  assert.equal(shipped.base_pdf_b64, undefined, "no letter for an unknown holder type");
+  // With both readings in hand the shipped v1 trust still refuses before it writes anything.
+  const [read] = runPyVerifierBatch([{ ...certRequest, test_trust: null, readings: ["Kopi Sintetis", "Kopi Sintetis"] }]);
+  assert.equal(read.reason_code, "djki_holder_type_unknown", JSON.stringify(read));
+  assert.equal(read.base_pdf_b64, undefined, "no letter for an unknown holder type, readings or not");
+
+  const [certRes] = runPyVerifierBatch([certRequest]);
   assert.equal(certRes.ok, true, `F04/F05 good cert failed: ${JSON.stringify(certRes)}`);
   assert.equal(certRes.coverage, "ENTIRE_FILE");
+  assert.equal(certRes.holder_kind, "individual");
   assert.equal(certRes.fields.holder_display_name, "Budi Sintetis");
   assert.equal(JSON.stringify(certRes.fields).includes("SECRET_ADDR_MARKER"), false);
   assert.ok(certRes.signing_time_untrusted, "F04: untrusted signing time returned");
 
-  // Batch all remaining certificate & letter verification cases in ONE pyHanko 0.38.2 process!
+  // Batch all remaining certificate and template cases in ONE pyHanko 0.38.2 process!
   const cadesCert = buildSyntheticDjkiCertPdf({ signerKey: djkiLeafKey.privateKey, signerCert: djkiLeafCert, subFilter: "ETSI.CAdES.detached" });
   const spareCertPdf = buildSyntheticDjkiCertPdf({ signerKey: djkiLeafKey.privateKey, signerCert: djkiLeafCert, extraCerts: [spareCert.certDer] });
   const spoofIssuerPdf = buildSyntheticDjkiCertPdf({ signerKey: djkiLeafKey.privateKey, signerCert: djkiLeafCert, extraCerts: [spoofIssuerCert.certDer] });
@@ -233,20 +185,10 @@ async function main() {
   const shiftedPdf = buildSyntheticDjkiCertPdf({ signerKey: djkiLeafKey.privateKey, signerCert: djkiLeafCert, page1PrefixOps: "1 0 0 1 1000 0 cm" });
   const machineRentalPdf = buildSyntheticDjkiCertPdf({ signerKey: djkiLeafKey.privateKey, signerCert: djkiLeafCert, brandName: "Kopi Sintetis", trademarkClass: "43", goodsServices: "Penyewaan mesin pembuat kopi" });
   const shoeCert = buildSyntheticDjkiCertPdf({ signerKey: djkiLeafKey.privateKey, signerCert: djkiLeafCert, brandName: "Toko Y", trademarkClass: "35", goodsServices: "Penjualan eceran sepatu olahraga" });
-  const figCert = buildSyntheticDjkiCertPdf({ signerKey: djkiLeafKey.privateKey, signerCert: djkiLeafCert, markType: "Merek Lukisan / Logo" });
+  // The measured certificate prints no mark type: a mark that is only a drawing is one the readers find no text in.
+  const figCert = buildSyntheticDjkiCertPdf({ signerKey: djkiLeafKey.privateKey, signerCert: djkiLeafCert, brandName: "" });
   const multiHolderCert = buildSyntheticDjkiCertPdf({ signerKey: djkiLeafKey.privateKey, signerCert: djkiLeafCert, holderLines: ["1. Budi", "2. Andi"] });
   const badDateCert = buildSyntheticDjkiCertPdf({ signerKey: djkiLeafKey.privateKey, signerCert: djkiLeafCert, endDate: "2027-02-31" });
-
-  const basePdfBytes = Buffer.from(certRes.base_pdf_b64, "base64");
-  const goodSignedLetter = signAuthorizationLetterIncremental(basePdfBytes, { signerKey: ownerLeafKey.privateKey, signerCert: ownerLeafCert, extraCerts: [provCaCert.certDer], hashAlg: "sha256", crlDer: goodCrl });
-  const placeholderCrlLetter = signAuthorizationLetterIncremental(basePdfBytes, { signerKey: ownerLeafKey.privateKey, signerCert: ownerLeafCert, extraCerts: [provCaCert.certDer], hashAlg: "sha256", crlPlaceholder: true });
-  const revokedLetter = signAuthorizationLetterIncremental(basePdfBytes, { signerKey: ownerLeafKey.privateKey, signerCert: ownerLeafCert, extraCerts: [provCaCert.certDer], hashAlg: "sha256", crlDer: revokedCrl });
-  const noKuLetter = signAuthorizationLetterIncremental(basePdfBytes, { signerKey: ownerLeafKey.privateKey, signerCert: noKeyUsageLeaf, extraCerts: [provCaCert.certDer], hashAlg: "sha256", crlDer: goodCrl });
-  const weakHashLetter = signAuthorizationLetterIncremental(basePdfBytes, { signerKey: ownerLeafKey.privateKey, signerCert: ownerLeafCert, extraCerts: [provCaCert.certDer], hashAlg: "sha1", crlDer: goodCrl });
-  const overlayLetter = signAuthorizationLetterIncremental(basePdfBytes, { signerKey: ownerLeafKey.privateKey, signerCert: ownerLeafCert, extraCerts: [provCaCert.certDer], hashAlg: "sha256", crlDer: goodCrl, injectOverlayStream: true });
-  const resChangeLetter = signAuthorizationLetterIncremental(basePdfBytes, { signerKey: ownerLeafKey.privateKey, signerCert: ownerLeafCert, extraCerts: [provCaCert.certDer], hashAlg: "sha256", crlDer: goodCrl, injectResourcesChange: true });
-  const apLetter = signAuthorizationLetterIncremental(basePdfBytes, { signerKey: ownerLeafKey.privateKey, signerCert: ownerLeafCert, extraCerts: [provCaCert.certDer], hashAlg: "sha256", crlDer: goodCrl, injectWidgetAp: true });
-  const compNoAuthLetter = signAuthorizationLetterIncremental(basePdfBytes, { signerKey: companyLeafKey.privateKey, signerCert: companyLeafNoAuth, extraCerts: [provCaCert.certDer], hashAlg: "sha256", crlDer: goodCrl });
 
   const batchOut = runPyVerifierBatch([
     { op: "verify_certificate", certificate_b64: b64(compressedCertPdf), pinned_fingerprints: [djkiPinHex], now_iso: nowIso, listing: { brand_name: "Kopi Sintetis", category: "Makanan & Minuman", subcategory: "Kafe" }, claimed: { registration_number: "IDM000123456", trademark_class: "43" } },
@@ -261,24 +203,13 @@ async function main() {
     { op: "verify_certificate", certificate_b64: b64(football2), pinned_fingerprints: [djkiPinHex], now_iso: nowIso, listing: { brand_name: "Akademi X", category: "Pendidikan & Kursus", subcategory: "Pelatihan" }, claimed: { registration_number: "IDM000123456", trademark_class: "41" } },
     { op: "verify_certificate", certificate_b64: b64(shiftedPdf), pinned_fingerprints: [djkiPinHex], now_iso: nowIso },
     { op: "verify_certificate", certificate_b64: b64(machineRentalPdf), pinned_fingerprints: [djkiPinHex], now_iso: nowIso, listing: { brand_name: "Kopi Sintetis", category: "Makanan & Minuman", subcategory: "Kopi" }, claimed: { registration_number: "IDM000123456", trademark_class: "43" }, purpose: "badge" },
-    { op: "verify_certificate", certificate_b64: b64(machineRentalPdf), pinned_fingerprints: [djkiPinHex], now_iso: nowIso, listing: { brand_name: "Kopi Sintetis", category: "Makanan & Minuman", subcategory: "Kopi" }, claimed: { registration_number: "IDM000123456", trademark_class: "43" }, purpose: "takedown" },
     { op: "verify_certificate", certificate_b64: b64(shoeCert), pinned_fingerprints: [djkiPinHex], now_iso: nowIso, listing: { brand_name: "Toko Y", category: "Retail & Minimarket", subcategory: "Toko Sembako" }, claimed: { registration_number: "IDM000123456", trademark_class: "35" } },
-    { op: "verify_certificate", certificate_b64: b64(figCert), pinned_fingerprints: [djkiPinHex], now_iso: nowIso },
+    { op: "verify_certificate", certificate_b64: b64(figCert), pinned_fingerprints: [djkiPinHex], now_iso: nowIso, listing: { brand_name: "Kopi Sintetis", category: "Makanan & Minuman", subcategory: "Kafe" }, claimed: { registration_number: "IDM000123456", trademark_class: "43" }, readings: ["NONE", "NONE"] },
     { op: "verify_certificate", certificate_b64: b64(multiHolderCert), pinned_fingerprints: [djkiPinHex], now_iso: nowIso },
     { op: "verify_certificate", certificate_b64: b64(badDateCert), pinned_fingerprints: [djkiPinHex], now_iso: nowIso },
-    { op: "generate_letter", letter_payload: { grant_type: "licensee", licensee_name: "A".repeat(5000), territory: "Indonesia", nonce: "b".repeat(64) } },
-    { op: "generate_letter", letter_payload: { grant_type: "licensee", licensee_name: "日本語テスト", territory: "Indonesia", nonce: "b".repeat(64) } },
-    { op: "verify_letter", signed_letter_b64: b64(goodSignedLetter), base_pdf_b64: b64(basePdfBytes), provider_trust_anchors_b64: [b64(provCaCert.certDer)], expected_holder_name: "Budi Sintetis", expected_holder_id: "HOLDER-ID-BUDI-001", now_iso: nowIso },
-    { op: "verify_letter", signed_letter_b64: b64(placeholderCrlLetter), base_pdf_b64: b64(basePdfBytes), provider_trust_anchors_b64: [b64(provCaCert.certDer)], expected_holder_name: "Budi Sintetis", expected_holder_id: "HOLDER-ID-BUDI-001", now_iso: nowIso },
-    { op: "verify_letter", signed_letter_b64: b64(revokedLetter), base_pdf_b64: b64(basePdfBytes), provider_trust_anchors_b64: [b64(provCaCert.certDer)], expected_holder_name: "Budi Sintetis", expected_holder_id: "HOLDER-ID-BUDI-001", now_iso: nowIso },
-    { op: "verify_letter", signed_letter_b64: b64(noKuLetter), base_pdf_b64: b64(basePdfBytes), provider_trust_anchors_b64: [b64(provCaCert.certDer)], expected_holder_name: "Budi Sintetis", expected_holder_id: "HOLDER-ID-BUDI-001", now_iso: nowIso },
-    { op: "verify_letter", signed_letter_b64: b64(weakHashLetter), base_pdf_b64: b64(basePdfBytes), provider_trust_anchors_b64: [b64(provCaCert.certDer)], expected_holder_name: "Budi Sintetis", expected_holder_id: "HOLDER-ID-BUDI-001", now_iso: nowIso },
-    { op: "verify_letter", signed_letter_b64: b64(overlayLetter), base_pdf_b64: b64(basePdfBytes), provider_trust_anchors_b64: [b64(provCaCert.certDer)], expected_holder_name: "Budi Sintetis", expected_holder_id: "HOLDER-ID-BUDI-001", now_iso: nowIso },
-    { op: "verify_letter", signed_letter_b64: b64(resChangeLetter), base_pdf_b64: b64(basePdfBytes), provider_trust_anchors_b64: [b64(provCaCert.certDer)], expected_holder_name: "Budi Sintetis", expected_holder_id: "HOLDER-ID-BUDI-001", now_iso: nowIso },
-    { op: "verify_letter", signed_letter_b64: b64(apLetter), base_pdf_b64: b64(basePdfBytes), provider_trust_anchors_b64: [b64(provCaCert.certDer)], expected_holder_name: "Budi Sintetis", expected_holder_id: "HOLDER-ID-BUDI-001", now_iso: nowIso },
-    { op: "generate_letter", letter_payload: { grant_type: "licensee", licensee_name: "Other Company", permitted_operation: "Kafe", territory: "Di luar Indonesia", nonce: "b".repeat(64) } },
-    { op: "verify_letter", signed_letter_b64: b64(goodSignedLetter), base_pdf_b64: b64(basePdfBytes), provider_trust_anchors_b64: [b64(provCaCert.certDer)], expected_holder_name: "Budi Sintetis", expected_holder_id: "DIFFERENT-ID", now_iso: nowIso },
-    { op: "verify_letter", signed_letter_b64: b64(compNoAuthLetter), base_pdf_b64: b64(basePdfBytes), provider_trust_anchors_b64: [b64(provCaCert.certDer)], expected_holder_name: "PT Kopi Maju", expected_holder_id: "HOLDER-ID-PT-001", now_iso: nowIso },
+    { op: "generate_letter", letter_payload: { ...certRequest.letter_payload, goods_services: "kafe ".repeat(1000) } },
+    { op: "generate_letter", letter_payload: { ...certRequest.letter_payload, holder_name: "日本語テスト" } },
+    { op: "generate_letter", letter_payload: { ...certRequest.letter_payload, grant_type: "licensee" } },
   ]);
   assert.equal(batchOut[0].ok, true, `F05 compressed stream failed: ${JSON.stringify(batchOut[0])}`);
   assert.deepEqual(batchOut[0].fields, certRes.fields, "F05: compressed and plain fields agree identically");
@@ -293,31 +224,13 @@ async function main() {
   assert.equal(batchOut[9].reason_code, "class_activity_mismatch", "F05: class 41 football (generic jasa pelatihan) rejected");
   assert.equal(batchOut[10].reason_code, "pdf_clipped_text", "F05: off-page cm translation rejected");
   assert.equal(batchOut[11].reason_code, "class_activity_mismatch", "F05: class 43 machine rental rejected (badge)");
-  assert.equal(batchOut[12].reason_code, "class_activity_mismatch", "F05: class 43 machine rental rejected (takedown)");
-  assert.equal(batchOut[13].reason_code, "class_activity_mismatch", "F05: class 35 shoes != groceries");
-  assert.equal(batchOut[14].reason_code, "djki_figurative_mark", "F05: figurative mark rejected");
-  assert.equal(batchOut[15].reason_code, "djki_multiple_holders", "F05: multiple holders rejected");
-  assert.equal(batchOut[16].reason_code, "djki_invalid_dates", "F05/F06: impossible date rejected");
-  assert.equal(batchOut[17].reason_code, "letter_content_overflow", "F06: overflow rejected");
-  assert.equal(batchOut[18].reason_code, "letter_unsupported_char", "F06: non-WinAnsi rejected");
-  assert.equal(batchOut[19].ok, true, `F06: good signed letter failed: ${JSON.stringify(batchOut[19])}`);
-  assert.equal(batchOut[20].reason_code, "letter_revocation_unknown", "F06: placeholder CRL rejected");
-  assert.equal(batchOut[21].reason_code, "letter_cert_revoked", "F06: revoked CRL rejected");
-  assert.equal(batchOut[22].reason_code, "letter_missing_key_usage", "F06: missing keyUsage rejected");
-  assert.equal(batchOut[23].reason_code, "letter_weak_hash", "F06: SHA-1 rejected on provider letter");
-  assert.equal(batchOut[24].reason_code, "letter_base_modified", "F06: overlay stream rejected by allowlist");
-  assert.equal(batchOut[25].reason_code, "letter_base_modified", "F06: changed /Resources rejected");
-  assert.equal(batchOut[26].reason_code, "letter_base_modified", "F06: widget /AP rejected");
-  assert.equal(batchOut[27].reason_code, "territory_not_covered", "F06: excluded territory rejected");
-  assert.equal(batchOut[28].reason_code, "letter_holder_link_missing", "F06: namesake rejected");
-  assert.equal(batchOut[29].reason_code, "letter_company_authority_missing", "F06: missing company authority rejected");
-
-  // F06: JS validateLicenseScope rejects "Di luar Indonesia", "Arsip", and unbound "Other Company"!
-  assert.equal(core.validateLicenseScope({ licenseeName: "Other Company", permittedOperation: "Arsip", territory: "Di luar Indonesia", permissionEnd: "2030-01-01", listing: { category: "Makanan & Minuman", subcategory: "Kafe" }, actorDisplayName: "Budi Sintetis" }).ok, false, "F06: excluded licensee scope rejected");
-  assert.equal(core.validateLicenseScope({ licenseeName: "Budi Sintetis", permittedOperation: "Kafe", territory: "Di luar Indonesia", permissionEnd: "2030-01-01", listing: { category: "Makanan & Minuman", subcategory: "Kafe" }, actorDisplayName: "Budi Sintetis" }).error, "TERRITORY_NOT_COVERED", "F06: Di luar Indonesia rejected");
-  assert.equal(core.validateLicenseScope({ licenseeName: "Other Company", permittedOperation: "Kafe", territory: "Indonesia", permissionEnd: "2030-01-01", listing: { category: "Makanan & Minuman", subcategory: "Kafe" }, actorDisplayName: "Budi Sintetis" }).error, "GRANTEE_MISMATCH", "F06: unbound grantee rejected");
-  assert.equal(core.validateLicenseScope({ licenseeName: "Budi Sintetis", permittedOperation: "Arsip", territory: "Indonesia", permissionEnd: "2030-01-01", listing: { category: "Makanan & Minuman", subcategory: "Kafe" }, actorDisplayName: "Budi Sintetis" }).error, "INVALID_LICENSE_OPERATION", "F06: unrelated operation rejected");
-  assert.equal(core.validateLicenseScope({ licenseeName: "Budi Sintetis", permittedOperation: "Operasional waralaba", territory: "Indonesia", permissionEnd: "2030-01-01", listing: { category: "Makanan & Minuman", subcategory: "Kafe" }, actorDisplayName: "Budi Sintetis" }).ok, true, "F06: valid licensee scope accepted");
+  assert.equal(batchOut[12].reason_code, "class_activity_mismatch", "F05: class 35 shoes != groceries");
+  assert.equal(batchOut[13].reason_code, "brand_name_mismatch", "F05: figurative mark rejected");
+  assert.equal(batchOut[14].reason_code, "djki_multiple_holders", "F05: multiple holders rejected");
+  assert.equal(batchOut[15].reason_code, "djki_invalid_dates", "F05/F06: impossible date rejected");
+  assert.equal(batchOut[16].reason_code, "letter_content_overflow", "F06: overflow rejected");
+  assert.equal(batchOut[17].reason_code, "letter_unsupported_char", "F06: non-WinAnsi rejected");
+  assert.equal(batchOut[18].reason_code, "letter_template_unsupported", "a licensee letter cannot be written");
 
   // F01: real Python worker exit code MUST be nonzero (1) when maintenance and claim fail!
   const workerExitProbe = execFileSync(
@@ -335,6 +248,7 @@ async function main() {
 import importlib.util, sys, base64, os
 spec = importlib.util.spec_from_file_location('bpv', r'${PY_VERIFIER}')
 m = importlib.util.module_from_spec(spec); sys.modules['bpv'] = m; spec.loader.exec_module(m)
+V1 = {name: getattr(m.policy.V1, name) for name in ('policy_version', *m.policy.VERSION_MEMBERS)}
 m.sys.platform = 'linux'; m.resource = object(); m.shutil.which = lambda n: '/usr/bin/unshare'; os.environ['BRAND_PROOF_NET_ISOLATE'] = '1'
 for code in ('timeout', 'verifier_subprocess_failed', 'verifier_output_too_large'):
     calls = []
@@ -342,18 +256,18 @@ for code in ('timeout', 'verifier_subprocess_failed', 'verifier_output_too_large
     m._fetch_worker_binary = lambda *a, **k: b'%PDF-1.5'
     def fake_post(url, oidc, payload, timeout_s=30):
         calls.append(payload['action'])
-        if payload['action'] == 'maintenance_tick': return {'success': True}
+        if payload['action'] == 'maintenance_tick': return ${PY_TICK_OK}
         if payload['action'] == 'claim_lease':
             if sum(1 for c in calls if c == 'claim_lease') == 1:
                 return {'success': True, 'leased': True, 'lease': {'proof_id': 'p1', 'lease_token': 'l1', 'stage': 'certificate_check'}}
             return {'success': True, 'leased': False}
         if payload['action'] == 'fetch_lease_input':
-            return {'success': True, 'certificate_sha256': '', 'pinned_fingerprints': [], 'listing': {}, 'claimed': {}, 'letter_template': {}}
+            return {'success': True, 'operation_id': 'op', 'certificate_sha256': '', 'pinned_fingerprints': [], 'listing': {}, 'claimed': {}, **V1, 'letter_template': V1}
         if payload['action'] == 'release_lease_retry':
-            return {'success': True}
+            return {'success': True, 'proof_id': 'p1', 'retry_count': 1, 'exhausted': False}
         raise AssertionError(f'unexpected action {payload}')
     m._post_worker_json = fake_post
-    m.run_isolated_verification = lambda req, timeout_s=30: {'ok': False, 'error_kind': 'infrastructure', 'reason_code': code}
+    m.run_isolated_verification = lambda req, timeout_s=30, **k: {'ok': False, 'error_kind': 'infrastructure', 'reason_code': code}
     s = m.run_worker_cycle('https://franchisee.id', 'aud', max_items=2)
     assert s['errors'] == 1 and s['unverified'] == 0, f'{code}: {s}'
     assert 'release_lease_retry' in calls and 'submit_lease_result' not in calls, f'{code}: {calls}'
@@ -371,6 +285,7 @@ print('INFRA_SEPARATION_OK')
 import importlib.util, sys, json, os, base64, io, contextlib
 spec = importlib.util.spec_from_file_location('bpv', r'${PY_VERIFIER}')
 m = importlib.util.module_from_spec(spec); sys.modules['bpv'] = m; spec.loader.exec_module(m)
+V1 = {name: getattr(m.policy.V1, name) for name in ('policy_version', *m.policy.VERSION_MEMBERS)}
 real_run = m.run_isolated_verification
 
 class FakeResource:
@@ -392,7 +307,7 @@ def blocked_case(label, platform, net, which_val):
     m._upload_worker_binary = lambda *a, **k: (_ for _ in ()).throw(AssertionError('upload on ' + label))
     def fake_post(url, oidc, payload, timeout_s=30):
         calls.append(payload['action'])
-        if payload['action'] == 'maintenance_tick': return {'success': True}
+        if payload['action'] == 'maintenance_tick': return ${PY_TICK_OK}
         if payload['action'] == 'claim_lease': return {'success': True, 'leased': True, 'lease': {'proof_id': 'p1', 'lease_token': 'l1', 'stage': 'certificate_check'}}
         raise AssertionError('unexpected action on ' + label + ': ' + payload['action'])
     m._post_worker_json = fake_post
@@ -432,10 +347,10 @@ class FakePopen:
         reqp = cmd[cmd.index('--req') + 1]
         outp = cmd[cmd.index('--out') + 1]
         req = json.load(open(reqp))
-        if req.get('op') == 'verify_certificate':
-            res = {'ok': True, 'base_pdf_b64': 'JVBERi0xLjQK', 'certificate_sha256': 'c' * 64, 'fields': {'brand_name': 'X'}, 'base_pdf_sha256': 'b' * 64, 'statement_digest': 's' * 64, 'receipt_sha256': 'e' * 64, 'signer_fingerprint_sha256': 'f' * 64, 'digest_alg': 'sha256'}
+        if req.get('op') in ('read_certificate', 'verify_certificate'):
+            res = {'ok': True, 'picture_png_b64': 'cG5n', 'holder_kind': 'individual', 'base_pdf_b64': 'JVBERi0xLjQK', 'certificate_sha256': 'c' * 64, 'fields': {'brand_name': 'X'}, 'base_pdf_sha256': 'b' * 64, 'statement_digest': 's' * 64, 'receipt_sha256': 'e' * 64, 'signer_fingerprint_sha256': 'f' * 64, 'digest_alg': 'sha256'}
         else:
-            res = {'ok': True, 'signed_letter_sha256': 'a' * 64, 'base_pdf_sha256': 'b' * 64, 'signer_fingerprint': 'g' * 64, 'hash_alg': 'sha256', 'linkage_method': 'x509'}
+            res = {'ok': True, 'signed_letter_sha256': 'a' * 64, 'base_pdf_sha256': 'b' * 64, 'signer_fingerprint': 'g' * 64, 'hash_alg': 'sha256', 'linkage_method': 'certified_name_match', 'evidence_mode': 'personal_name_match_v1', 'letter_profile': 'vida-personal-v1', 'holder_kind': 'individual', 'name_match': True, 'coverage': 'ENTIRE_SIGNED_REVISION_WITH_DSS', 'evidence_valid_until': '2027-01-01T00:00:00Z', 'timestamp_status': 'present_untrusted_time'}
         json.dump(res, open(outp, 'w'))
         self.returncode = 0
     def poll(self): return 0
@@ -450,21 +365,23 @@ posted = []
 fetches = []
 def fake_post_working(url, oidc, payload, timeout_s=30):
     posted.append(payload['action'])
-    if payload['action'] == 'maintenance_tick': return {'success': True}
+    if payload['action'] == 'maintenance_tick': return ${PY_TICK_OK}
     if payload['action'] == 'claim_lease':
         return {'success': True, 'leased': True, 'lease': leases.pop(0)} if leases else {'success': True, 'leased': False}
     if payload['action'] == 'fetch_lease_input':
         if payload['proof_id'] == 'p1':
-            return {'success': True, 'certificate_sha256': 'c' * 64, 'pinned_fingerprints': [], 'listing': {}, 'claimed': {}, 'letter_template': {}, 'purpose': 'badge'}
-        return {'success': True, 'certificate_sha256': 'c' * 64, 'snapshot_digest': 'd' * 64, 'statement_digest': 's' * 64, 'attestation_id': 'att', 'attestation_version': 1, 'base_pdf_sha256': 'b' * 64, 'signed_letter_sha256': 'a' * 64, 'provider_trust_anchors_b64': []}
-    if payload['action'] == 'submit_lease_result': return {'success': True}
+            return {'success': True, 'operation_id': 'op', 'certificate_sha256': 'c' * 64, 'pinned_fingerprints': [], 'listing': {}, 'claimed': {}, **V1, 'letter_template': V1, 'purpose': 'badge'}
+        return {'success': True, 'operation_id': 'op', 'certificate_sha256': 'c' * 64, **V1, 'evidence_mode': 'personal_name_match_v1', 'letter_profile': 'vida-personal-v1', 'snapshot_digest': 'd' * 64, 'statement_digest': 's' * 64, 'base_pdf_sha256': 'b' * 64, 'signed_letter_sha256': 'a' * 64}
+    if payload['action'] == 'submit_lease_result':
+        return {'success': True, 'proof_id': payload['proof_id'], 'operation_id': 'op', 'stage': payload['stage'], 'outcome': 'granted' if payload['stage'] == 'letter_check' else 'awaiting_signature', 'replayed': False}
     return {'success': False}
 m._post_worker_json = fake_post_working
-m._fetch_worker_binary = lambda site, oidc, pid, tok, role, sha='': (fetches.append(role) or b'%PDF-1.4\\\\n')
-m._upload_worker_binary = lambda *a, **k: {'success': True, 'base_file_id': 'bf1'}
+m._fetch_worker_binary = lambda site, oidc, pid, tok, role, sha='', **k: (fetches.append(role) or b'%PDF-1.4\\\\n')
+m._upload_worker_binary = lambda *a, **k: {'success': True, 'proof_id': a[2], 'base_file_id': 'bf1', 'base_pdf_sha256': m.sha256_hex(a[4]), 'object_version': 'v1'}
 s = m.run_worker_cycle('https://franchisee.id', 'aud', max_items=2)
 assert s['errors'] == 0 and s['claimed'] == 2 and s['passed'] == 2, repr(s)
-assert len(cmds) == 2 and all(c[0] == '/usr/bin/unshare' and '-r' in c and '-n' in c and '--' in c for c in cmds), repr(cmds)
+# Certificate: one run to read the picture and one to verify with the readings. Letter: one.
+assert len(cmds) == 3 and all(c[0] == '/usr/bin/unshare' and '-r' in c and '-n' in c and '--' in c for c in cmds), repr(cmds)
 assert fetches == ['certificate', 'base_letter', 'signed_letter'], repr(fetches)
 assert posted.count('fetch_lease_input') == 2 and posted.count('submit_lease_result') == 2, repr(posted)
 print('F01_ISOLATION_GATE_OK')
@@ -477,9 +394,8 @@ print('F01_ISOLATION_GATE_OK')
   const db = createD1LikeDb();
   const privBucket = createFakeR2Bucket();
   const pubBucket = createFakeR2Bucket();
-  await seedFixtures(db, djkiPinHex, provCaCert.certDer);
+  await seedFixtures(db, djkiPinHex);
   const oidc = buildOidcEnv();
-  // Note: NO BRAND_PROOF_HOLDER_ID_RESOLVER env callback — tests production DB attestation table!
   const envBase = {
     franchise_db: db,
     BRAND_PROOF_PRIVATE_BUCKET: privBucket,
@@ -523,9 +439,9 @@ print('F01_ISOLATION_GATE_OK')
 
   // F01: route/version gate & OIDC checks
   assert.equal((await core.loadActiveProofControl(db, { BRAND_PROOF_AUTO_ENABLED: "1" })).autoEnabled, false, "F01: test policy blocked in production");
-  db.raw.prepare(`UPDATE brand_proof_policies SET verifier_route = 'pages' WHERE policy_version = 'pol-test-v1'`).run();
+  db.raw.prepare(`UPDATE brand_proof_policies SET verifier_route = 'pages' WHERE policy_version = 'bp-vida-personal-name-v1'`).run();
   assert.equal((await core.loadActiveProofControl(db, envBase)).autoEnabled, false, "F01: pages route ineligible");
-  db.raw.prepare(`UPDATE brand_proof_policies SET verifier_route = 'actions_pyhanko', verifier_version = 'pyhanko-0.38.2-v1' WHERE policy_version = 'pol-test-v1'`).run();
+  db.raw.prepare(`UPDATE brand_proof_policies SET verifier_route = 'actions_pyhanko', verifier_version = 'pyhanko-0.38.2-v2' WHERE policy_version = 'bp-vida-personal-name-v1'`).run();
   assert.equal((await route.verifyWorkerOidcJwt(`Bearer ${oidc.signJwt()}`, oidc.env)).ok, true);
   assert.equal((await route.verifyWorkerOidcJwt(`Bearer ${oidc.signJwt({ repository: "evil/repo" })}`, oidc.env)).error, "OIDC_REPO_MISMATCH");
 
@@ -548,12 +464,12 @@ print('F01_ISOLATION_GATE_OK')
     id, purpose, site_id, publication_id, franchise_id, requester_user_id, requester_identity_id,
     target_owner_user_id, target_slug, material_generation, snapshot_digest, grant_type, state,
     upload_deadline_at, policy_version, activation_version, certificate_sha256,
-    claimed_registration_number, claimed_class, permission_end, next_eligible_at, created_at, updated_at
+    claimed_registration_number, claimed_class, evidence_mode, next_eligible_at, created_at, updated_at
   ) VALUES (
     'bp_e2e_1', 'badge', 'site_franchisee_id', 'pub_1', 'fr_1', 'user_owner', 'ident_owner',
     'user_owner', 'kopi-sintetis', 1, 'snap1', 'owner', 'certificate_check',
-    '2099-01-01 00:00:00', 'pol-test-v1', 1, ?,
-    'IDM000123456', '43', '2030-01-01', '2026-01-01 00:00:00', '2026-12-27 04:00:00', '2026-12-27 04:00:00'
+    '2099-01-01 00:00:00', 'bp-vida-personal-name-v1', 1, ?,
+    'IDM000123456', '43', 'personal_name_match_v1', '2026-01-01 00:00:00', '2026-12-27 04:00:00', '2026-12-27 04:00:00'
   )`).run(certSha);
   db.raw.prepare(`INSERT INTO brand_proof_files (id, proof_id, role, object_key, object_version, size_bytes, sha256, state, purge_due_at) VALUES ('bpf_e2e_cert', 'bp_e2e_1', 'certificate', 'bp/e2e/cert.pdf', ?, ?, ?, 'stored', '2099-01-01 00:00:00')`).run(certPut1.version, goodCertPdf.length, certSha);
 
@@ -632,7 +548,7 @@ print('F01_ISOLATION_GATE_OK')
     listing: inp1.json.listing,
     claimed: inp1.json.claimed,
     purpose: inp1.json.purpose,
-    now_iso: nowIso,
+    now_iso: inp1.json.now_iso,
     letter_payload: { ...inp1.json.letter_template, nonce: nonce1 },
   }]);
   assert.equal(pyCert1.ok, true);
@@ -665,15 +581,14 @@ print('F01_ISOLATION_GATE_OK')
     base_pdf_sha256: pyCert1.base_pdf_sha256,
     statement_digest: pyCert1.statement_digest,
     signing_time_untrusted: pyCert1.signing_time_untrusted,
+    holder_kind: pyCert1.holder_kind,
   });
   assert.equal(sub1.status, 200, `F07 cert stage commit failed: ${JSON.stringify(sub1)}`);
   assert.equal(sub1.json.state, "awaiting_signature");
   assert.ok((db.raw.prepare(`SELECT signing_time_untrusted FROM brand_proofs WHERE id = 'bp_e2e_1'`).get() as any).signing_time_untrusted, "F04: signing_time_untrusted recorded");
 
   // Stage 2: sign returned base letter, stream inputs, test F07 mismatched base digest -> 409!
-  const signed1Bytes = signAuthorizationLetterIncremental(base1Bytes, {
-    signerKey: ownerLeafKey.privateKey, signerCert: ownerLeafCert, extraCerts: [provCaCert.certDer], hashAlg: "sha256", crlDer: goodCrl,
-  });
+  const signed1Bytes = signVidaLetter(base1Bytes, "Budi Sintetis");
   const signed1Sha = hexSha(signed1Bytes);
   const sigPut1 = await privBucket.put("bp/e2e/signed.pdf", signed1Bytes);
   db.raw.prepare(`INSERT INTO brand_proof_files (id, proof_id, role, object_key, object_version, size_bytes, sha256, state, purge_due_at) VALUES ('bpf_e2e_sig', 'bp_e2e_1', 'signed_letter', 'bp/e2e/signed.pdf', ?, ?, ?, 'stored', '2099-01-01 00:00:00')`).run(sigPut1.version, signed1Bytes.length, signed1Sha);
@@ -682,7 +597,8 @@ print('F01_ISOLATION_GATE_OK')
   const claim2 = await workerJson({ action: "claim_lease", worker_id: "test-runner" });
   const inp2 = await workerJson({ action: "fetch_lease_input", proof_id: "bp_e2e_1", ...carriedLease(claim2.json.lease) });
   assert.equal(inp2.status, 200);
-  assert.equal(inp2.json.expected_holder_id, "HOLDER-ID-BUDI-001", "F06: production attestation DB resolved holder ID");
+  assert.equal(inp2.json.expected_holder_name, "Budi Sintetis", "F06: the name read from the certificate");
+  assert.equal("expected_holder_id" in inp2.json || "attestation_id" in inp2.json, false, "F06: no attestation in the lease");
   assert.equal(inp2.json.base_pdf_b64, undefined, "F01: letter metadata excludes base64 PDF");
 
   const binBase2 = await workerStream({ action: "fetch_lease_input", proof_id: "bp_e2e_1", ...carriedLease(claim2.json.lease), file_role: "base_letter" });
@@ -691,12 +607,13 @@ print('F01_ISOLATION_GATE_OK')
     op: "verify_letter",
     signed_letter_b64: b64(binSig2.bytes),
     base_pdf_b64: b64(binBase2.bytes),
-    provider_trust_anchors_b64: inp2.json.provider_trust_anchors_b64,
     expected_holder_name: inp2.json.expected_holder_name,
-    expected_holder_id: inp2.json.expected_holder_id,
-    now_iso: nowIso,
+    holder_kind: inp2.json.holder_kind,
+    issued_at: inp2.json.issued_at,
+    deadline_at: inp2.json.deadline_at,
+    now_iso: inp2.json.now_iso,
   }]);
-  assert.equal(pyLet2.ok, true);
+  assert.equal(pyLet2.ok, true, `letter: ${JSON.stringify(pyLet2)}`);
 
   // F07 positive + exact idempotent replay + changed signer_fingerprint rejection!
   const validSub2Body = {
@@ -708,26 +625,32 @@ print('F01_ISOLATION_GATE_OK')
     ok: true,
     snapshot_digest: inp2.json.snapshot_digest,
     statement_digest: inp2.json.statement_digest,
-    attestation_id: inp2.json.attestation_id,
-    attestation_version: inp2.json.attestation_version,
+    challenge_hash: inp2.json.challenge_hash,
     certificate_sha256: certSha,
     signed_letter_sha256: pyLet2.signed_letter_sha256,
     base_pdf_sha256: pyLet2.base_pdf_sha256,
     signer_fingerprint: pyLet2.signer_fingerprint,
     hash_alg: pyLet2.hash_alg,
     linkage_method: pyLet2.linkage_method,
+    evidence_mode: pyLet2.evidence_mode,
+    letter_profile: pyLet2.letter_profile,
+    holder_kind: pyLet2.holder_kind,
+    name_match: pyLet2.name_match,
+    coverage: pyLet2.coverage,
+    evidence_valid_until: pyLet2.evidence_valid_until,
+    timestamp_status: pyLet2.timestamp_status,
   };
   // F07 negative: 64-zero base_pdf_sha256 MUST return 409 with zero state change!
   const badBaseSub = await workerJson({ ...validSub2Body, base_pdf_sha256: "0".repeat(64) });
   assert.equal(badBaseSub.status, 409, "F07: mismatched base_pdf_sha256 rejected");
   assert.equal((db.raw.prepare(`SELECT state FROM brand_proofs WHERE id = 'bp_e2e_1'`).get() as any).state, "letter_check", "F07: proof unchanged after mismatch");
 
-  // F07 negative: revoking the holder attestation immediately before commit MUST return 409 with zero grant!
-  db.raw.prepare(`UPDATE brand_proof_holder_attestations SET revoked_at = datetime('now') WHERE id = 'att_budi_1'`).run();
-  const revokedAttSub = await workerJson(validSub2Body);
-  assert.equal(revokedAttSub.status, 409, "F07: revoked holder attestation blocks grant commit");
-  assert.equal((db.raw.prepare(`SELECT state FROM brand_proofs WHERE id = 'bp_e2e_1'`).get() as any).state, "letter_check", "F07: state unchanged after revoked attestation");
-  db.raw.prepare(`UPDATE brand_proof_holder_attestations SET revoked_at = NULL WHERE id = 'att_budi_1'`).run();
+  // F07 negative: an account block placed immediately before commit MUST return 409 with zero grant!
+  db.raw.prepare(`INSERT INTO user_blocks (id, user_id, email_hash, acknowledged_at, acknowledgement_version) VALUES ('blk_f07', 'user_owner', 'dummy-hash', datetime('now'), 'dummy-v1')`).run();
+  const blockedSub = await workerJson(validSub2Body);
+  assert.equal(blockedSub.status, 409, "F07: a blocked account cannot be granted");
+  assert.equal((db.raw.prepare(`SELECT state FROM brand_proofs WHERE id = 'bp_e2e_1'`).get() as any).state, "letter_check", "F07: state unchanged after the block");
+  db.raw.prepare(`UPDATE user_blocks SET revoked_at = datetime('now') WHERE id = 'blk_f07'`).run();
 
   const sub2 = await workerJson(validSub2Body);
   assert.equal(sub2.status, 200, `F07 grant commit failed: ${JSON.stringify(sub2)}`);
@@ -740,19 +663,19 @@ print('F01_ISOLATION_GATE_OK')
 
   // ── 4. F10: SQL eligibility (test/disabled/identity), duplicate role, delivery receipt! ──
   const defaultBuildRows = db.raw.prepare(BUILD_LISTING_SQL).all() as any[];
-  assert.equal(defaultBuildRows.find((r) => r.id === "fr_1").brand_proof_checked, 0, "F10: default BUILD_LISTING_SQL rejects test policy");
+  assert.equal(defaultBuildRows.find((r) => r.id === "fr_1").brand_name_match, 0, "F10: default BUILD_LISTING_SQL rejects test policy");
   const testBuildRows = db.raw.prepare((buildListingSql as any)("site_franchisee_id", { allowTestPolicy: true })).all() as any[];
   const fr1Rows = testBuildRows.filter((r) => r.id === "fr_1");
   assert.equal(fr1Rows.length, 1, "F10: owner with both network & site roles produces EXACTLY 1 row");
-  assert.equal(fr1Rows[0].brand_proof_checked, 1);
-  assert.equal(fr1Rows[0].brand_proof_expiry_date, "2035-01-01");
-  assert.ok(renderDisclosureList(fr1Rows[0]).includes("Diperiksa"), "F10: dated check shown");
-  assert.equal(renderDisclosureJson(fr1Rows[0]).brand_proof?.expiry_date, "2035-01-01");
+  assert.equal(fr1Rows[0].brand_name_match, 1);
+  assert.equal(fr1Rows[0].brand_name_match_expiry, "2035-01-01");
+  assert.ok(renderDisclosureList(fr1Rows[0]).includes("Nama dicocokkan pada"), "F10: dated match shown");
+  assert.equal(renderDisclosureJson(fr1Rows[0]).brand_name_match?.expiry_date, "2035-01-01");
 
   // Disabled policy -> 0!
-  db.raw.prepare(`UPDATE brand_proof_policies SET enabled = 0 WHERE policy_version = 'pol-test-v1'`).run();
-  assert.equal((db.raw.prepare((buildListingSql as any)("site_franchisee_id", { allowTestPolicy: true })).all() as any[]).find((r) => r.id === "fr_1").brand_proof_checked, 0, "F10: disabled policy yields 0");
-  db.raw.prepare(`UPDATE brand_proof_policies SET enabled = 1 WHERE policy_version = 'pol-test-v1'`).run();
+  db.raw.prepare(`UPDATE brand_proof_policies SET enabled = 0 WHERE policy_version = 'bp-vida-personal-name-v1'`).run();
+  assert.equal((db.raw.prepare((buildListingSql as any)("site_franchisee_id", { allowTestPolicy: true })).all() as any[]).find((r) => r.id === "fr_1").brand_name_match, 0, "F10: disabled policy yields 0");
+  db.raw.prepare(`UPDATE brand_proof_policies SET enabled = 1 WHERE policy_version = 'bp-vida-personal-name-v1'`).run();
 
   // F09: exact slug lookup on get-franchises.js + checked_at in disclosure!
   const gfRes = await getFranchises.onRequestGet({
@@ -763,21 +686,21 @@ print('F01_ISOLATION_GATE_OK')
   assert.equal(gfJson.success, true);
   assert.equal(gfJson.data.length, 1);
   assert.equal(gfJson.data[0].slug, "kopi-sintetis", "F09: get-franchises filters exact slug");
-  // The default test-policy feed shows no checked proof; the same row, marked qualified in memory, is dated;
+  // The default test-policy feed shows no match; the same row, marked qualified in memory, is dated;
   // after invalidation there is none again.
   const feedProof = async () => ((await (await getFranchises.onRequestGet({
     request: new Request("https://franchisee.id/get-franchises?slug=kopi-sintetis&limit=1"),
     env: { franchise_db: db },
-  })).json()) as any).data[0].disclosure.brand_proof;
-  assert.equal(gfJson.data[0].disclosure.brand_proof, null, "F10: a test policy shows no checked proof");
-  db.raw.prepare(`UPDATE brand_proof_policies SET is_test_policy = 0 WHERE policy_version = 'pol-test-v1'`).run();
-  const decidedOn = (db.raw.prepare(`SELECT substr(decision_at, 1, 10) AS d FROM brand_proofs WHERE id = 'bp_e2e_1'`).get() as any).d;
+  })).json()) as any).data[0].disclosure.brand_name_match;
+  assert.equal(gfJson.data[0].disclosure.brand_name_match, null, "F10: a test policy shows no match");
+  db.raw.prepare(`UPDATE brand_proof_policies SET is_test_policy = 0 WHERE policy_version = 'bp-vida-personal-name-v1'`).run();
+  const decidedOn = (db.raw.prepare(`SELECT date(decision_at, '+7 hours') AS d FROM brand_proofs WHERE id = 'bp_e2e_1'`).get() as any).d;
   assert.equal((await feedProof())?.checked_at, decidedOn, "F10: get-franchises passes the decision date");
   db.raw.exec("SAVEPOINT feed_invalidation");
   db.raw.prepare(`UPDATE franchises SET phone = '08999999999' WHERE id = 'fr_1'`).run();
-  assert.equal(await feedProof(), null, "F10: no checked proof after invalidation");
+  assert.equal(await feedProof(), null, "F10: no match after invalidation");
   db.raw.exec("ROLLBACK TO feed_invalidation; RELEASE feed_invalidation");
-  db.raw.prepare(`UPDATE brand_proof_policies SET is_test_policy = 1 WHERE policy_version = 'pol-test-v1'`).run();
+  db.raw.prepare(`UPDATE brand_proof_policies SET is_test_policy = 1 WHERE policy_version = 'bp-vida-personal-name-v1'`).run();
 
   // F10: keyed receipt lookup returns pending for granted badge!
   const dsMap = await core.lookupDeliveryStatusBatch(db, ["bp_e2e_1"]);
@@ -790,116 +713,9 @@ print('F01_ISOLATION_GATE_OK')
   db.raw.prepare(`DELETE FROM user_roles WHERE id = 'r_own_sib'`).run();
   assert.equal((db.raw.prepare(`SELECT state FROM brand_proofs WHERE id = 'bp_e2e_1'`).get() as any).state, "granted");
 
-  // ── 5. F09: Real leased takedown from complainant + mark expiry across Jakarta midnight + admin restore! ──
-  db.raw.prepare(`INSERT INTO brand_proof_generations (site_id, publication_id, franchise_id, generation) VALUES ('site_franchisee_id', 'pub_imp', 'fr_imp', 1)`).run();
-  const tdCertSha = hexSha(goodCertPdf);
-  const tdBaseSha = hexSha(base1Bytes);
-  const tdSigSha = hexSha(signed1Bytes);
-  db.raw.prepare(`INSERT INTO brand_proofs (
-    id, purpose, site_id, publication_id, franchise_id, requester_user_id, requester_identity_id,
-    target_owner_user_id, target_slug, material_generation, snapshot_digest, grant_type, state,
-    upload_deadline_at, challenge_expires_at, policy_version, activation_version,
-    certificate_sha256, base_pdf_sha256, statement_digest, signed_letter_sha256, challenge_hash,
-    registration_number, registration_canonical, cert_brand_name, cert_class, cert_goods_services,
-    holder_display_name, protection_start, protection_end, claimed_registration_number, claimed_class,
-    lease_token, lease_owner, lease_expires_at, next_eligible_at, created_at, updated_at
-  ) VALUES (
-    'bp_td_1', 'takedown', 'site_franchisee_id', 'pub_imp', 'fr_imp', 'user_complainant', 'ident_comp',
-    'user_owner2', 'merek-impostor', 1, 'snap_td', 'takedown_owner', 'letter_check',
-    '2099-01-01 00:00:00', '2099-01-01 00:00:00', 'pol-test-v1', 1,
-    ?, ?, 'st_td_1', ?, 'ch_td_1',
-    'IDM000999888', 'IDM000999888', 'Merek Impostor', '43', 'Kafe dan restoran',
-    'Pemegang Asli', '2020-01-01', '2026-12-26', 'IDM000999888', '43',
-    'lease_td_1', 'test-runner', '2099-01-01 00:00:00', '2099-01-01 00:00:00', '2026-12-27 04:00:00', '2026-12-27 04:00:00'
-  )`).run(tdCertSha, tdBaseSha, tdSigSha);
-  db.raw.prepare(`INSERT INTO brand_proof_challenges (challenge_hash, proof_id, purpose, site_id, publication_id, requester_user_id, base_pdf_sha256, statement_digest, expires_at) VALUES ('ch_td_1', 'bp_td_1', 'takedown', 'site_franchisee_id', 'pub_imp', 'user_complainant', ?, 'st_td_1', '2099-01-01 00:00:00')`).run(tdBaseSha);
-  db.raw.prepare(`INSERT INTO brand_proof_files (id, proof_id, role, object_key, object_version, size_bytes, sha256, state, purge_due_at) VALUES ('bpf_td_c', 'bp_td_1', 'certificate', 'bp/td/c.pdf', 'v1', 100, ?, 'stored', '2099-01-01 00:00:00')`).run(tdCertSha);
-  // The receipt covers the facts the successful decision below reads (expiry 2035 after the midnight case).
-  const tdReceipt = await core.certificateReceipt({
-    certificate_sha256: tdCertSha, base_pdf_sha256: tdBaseSha, statement_digest: "st_td_1", challenge_hash: "ch_td_1",
-    fields: {
-      registration_number: "IDM000999888", registration_canonical: "IDM000999888", brand_name: "Merek Impostor",
-      trademark_class: "43", goods_services: "Kafe dan restoran", holder_display_name: "Pemegang Asli",
-      protection_start: "2020-01-01", protection_end: "2035-01-01",
-    },
-  });
-  db.raw.prepare(`INSERT INTO brand_proof_files (id, proof_id, role, object_key, object_version, size_bytes, sha256, receipt_sha256, state, purge_due_at) VALUES ('bpf_td_b', 'bp_td_1', 'base_letter', 'bp/td/b.pdf', 'v2', 100, ?, ?, 'stored', '2099-01-01 00:00:00')`).run(tdBaseSha, tdReceipt);
-  db.raw.prepare(`INSERT INTO brand_proof_files (id, proof_id, role, object_key, object_version, size_bytes, sha256, state, purge_due_at) VALUES ('bpf_td_s', 'bp_td_1', 'signed_letter', 'bp/td/s.pdf', 'v3', 100, ?, 'stored', '2099-01-01 00:00:00')`).run(tdSigSha);
-
-  const tdSnapshot = await core.currentSnapshotDigest(db, db.raw.prepare(`SELECT * FROM brand_proofs WHERE id = 'bp_td_1'`).get());
-  const tdAttestation = db.raw.prepare(`SELECT id, attestation_version FROM brand_proof_holder_attestations WHERE registration_canonical = 'IDM000999888'`).get() as any;
-  db.raw.prepare(`UPDATE brand_proofs SET snapshot_digest = ?, attestation_id = ?, attestation_version = ? WHERE id = 'bp_td_1'`)
-    .run(tdSnapshot, tdAttestation.id, tdAttestation.attestation_version);
-  const tdBinding = { statementDigest: "st_td_1", snapshotDigest: tdSnapshot, attestationId: tdAttestation.id, attestationVersion: tdAttestation.attestation_version };
-
-  // F09: mark ended 2026-12-26 -> rejected on 2026-12-27 (Jakarta midnight)!
-  const tdExpired = await core.commitTakedownHide(db, {
-    proofId: "bp_td_1",
-    leaseToken: "lease_td_1",
-    certificateSha256: tdCertSha,
-    basePdfSha256: tdBaseSha,
-    ...tdBinding,
-    signedLetterSha256: tdSigSha,
-    now: new Date("2026-12-26T17:00:00Z"), // 2026-12-27 00:00:00 WIB
-    env: envBase,
-  });
-  assert.equal(tdExpired.ok, false, "F09: mark expired at Jakarta midnight rejected");
-  assert.equal(tdExpired.error, "TRADEMARK_EXPIRED");
-
-  // Unleased awaiting_signature rejected!
-  db.raw.prepare(`UPDATE brand_proofs SET protection_end = '2035-01-01', state = 'awaiting_signature', lease_token = NULL WHERE id = 'bp_td_1'`).run();
-  const tdUnleased = await core.commitTakedownHide(db, {
-    proofId: "bp_td_1",
-    certificateSha256: tdCertSha,
-    basePdfSha256: tdBaseSha,
-    ...tdBinding,
-    signedLetterSha256: tdSigSha,
-    now: nowDate,
-    env: envBase,
-  });
-  assert.equal(tdUnleased.ok, false, "F07/F09: unleased awaiting_signature rejected");
-
-  // F09: real late unresolved dispute_pending registration block MUST reject hide with zero side effects!
-  db.raw.prepare(`UPDATE brand_proofs SET state = 'letter_check', lease_token = 'lease_td_1', lease_expires_at = '2099-01-01 00:00:00' WHERE id = 'bp_td_1'`).run();
-  db.raw.prepare(`INSERT INTO brand_proof_registration_blocks (jurisdiction, registration_canonical, site_id, reason_code) VALUES ('ID', 'IDM000999888', 'site_franchisee_id', 'dispute_pending')`).run();
-  const tdBlocked = await core.commitTakedownHide(db, {
-    proofId: "bp_td_1",
-    leaseToken: "lease_td_1",
-    certificateSha256: tdCertSha,
-    basePdfSha256: tdBaseSha,
-    ...tdBinding,
-    signedLetterSha256: tdSigSha,
-    now: nowDate,
-    env: envBase,
-  });
-  assert.equal(tdBlocked.ok, false, "F09: unresolved dispute_pending block prevents automatic hide");
-  assert.equal(tdBlocked.error, "REGISTRATION_BLOCKED");
-  assert.equal((db.raw.prepare(`SELECT publication_status FROM franchise_site_publications WHERE id = 'pub_imp'`).get() as any).publication_status, "published", "F09: publication stays published");
-  assert.equal((db.raw.prepare(`SELECT COUNT(*) AS n FROM listing_moderation_holds WHERE publication_id = 'pub_imp'`).get() as any).n, 0, "F09: zero automatic hold on blocked registration");
-  db.raw.prepare(`DELETE FROM brand_proof_registration_blocks WHERE registration_canonical = 'IDM000999888'`).run();
-
-  // Real leased takedown succeeds & keyed receipt finds the hide even though entity_type is publication!
-  const tdOk = await core.commitTakedownHide(db, {
-    proofId: "bp_td_1",
-    leaseToken: "lease_td_1",
-    certificateSha256: tdCertSha,
-    basePdfSha256: tdBaseSha,
-    ...tdBinding,
-    signedLetterSha256: tdSigSha,
-    now: nowDate,
-    env: envBase,
-  });
-  assert.equal(tdOk.ok, true, `F09: valid takedown failed: ${JSON.stringify(tdOk)}`);
-  assert.equal((await core.lookupDeliveryStatusBatch(db, ["bp_td_1"])).get("bp_td_1"), "pending", "F10: queued hide found via keyed receipt");
-
-  // Actual admin restore clears hold and restores publication!
-  const restoreRes = await handleRestoreModeratedListing(
-    db,
-    { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: "site_franchisee_id", site_id: "site_franchisee_id" }] },
-    { publication_id: "pub_imp", slug: "merek-impostor", expected_publication_status: "hidden", expected_report_id: tdOk.reportId },
-  );
-  assert.equal(restoreRes.status, 200, "F09: actual admin restore succeeded");
-  assert.equal((db.raw.prepare(`SELECT publication_status FROM franchise_site_publications WHERE id = 'pub_imp'`).get() as any).publication_status, "published");
+  // ── 5. F09: the automatic takedown is gone ──
+  assert.equal(core.commitTakedownHide, undefined, "no hide commit exists");
+  assert.equal((db.raw.prepare(`SELECT COUNT(*) AS n FROM listing_moderation_holds`).get() as any).n, 0);
 
   // ── 6. F08: Competing withdrawals + policy suspension retires grants! ──
   const listRes = await handleListBrandProofs(db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: "site_franchisee_id", site_id: "site_franchisee_id" }] }, { query: "kopi", limit: 20, offset: 0 });
@@ -952,8 +768,10 @@ print('F01_ISOLATION_GATE_OK')
   assert.deepEqual(wdStatuses, [200, 409], "F08: competing withdrawals admit exactly 1 winner");
 
   // Policy suspension retires active granted badge and cancels open revisions while preserving blocks!
-  db.raw.prepare(`INSERT INTO brand_proofs (id, purpose, site_id, publication_id, franchise_id, requester_user_id, requester_identity_id, target_owner_user_id, target_slug, material_generation, snapshot_digest, grant_type, state, policy_version, activation_version, jurisdiction, registration_canonical, created_at, updated_at) VALUES ('bp_susp_g', 'badge', 'site_franchisee_id', 'pub_2', 'fr_2', 'user_owner2', 'ident_owner2', 'user_owner2', 'kopi-sintetis-dua', 1, 's', 'owner', 'granted', 'pol-test-v1', 1, 'ID', 'IDM999888777', '2026-12-27 04:00:00', '2026-12-27 04:00:00')`).run();
-  const suspRes = await handleSuspendBrandProofPolicy(db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: "site_franchisee_id", site_id: "site_franchisee_id" }] }, { policy_version: "pol-test-v1", reason: "round4 test suspend" });
+  db.raw.prepare(`INSERT INTO brand_proofs (id, purpose, site_id, publication_id, franchise_id, requester_user_id, requester_identity_id, target_owner_user_id, target_slug, material_generation, snapshot_digest, grant_type, state, policy_version, activation_version, name_match_registration, ${GRANT_COLUMNS}, created_at, updated_at) VALUES ('bp_susp_g', 'badge', 'site_franchisee_id', 'pub_2', 'fr_2', 'user_owner2', 'ident_owner2', 'user_owner2', 'kopi-sintetis-dua', 1, 's', 'owner', 'granted', 'bp-vida-personal-name-v1', 1, 'IDM999888777', ${GRANT_VALUES}, '2026-12-27 04:00:00', '2026-12-27 04:00:00')`).run();
+  assert.equal((db.raw.prepare(`SELECT COUNT(*) AS n FROM brand_proof_registration_blocks`).get() as any).n, 0, "F08: withdrawing a name match blocks no registration");
+  db.raw.prepare(`INSERT INTO brand_proof_registration_blocks (jurisdiction, registration_canonical, site_id, reason_code) VALUES ('ID', 'IDM999888777', 'site_franchisee_id', 'dispute_pending')`).run();
+  const suspRes = await handleSuspendBrandProofPolicy(db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: "site_franchisee_id", site_id: "site_franchisee_id" }] }, { policy_version: "bp-vida-personal-name-v1", reason: "round4 test suspend" });
   assert.equal(suspRes.status, 200);
   assert.equal((db.raw.prepare(`SELECT state FROM brand_proofs WHERE id = 'bp_susp_g'`).get() as any).state, "withdrawn", "F08: policy suspension retires active grant");
   assert.ok((db.raw.prepare(`SELECT COUNT(*) AS n FROM brand_proof_registration_blocks WHERE resolved_at IS NULL`).get() as any).n >= 1, "F08: explicit registration block preserved");
@@ -961,7 +779,7 @@ print('F01_ISOLATION_GATE_OK')
   // ── 7. F12: Exact late-put race + 30-day purge deletes challenges! ─────
   const raceDb = createD1LikeDb();
   const raceBucket = createFakeR2Bucket();
-  await seedFixtures(raceDb, djkiPinHex, provCaCert.certDer);
+  await seedFixtures(raceDb, djkiPinHex);
   const raceEnv = { ...envBase, franchise_db: raceDb, BRAND_PROOF_PRIVATE_BUCKET: raceBucket };
   const ownerActor = { id: "user_owner", identity_id: "ident_owner", status: "active", roles: [{ role: "franchisor", scope_type: "site", site_id: "site_franchisee_id" }] };
 
@@ -977,7 +795,7 @@ print('F01_ISOLATION_GATE_OK')
 
   // Seed a started proof directly to exercise the exact cancel-during-put race!
   raceDb.raw.prepare(`INSERT INTO brand_proof_generations (site_id, publication_id, franchise_id, generation) VALUES ('site_franchisee_id', 'pub_1', 'fr_1', 1)`).run();
-  raceDb.raw.prepare(`INSERT INTO brand_proofs (id, purpose, site_id, publication_id, franchise_id, requester_user_id, requester_identity_id, target_owner_user_id, target_slug, material_generation, snapshot_digest, grant_type, state, upload_deadline_at, policy_version, activation_version, claimed_registration_number, claimed_class, created_at, updated_at) VALUES ('bp_race_put', 'badge', 'site_franchisee_id', 'pub_1', 'fr_1', 'user_owner', 'ident_owner', 'user_owner', 'kopi-sintetis', 1, 's', 'owner', 'started', '2099-01-01 00:00:00', 'pol-test-v1', 1, 'IDM000123456', '43', '2026-12-27 04:00:00', '2026-12-27 04:00:00')`).run();
+  raceDb.raw.prepare(`INSERT INTO brand_proofs (id, purpose, site_id, publication_id, franchise_id, requester_user_id, requester_identity_id, target_owner_user_id, target_slug, material_generation, snapshot_digest, grant_type, state, upload_deadline_at, policy_version, activation_version, claimed_registration_number, claimed_class, created_at, updated_at) VALUES ('bp_race_put', 'badge', 'site_franchisee_id', 'pub_1', 'fr_1', 'user_owner', 'ident_owner', 'user_owner', 'kopi-sintetis', 1, 's', 'owner', 'started', '2099-01-01 00:00:00', 'bp-vida-personal-name-v1', 1, 'IDM000123456', '43', '2026-12-27 04:00:00', '2026-12-27 04:00:00')`).run();
 
   let resolvePut!: () => void;
   const putStarted = new Promise<void>((r) => {
@@ -1020,7 +838,7 @@ print('F01_ISOLATION_GATE_OK')
 
   // F13: atomic reserveAndCreateFileSlot rolls back bytes completely on duplicate slot!
   const leakDb = createD1LikeDb();
-  await seedFixtures(leakDb, djkiPinHex, provCaCert.certDer);
+  await seedFixtures(leakDb, djkiPinHex);
   leakDb.raw.prepare(`INSERT INTO brand_proof_generations (site_id, publication_id, franchise_id, generation) VALUES ('site_franchisee_id', 'pub_1', 'fr_1', 1)`).run();
   leakDb.raw.prepare(`INSERT INTO brand_proofs (id, purpose, site_id, publication_id, franchise_id, requester_user_id, requester_identity_id, target_owner_user_id, target_slug, material_generation, snapshot_digest, grant_type, state, created_at, updated_at) VALUES ('bp_leak', 'badge', 'site_franchisee_id', 'pub_1', 'fr_1', 'user_owner', 'ident_owner', 'user_owner', 'kopi-sintetis', 1, 's', 'owner', 'started', datetime('now'), datetime('now'))`).run();
   const s1 = await core.reserveAndCreateFileSlot(leakDb, { fileId: "f_ok", proofId: "bp_leak", role: "certificate", objectKey: "bp/l/1.pdf", sizeBytes: 1234, sha256: "a".repeat(64), purgeDueAt: "2099-01-01 00:00:00", now: nowDate });
@@ -1030,15 +848,18 @@ print('F01_ISOLATION_GATE_OK')
   assert.equal(s2.reason, "duplicate_file_slot");
   assert.equal((leakDb.raw.prepare(`SELECT r2_bytes_outstanding FROM brand_proof_quota_buckets WHERE bucket_key = 'storage:global'`).get() as any).r2_bytes_outstanding, 1234, "F13: zero leaked bytes on duplicate slot conflict");
 
-  // F01: releaseLeaseForInfraRetry reconciles lease and bounds retries at INFRA_MAX_RETRIES (3)!
-  leakDb.raw.prepare(`UPDATE brand_proofs SET state = 'certificate_check', lease_token = 'lt1', lease_expires_at = '2099-01-01 00:00:00' WHERE id = 'bp_leak'`).run();
-  const r1 = await core.releaseLeaseForInfraRetry(leakDb, "bp_leak", "lt1", "timeout", nowDate);
-  assert.equal(r1.ok, true);
+  // F01: a released lease is charged through the one settlement function, bounded at INFRA_MAX_RETRIES (3)!
+  const attempts = createRequire(__filename)("../functions/_brand-proof-attempts.js");
+  leakDb.raw.prepare(`UPDATE brand_proofs SET evidence_mode = 'personal_name_match_v1', policy_version = 'bp-vida-personal-name-v1', activation_version = 1 WHERE id = 'bp_leak'`).run();
+  const releaseLeak = (leaseToken: string) => {
+    leakDb.raw.prepare(`UPDATE brand_proofs SET state = 'certificate_check', lease_token = ?, lease_expires_at = '2099-01-01 00:00:00' WHERE id = 'bp_leak'`).run(leaseToken);
+    return attempts.settleAttempt(leakDb, { BRAND_PROOF_ALLOW_TEST_PINS: "1" }, { proofId: "bp_leak", leaseToken, source: "release", reason: "timeout" }, nowDate);
+  };
+  const r1 = await releaseLeak("lt1");
+  assert.equal(r1.ok, true, JSON.stringify(r1));
   assert.equal(r1.exhausted, false);
-  leakDb.raw.prepare(`UPDATE brand_proofs SET lease_token = 'lt2', lease_expires_at = '2099-01-01 00:00:00' WHERE id = 'bp_leak'`).run();
-  await core.releaseLeaseForInfraRetry(leakDb, "bp_leak", "lt2", "timeout", nowDate);
-  leakDb.raw.prepare(`UPDATE brand_proofs SET lease_token = 'lt3', lease_expires_at = '2099-01-01 00:00:00' WHERE id = 'bp_leak'`).run();
-  const r3 = await core.releaseLeaseForInfraRetry(leakDb, "bp_leak", "lt3", "timeout", nowDate);
+  await releaseLeak("lt2");
+  const r3 = await releaseLeak("lt3");
   assert.equal(r3.exhausted, true, "F01: infra retries bounded at 3");
   assert.equal((leakDb.raw.prepare(`SELECT state FROM brand_proofs WHERE id = 'bp_leak'`).get() as any).state, "unverified");
 
@@ -1055,11 +876,11 @@ print('F01_ISOLATION_GATE_OK')
   // ── 8. F13: Full-backlog maintenance stays strictly inside call budget! ──
   const bgDb = createD1LikeDb();
   const bgBucket = createFakeR2Bucket();
-  await seedFixtures(bgDb, djkiPinHex, provCaCert.certDer);
+  await seedFixtures(bgDb, djkiPinHex);
   for (let i = 0; i < 20; i += 1) {
     bgDb.raw.prepare(`INSERT INTO franchises (id, brand_name, slug, category, subcategory, source_sheet, status, owner_user_id) VALUES (?, ?, ?, 'Makanan & Minuman', 'Kafe', 'FRANCHISOR', 'free', 'user_owner')`).run(`bg_fr_${i}`, `BG Brand ${i}`, `bg-brand-${i}`);
     bgDb.raw.prepare(`INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status) VALUES (?, ?, 'site_franchisee_id', ?, 'published')`).run(`bg_pub_${i}`, `bg_fr_${i}`, `bg-brand-${i}`);
-    bgDb.raw.prepare(`INSERT INTO brand_proofs (id, purpose, site_id, publication_id, franchise_id, requester_user_id, target_slug, material_generation, snapshot_digest, grant_type, state, effective_end_at, created_at, updated_at) VALUES (?, 'badge', 'site_franchisee_id', ?, ?, 'user_owner', ?, 1, 's', 'owner', 'granted', '2020-01-01 00:00:00', '2020-01-01 00:00:00', '2020-01-01 00:00:00')`).run(`bg_exp_${i}`, `bg_pub_${i}`, `bg_fr_${i}`, `bg-brand-${i}`);
+    bgDb.raw.prepare(`INSERT INTO brand_proofs (id, purpose, site_id, publication_id, franchise_id, requester_user_id, target_slug, material_generation, snapshot_digest, grant_type, state, effective_end_at, name_match_registration, ${GRANT_COLUMNS}, created_at, updated_at) VALUES (?, 'badge', 'site_franchisee_id', ?, ?, 'user_owner', ?, 1, 's', 'owner', 'granted', '2020-01-01 00:00:00', 'IDM000123456', ${GRANT_VALUES}, '2020-01-01 00:00:00', '2020-01-01 00:00:00')`).run(`bg_exp_${i}`, `bg_pub_${i}`, `bg_fr_${i}`, `bg-brand-${i}`);
   }
   for (let i = 0; i < 25; i += 1) {
     bgDb.raw.prepare(`INSERT INTO franchises (id, brand_name, slug, category, subcategory, source_sheet, status, owner_user_id) VALUES (?, ?, ?, 'Makanan & Minuman', 'Kafe', 'FRANCHISOR', 'free', 'user_owner2')`).run(`bg_tfr_${i}`, `BG TO ${i}`, `bg-to-${i}`);
@@ -1125,17 +946,15 @@ print('F01_ISOLATION_GATE_OK')
     await new Promise((r) => setTimeout(r, 30));
     return root.innerHTML as string;
   };
-  const renderedHtml = await renderProfile("?takedown=merek-impostor", {
+  const renderedHtml = await renderProfile("?tab=listing&takedown=merek-impostor", {
     owned_franchises: [],
     brand_proofs: [
-      { id: "bp_badge_aw", purpose: "badge", franchise_id: "fr_1", target_slug: "merek-impostor", state: "awaiting_signature" },
       { id: "bp_td_st", purpose: "takedown", franchise_id: "fr_imp", target_slug: "merek-impostor", state: "started" },
-      { id: "bp_td_unv", purpose: "takedown", franchise_id: "fr_imp", target_slug: "merek-impostor", state: "unverified", reason_code: "pdf_unsigned" },
     ],
   });
-  assert.ok(renderedHtml.includes('data-resume-proof-id="bp_td_st"'), "F11: ignores badge awaiting item when purpose=takedown and resumes started complaint");
-  assert.ok(renderedHtml.includes("takedown=merek-impostor"), "F11: complaint uses complaint repair link");
-  assert.ok(renderedHtml.includes("PT Impostor"), "F09: displays verified target identifiers");
+  assert.equal(renderedHtml.includes('data-resume-proof-id="bp_td_st"'), false, "F11: an old complaint revision is not resumed");
+  assert.equal(renderedHtml.includes('value="takedown"'), false, "F11: no complaint form");
+  assert.equal(renderedHtml.includes("PT Impostor"), false, "F09: no complaint target is looked up");
 
   // F11: the first render records exact data-purpose & data-selected-slug!
   const badgeHtml = await renderProfile("?listing=brand-a", {
@@ -1288,10 +1107,11 @@ print('F01_ISOLATION_GATE_OK')
       .replace("&& routeApproved", "")
       .replace('"./_site-publish-queue.js"', '"../../functions/_site-publish-queue.js"')
       .replace('"./_review-guards.js"', '"../../functions/_review-guards.js"')
-      .replace('"../src/lib/public-predicate.mjs"', '"../../src/lib/public-predicate.mjs"');
+      .replace('"../src/lib/public-predicate.mjs"', '"../../src/lib/public-predicate.mjs"')
+      .replace('"../src/lib/brand-proof-versions.mjs"', '"../../src/lib/brand-proof-versions.mjs"');
     writeFileSync(path.join(tmpDir, "_brand-proof-core.js"), brokenCore, "utf8");
     const brokenMod = await import(pathToFileURL(path.join(tmpDir, "_brand-proof-core.js")).href);
-    db.raw.prepare(`UPDATE brand_proof_policies SET enabled = 1, suspended_at = NULL, verifier_route = 'pages' WHERE policy_version = 'pol-test-v1'`).run();
+    db.raw.prepare(`UPDATE brand_proof_policies SET enabled = 1, suspended_at = NULL, verifier_route = 'pages' WHERE policy_version = 'bp-vida-personal-name-v1'`).run();
     db.raw.prepare(`UPDATE brand_proof_control SET auto_enabled = 1, suspended_policy_versions_json = '[]' WHERE control_key = 'site_franchisee_id'`).run();
     assert.equal((await brokenMod.loadActiveProofControl(db, envBase)).autoEnabled, true, "F14 guard-removal sensitivity: stripping routeApproved lets pages pass");
   } finally {

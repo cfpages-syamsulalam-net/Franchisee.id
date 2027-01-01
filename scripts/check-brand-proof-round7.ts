@@ -22,7 +22,6 @@ import {
   renderDetailPage,
   renderListingPage,
 } from "../src/lib/franchise-static";
-import { renderRemovedListingPage } from "../src/lib/listing-removed-stub.mjs";
 import { D1FranchiseRowSchema } from "../src/lib/shared-schemas";
 import { buildSyntheticDjkiCertPdf, generateRsa2048KeyPair, issueSyntheticCert, OID } from "./brand-proof-fixtures";
 import { PY_BIN, PY_VERIFIER, b64, hexSha, runPyVerifierBatch } from "./brand-proof-harness";
@@ -30,8 +29,8 @@ import { createUpstreamDouble, LANE_HEADER } from "./brand-proof-upstream-double
 import { captureHostHookContext, dispatchHook, finalizeAttempt, run as pollerRun } from "./d1-static-publish-poller.mjs";
 import { runHostPublishBuild } from "./host-publish-build.mjs";
 import {
-  APP_DIR, NO_EFFECT, ORIGIN, SITE, actorFor, budiCert, certificateResult, delivery, letterResult, makeWorld,
-  oidc, openProfile, pki, publicEffects, route, signLetter, startProof, starts, stateOf, takedownOpts,
+  APP_DIR, NO_EFFECT, ORIGIN, SITE, actorFor, atNextRun, budiCert, certificateResult, delivery, letterResult, makeWorld,
+  oidc, openProfile, pki, publicEffects, route, signLetter, startProof, starts, stateOf,
   toCertificateLease, toLetterLease, uploads, type World,
 } from "./check-brand-proof-round6";
 import { erasureInputs } from "./_review-fixture";
@@ -42,7 +41,6 @@ const getFranchises = req("../functions/get-franchises.js");
 const { handleSuspendBrandProofPolicy } = req("../functions/_dashboard-actions.js");
 
 const badge = { user: "user_owner", opts: () => ({}), search: "", slug: "kopi-sintetis" };
-const complaint = { user: "user_complainant", opts: takedownOpts, search: "?takedown=merek-impostor", slug: "merek-impostor" };
 const soleListing = (w: World) => {
   w.run("DELETE FROM legacy_declaration_holds");
   w.run("UPDATE franchises SET owner_user_id = 'user_owner2' WHERE id = 'fr_hold'");
@@ -57,7 +55,7 @@ const setBucket = (w: World, column: string, value: number) => {
 // ═══ F07 — the certificate facts that issue the letter are the ones the verifier read ═══
 async function f07() {
   const OTHER = { brand_name: "Merek Lain", trademark_class: "35", goods_services: "Jasa periklanan", protection_end: "2036-01-01" };
-  for (const flow of [badge, complaint]) {
+  for (const flow of [badge]) {
     const w = await makeWorld();
     const { proofId, lease } = await toCertificateLease(w, flow.opts());
     const cert = await certificateResult(w, lease);
@@ -103,8 +101,9 @@ async function f07() {
     assert.equal(issued.status, 200, `F07 unchanged: ${JSON.stringify(issued.json)}`);
 
     // The decision consumes the same facts: a stored fact that no longer matches the receipt decides nothing.
-    const up = await w.upload(flow.user, "upload_signed_letter", proofId, signLetter(cert.base, flow === badge ? "budi" : "asli"));
+    const up = await w.upload(flow.user, "upload_signed_letter", proofId, signLetter(cert.base, "budi"));
     assert.equal(up.status, 202);
+    atNextRun(w);
     const letter = await letterResult(w, (await w.worker({ action: "claim_lease", worker_id: "round7" })).json.lease);
     await claimRefused(letter.body, "letter_check", "claim at decision");
     w.run("UPDATE brand_proofs SET protection_end = '2036-01-01' WHERE id = ?", proofId);
@@ -115,7 +114,7 @@ async function f07() {
     w.run("UPDATE brand_proofs SET protection_end = '2035-01-01' WHERE id = ?", proofId);
     const done = await w.worker(letter.body);
     assert.equal(done.status, 200, `F07 unchanged decision: ${JSON.stringify(done.json)}`);
-    assert.equal(stateOf(w, proofId), flow === badge ? "granted" : "hidden");
+    assert.equal(stateOf(w, proofId), "granted");
   }
   {
     // The receipt is required, immutable, and a second upload cannot replace it.
@@ -127,7 +126,7 @@ async function f07() {
     assert.equal((await w.workerUploadBase(lease.proof_id, lease.lease_token, cert.base, "0".repeat(64))).status, 409, "F07: a different receipt is refused");
     assert.equal((await w.workerUploadBase(lease.proof_id, lease.lease_token, cert.base, receipt)).json.replayed, true);
     assert.throws(() => w.run("UPDATE brand_proof_files SET receipt_sha256 = ? WHERE role = 'base_letter'", "0".repeat(64)), /RECEIPT_IMMUTABLE/);
-    assert.equal(await core.certificateReceipt(cert.body), receipt, "F07: server and verifier compute the same receipt");
+    assert.equal(await core.certificateReceipt({ ...cert.body, policy_version: "bp-vida-personal-name-v1" }), receipt, "F07: server and verifier compute the same receipt");
 
     // Only declared members are accepted, inherited names included.
     for (const extra of ["constructor", "toString", "__proto__"]) {
@@ -140,7 +139,7 @@ async function f07() {
   }
   // Both implementations hash the same bytes for awkward text.
   const sample = {
-    certificate_sha256: "a".repeat(64), base_pdf_sha256: "b".repeat(64), statement_digest: "c".repeat(64), challenge_hash: "d".repeat(64),
+    certificate_sha256: "a".repeat(64), base_pdf_sha256: "b".repeat(64), statement_digest: "c".repeat(64), challenge_hash: "d".repeat(64), policy_version: "bp-vida-personal-name-v1", holder_kind: "individual",
     fields: {
       registration_number: "IDM000123456", registration_canonical: "IDM000123456", brand_name: "Kopi \"É\\é\" \u2028 \t",
       trademark_class: "43", goods_services: "kafe, résto – 中文", holder_display_name: "Budi \u007f Sintetis",
@@ -152,7 +151,7 @@ import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location('bpv', r'${PY_VERIFIER}')
 m = importlib.util.module_from_spec(spec); sys.modules['bpv'] = m; spec.loader.exec_module(m)
 s = json.loads(sys.stdin.buffer.read().decode('utf-8'))
-print(m.certificate_receipt(s['certificate_sha256'], s['base_pdf_sha256'], s['statement_digest'], s['challenge_hash'], s['fields']))
+print(m.certificate_receipt(s['certificate_sha256'], s['base_pdf_sha256'], s['statement_digest'], s['challenge_hash'], s['fields'], policy_version=s['policy_version'], holder_kind=s['holder_kind']))
 `], { input: Buffer.from(JSON.stringify(sample), "utf8"), timeout: 30000, windowsHide: true, encoding: "utf8" }).trim();
   assert.equal(py, await core.certificateReceipt(sample), "F07: receipt parity");
 }
@@ -169,19 +168,18 @@ async function awaitingSignature(flow: typeof badge) {
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 
 async function f11() {
-  for (const flow of [badge, complaint]) {
+  for (const flow of [badge]) {
     const { w, proofId, cert } = await awaitingSignature(flow);
     const page = await openProfile(w, flow.user, flow.search, (p) => { p.brand_proofs = []; });
     const label = `F11 ${flow.slug}, truncated history`;
     const html = page.history();
     for (const part of [`data-proof-preview="${proofId}"`, `data-proof-cancel="${proofId}"`, `data-proof-replace="${proofId}"`, "Budi", "IDM000"]) {
-      if (part === "Budi" && flow !== badge) continue;
       assert.ok(html.includes(part), `${label}: ${part} missing`);
     }
     await page.click("data-proof-download", proofId);
     assert.equal(page.downloads.length, 1, `${label}: one download`);
     assert.equal(hexSha(page.downloads[0]), hexSha(cert.base), `${label}: the exact letter`);
-    page.form.fields.signed_letter_pdf.files = [{ name: "signed.pdf", bytes: signLetter(page.downloads[0], flow === badge ? "budi" : "asli") }];
+    page.form.fields.signed_letter_pdf.files = [{ name: "signed.pdf", bytes: signLetter(page.downloads[0], "budi") }];
     assert.equal(await page.submit(), true, `${label}: form submits`);
     assert.equal(uploads(page.calls).length, 1, `${label}: one upload (${page.form.fields.status.textContent})`);
     assert.ok(uploads(page.calls)[0].includes(`proof_id=${proofId}`), `${label}: same revision`);
@@ -368,6 +366,7 @@ async function f13() {
     const label = `F13 worker letter, expiry ${when}`;
     if (expire === "claim") {
       w.run("UPDATE brand_proofs SET lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL, next_eligible_at = '2000-01-01 00:00:00' WHERE id = ?", proofId);
+      w.run("DELETE FROM brand_proof_settlements WHERE proof_id = ? AND outcome IN ('leased','reconciling')", proofId);
       lapse();
       assert.equal((await w.worker({ action: "claim_lease", worker_id: "round7" })).json.leased, false, `${label}: nothing leased`);
       continue;
@@ -386,6 +385,7 @@ async function f13() {
     const w = await makeWorld();
     const { proofId } = await toLetterLease(w);
     w.run("UPDATE brand_proofs SET lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL, next_eligible_at = '2000-01-01 00:00:00' WHERE id = ?", proofId);
+    w.run("DELETE FROM brand_proof_settlements WHERE proof_id = ? AND outcome IN ('leased','reconciling')", proofId);
     w.run("UPDATE brand_proof_control SET capacity_confirmed_until = NULL");
     assert.equal((await w.worker({ action: "claim_lease", worker_id: "round7" })).json.leased, true, "F13: queued decisions continue");
   }
@@ -547,13 +547,13 @@ async function f14() {
     assert.equal((await w.worker((await letterResult(w, lease)).body)).status, 200);
     const feed = async () => {
       const res = await getFranchises.onRequestGet({ request: new Request(`${ORIGIN}/get-franchises?slug=kopi-sintetis&limit=1`), env: { franchise_db: w.db } });
-      return (await res.json() as any).data[0].disclosure.brand_proof;
+      return (await res.json() as any).data[0].disclosure.brand_name_match;
     };
-    assert.equal(await feed(), null, "F14: a test policy shows no checked proof");
+    assert.equal(await feed(), null, "F14: a test policy shows no name match");
     w.run("UPDATE brand_proof_policies SET is_test_policy = 0");
     const shown = await feed();
     assert.equal(shown.registration_number, "IDM000123456");
-    assert.equal(shown.checked_at, w.one("SELECT substr(decision_at, 1, 10) AS d FROM brand_proofs WHERE id = ?", proofId).d);
+    assert.equal(shown.checked_at, w.one("SELECT date(decision_at, '+7 hours') AS d FROM brand_proofs WHERE id = ?", proofId).d);
     w.run("UPDATE franchises SET phone = '08999999999' WHERE id = 'fr_1'");
     assert.equal(await feed(), null, "F14: invalidation removes the check");
   }
@@ -571,7 +571,7 @@ async function f14() {
       op: "verify_certificate",
       certificate_b64: b64(buildSyntheticDjkiCertPdf({
         signerKey: leafKey.privateKey, signerCert, extraCerts: [], brandName: "Kopi Sintetis", registrationNumber: "IDM000123456",
-        trademarkClass: "43", goodsServices: "kafe", holderLines: ["1. Budi", "Sintetis"], addressLines: ["Jl. Sintetis 1"],
+        trademarkClass: "43", goodsServices: "kafe", holderLines: ["Budi Sintetis"], addressLines: ["Jl. Sintetis 1"],
         startDate: "2020-01-01", endDate: "2035-01-01", gapPadding: { before, after },
       })),
       pinned_fingerprints: [signerCert.fingerprintSha256.replace(/:/g, "").toLowerCase()],
@@ -588,12 +588,10 @@ async function f14() {
   const w = await makeWorld();
   w.run("UPDATE brand_proof_policies SET is_test_policy = 0");
   w.run(
-    `INSERT INTO site_publish_state (site_id, publish_mode, is_enabled, daily_publish_limit, min_publish_interval_minutes)
+    `INSERT OR REPLACE INTO site_publish_state (site_id, publish_mode, is_enabled, daily_publish_limit, min_publish_interval_minutes)
      VALUES (?, 'cloudflare_deploy_hook', 1, 4, 180)`, SITE,
   );
   w.run("INSERT INTO site_page_history (site_id, paths) VALUES (?, ?)", SITE, JSON.stringify(["peluang-usaha/merek-impostor.html"]));
-  const hide = await toLetterLease(w, takedownOpts());
-  assert.equal((await w.worker((await letterResult(w, hide.lease)).body)).status, 200);
   const granted = await toLetterLease(w);
   assert.equal((await w.worker((await letterResult(w, granted.lease)).body)).status, 200);
   const press = publisher(w);
@@ -606,17 +604,16 @@ async function f14() {
     assert.equal(await delivery(w, granted.proofId), "confirmed", "F14: grant confirmed by served bytes");
     const grantedSite = press.site.served;
     assert.ok(detail(grantedSite).includes("IDM000123456"), "F14: badge published");
-    assert.ok(grantedSite["peluang-usaha/merek-impostor.html"]?.equals(Buffer.from(renderRemovedListingPage(), "utf8")), "F14: held listing shows the exact removed stub");
 
     const open = await toLetterLease(w, {
       user: "user_owner2", slug: "kopi-sintetis-dua",
-      cert: pki().certPdf({ brand: "Kopi Sintetis Dua", reg: "IDM000123456", goods: "kafe", holderLines: ["1. Budi", "Sintetis"] }),
+      cert: pki().certPdf({ brand: "Kopi Sintetis Dua", reg: "IDM000123456", goods: "kafe", holderLines: ["Budi Sintetis"] }),
     });
     const letter = await letterResult(w, open.lease);
     w.run("UPDATE brand_proof_control SET auto_enabled = 0, hides_enabled = 0, activation_version = activation_version + 1");
     w.env.BRAND_PROOF_AUTO_ENABLED = "0";
     assert.equal((await w.worker(letter.body)).status, 409, "F14: outstanding lease cannot commit");
-    const suspended = await handleSuspendBrandProofPolicy(w.db, actorFor("user_admin"), { policy_version: "pol-test-v1", reason: "rehearsal" });
+    const suspended = await handleSuspendBrandProofPolicy(w.db, actorFor("user_admin"), { policy_version: "bp-vida-personal-name-v1", reason: "rehearsal" });
     assert.equal(suspended.status, 200);
     assert.equal(await delivery(w, granted.proofId), "pending");
 
@@ -630,8 +627,7 @@ async function f14() {
     assert.equal((await press.finalize(removal, later(5))).verified, true);
     assert.equal(await delivery(w, granted.proofId), "confirmed", "F14: removal confirmed by served bytes");
     assert.ok(!detail(press.site.served).includes("IDM000123456"), "F14: badge gone from the served page");
-    assert.ok(press.site.served["peluang-usaha/merek-impostor.html"]?.equals(Buffer.from(renderRemovedListingPage(), "utf8")), "F14: held route stays the exact removed stub");
-    assert.equal(w.one("SELECT COUNT(*) AS n FROM listing_moderation_holds WHERE cleared_at IS NULL").n, 1);
+    assert.equal(w.one("SELECT COUNT(*) AS n FROM listing_moderation_holds").n, 0, "F14: nothing hid a listing");
     assert.ok(press.site.served["peluang-usaha/kopi-sintetis-dua.html"], "F14: a declaration-only listing still publishes");
 
     assert.equal((await w.worker({ action: "maintenance_tick" })).status, 200);

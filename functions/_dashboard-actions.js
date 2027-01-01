@@ -1953,18 +1953,22 @@ export async function handleListBrandProofs(db, auth, data) {
   assertSiteOrNetworkAdmin(auth);
   const limit = Number.isInteger(data.limit) ? Math.min(Math.max(data.limit, 1), 50) : 20;
   const offset = Number.isInteger(data.offset) ? Math.max(data.offset, 0) : 0;
-  const where = ["site_id = ?"];
-  const params = [SITE_ID];
+  const q = String(data.query || "").trim();
+  // A whole registration number is looked up by key, in the old field and in the name match's own.
+  const registration = /^IDM[0-9]{6,12}$/i.test(q) ? q.toUpperCase() : null;
+  const where = registration
+    ? ["((site_id = ? AND registration_canonical = ?) OR (site_id = ? AND evidence_mode = 'personal_name_match_v1' AND name_match_registration = ?))"]
+    : ["site_id = ?"];
+  const params = registration ? [SITE_ID, registration, SITE_ID, registration] : [SITE_ID];
   if (data.state) {
     where.push("state = ?");
     params.push(data.state);
   }
-  const q = String(data.query || "").trim();
-  if (q && new TextEncoder().encode(q).length <= 40) {
+  if (!registration && q && new TextEncoder().encode(q).length <= 40) {
     // Keep LIKE pattern well under D1's 50-byte UTF-8 limit!
-    where.push("(target_slug LIKE ? OR registration_canonical LIKE ?)");
+    where.push("(target_slug LIKE ? OR registration_canonical LIKE ? OR name_match_registration LIKE ?)");
     const pat = `%${q}%`;
-    params.push(pat, pat);
+    params.push(pat, pat, pat);
   }
   const countRow = await db
     .prepare(`SELECT COUNT(*) AS n FROM brand_proofs WHERE ${where.join(" AND ")}`)
@@ -2044,7 +2048,7 @@ export async function handleSuspendBrandProofPolicy(db, auth, data) {
   } catch { list = []; }
   if (!list.includes(data.policy_version)) list.push(data.policy_version);
   const { siteRebuildStatements } = await import("./_site-publish-queue.js");
-  const { addDaysIso, BUDGET, sqlNowIso } = await import("./_brand-proof-core.js");
+  const { addDaysIso, BUDGET, dropPreparationStatement, sqlNowIso } = await import("./_brand-proof-core.js");
   const { decisionToken, guardedAuditStatement } = await import("./_review-guards.js");
   const now = new Date();
   const nowIso = sqlNowIso(now);
@@ -2094,8 +2098,10 @@ export async function handleSuspendBrandProofPolicy(db, auth, data) {
            lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL, next_eligible_at = NULL,
            summary_purge_due_at = COALESCE(summary_purge_due_at, ?),
            updated_at = ?
-       WHERE site_id = ? AND policy_version = ? AND state IN ('started','certificate_check','awaiting_signature','letter_check')`,
+       WHERE site_id = ? AND policy_version = ? AND state IN ('started','certificate_check','awaiting_signature','letter_check')
+       RETURNING id`,
     ).bind(opToken, purgeAt, nowIso, SITE_ID, data.policy_version),
+    dropPreparationStatement(db, { proofs: "bp.operation_token = ?", params: [opToken] }),
   ];
 
   if (allAffectedIds.length > 0) {
@@ -2185,7 +2191,7 @@ export async function handleSuspendBrandProofPolicy(db, auth, data) {
     policy_version: data.policy_version,
     suspended: true,
     retired_grants: Number(res[2]?.meta?.changes || 0),
-    cancelled_open: Number(res[3]?.meta?.changes || 0),
+    cancelled_open: (res[3]?.results || []).length,
   });
 }
 

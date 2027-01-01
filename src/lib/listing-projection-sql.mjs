@@ -1,4 +1,5 @@
 import { PUBLIC_LISTING_PREDICATE } from "./public-predicate.mjs";
+import { qualifiedVersionsSql } from "./brand-proof-versions.mjs";
 
 export const BUILD_SITE_ID = "site_franchisee_id";
 
@@ -17,9 +18,8 @@ export const PUBLIC_LISTING_PROJECTION_FIELDS = Object.freeze([
   "instagram_url", "facebook_url", "tiktok_url", "youtube_url", "linkedin_url", "package_name",
   "package_price_idr", "package_min_capital_idr", "package_max_capital_idr", "canonical_url",
   "publication_status", "is_primary", "first_published_at", "updated_at", "listing_declared", "stpw_number",
-  "brand_proof_checked", "brand_proof_grant_type", "brand_proof_brand_name",
-  "brand_proof_registration_number", "brand_proof_class", "brand_proof_holder_name", "brand_proof_expiry_date",
-  "brand_proof_checked_at",
+  "brand_name_match", "brand_name_match_checked_at", "brand_name_match_registration",
+  "brand_name_match_class", "brand_name_match_expiry", "brand_name_match_url",
 ]);
 
 export const ACTIVE_PACKAGE_ORDER_SQL = "display_order ASC, created_at ASC, id ASC";
@@ -78,54 +78,56 @@ export function effectiveContactSqlExpr(column, { useListingContact = true, prof
   return `fp.${column}`;
 }
 
-export function effectiveBrandProofSelectColsSql(bpAlias = "bp", siteAlias = "p", options = {}) {
+// The one public statement a proof can make. No holder name, signer name, address or evidence leaves the database.
+export const NAME_MATCH_URL = "/peraturan-waralaba/#data-merek";
+
+export function effectiveBrandProofSelectColsSql(bpAlias = "bp") {
   const b = assertAlias(bpAlias, "brand proof alias");
-  const s = assertAlias(siteAlias, "site alias");
-  const allowTestPolicy = Boolean(options && options.allowTestPolicy === true);
-  // Uses single LEFT JOINed bpg/bpp/bpc/bpu plus EXISTS on user_roles (never JOINs
-  // user_roles, so an owner holding both network and site roles produces exactly 1 row!).
-  // Enforces full policy qualification (enabled, not suspended, approved pyHanko route/version,
-  // non-test policy in production) and required active requester identity (F10).
-  // Public expiry date is ALWAYS the certificate's protection_end; permission_end acts
-  // strictly as an eligibility cutoff via effective_end_at.
-  // Conservative missed-refresh safeguard suppresses badges that cannot safely last
-  // through the configured max_build_refresh_window_hours.
-  const testPolicyClause = allowTestPolicy ? "" : " AND bpp.is_test_policy = 0";
-  const validExpr = `${b}.id IS NOT NULL`
-    + ` AND bpg.generation = ${b}.material_generation`
-    + ` AND bpp.policy_version IS NOT NULL AND bpp.enabled = 1 AND bpp.suspended_at IS NULL`
-    + ` AND bpp.verifier_route = 'actions_pyhanko' AND bpp.verifier_version = 'pyhanko-0.38.2-v1'`
-    + testPolicyClause
-    + ` AND (bpc.control_key IS NULL OR instr(bpc.suspended_policy_versions_json, '"' || ${b}.policy_version || '"') = 0)`
-    + ` AND bpu.status = 'active'`
-    + ` AND EXISTS (SELECT 1 FROM user_roles bpr WHERE bpr.user_id = ${b}.target_owner_user_id AND bpr.role = 'franchisor' AND (bpr.scope_type = 'network' OR bpr.site_id = ${s}.site_id))`
-    + ` AND ${b}.requester_identity_id IS NOT NULL`
-    + ` AND EXISTS (SELECT 1 FROM user_identities bpui WHERE bpui.id = ${b}.requester_identity_id AND bpui.user_id = ${b}.requester_user_id AND bpui.revoked_at IS NULL)`
-    + ` AND ${b}.protection_start <= date('now')`
-    + ` AND ((${b}.effective_end_at IS NOT NULL AND datetime('now', '+' || COALESCE(bpc.max_build_refresh_window_hours, 24) || ' hours') <= ${b}.effective_end_at AND datetime('now') < ${b}.effective_end_at) OR (${b}.effective_end_at IS NULL AND date('now') < ${b}.protection_end AND (${b}.permission_end IS NULL OR date('now') < ${b}.permission_end)))`;
+  const when = (value) => `CASE WHEN ${b}.id IS NOT NULL THEN ${value} ELSE NULL END`;
   return [
-    `CASE WHEN (${validExpr}) THEN 1 ELSE 0 END AS brand_proof_checked`,
-    `CASE WHEN (${validExpr}) THEN ${b}.grant_type ELSE NULL END AS brand_proof_grant_type`,
-    `CASE WHEN (${validExpr}) THEN ${b}.cert_brand_name ELSE NULL END AS brand_proof_brand_name`,
-    `CASE WHEN (${validExpr}) THEN ${b}.registration_number ELSE NULL END AS brand_proof_registration_number`,
-    `CASE WHEN (${validExpr}) THEN ${b}.cert_class ELSE NULL END AS brand_proof_class`,
-    `CASE WHEN (${validExpr}) THEN ${b}.holder_display_name ELSE NULL END AS brand_proof_holder_name`,
-    `CASE WHEN (${validExpr}) THEN ${b}.protection_end ELSE NULL END AS brand_proof_expiry_date`,
-    `CASE WHEN (${validExpr}) THEN substr(${b}.decision_at, 1, 10) ELSE NULL END AS brand_proof_checked_at`,
+    `CASE WHEN ${b}.id IS NOT NULL THEN 1 ELSE 0 END AS brand_name_match`,
+    // decision_at is UTC; the day shown is the Jakarta civil day.
+    `${when(`date(${b}.decision_at, '+7 hours')`)} AS brand_name_match_checked_at`,
+    `${when(`${b}.name_match_registration`)} AS brand_name_match_registration`,
+    `${when(`${b}.cert_class`)} AS brand_name_match_class`,
+    `${when(`${b}.protection_end`)} AS brand_name_match_expiry`,
+    `${when(`'${NAME_MATCH_URL}'`)} AS brand_name_match_url`,
   ].join(",");
 }
 
-export function effectiveBrandProofJoinSql(bpAlias = "bp", franchiseAlias = "f", pubAlias = "p") {
+// Every condition a label needs is part of the one join, so it is decided once per row. Anything missing, the
+// control row and the policy included, leaves the join empty. Each lookup is by key; user_roles and the rest are
+// EXISTS tests, so an owner holding two roles still produces exactly one row.
+export function effectiveBrandProofJoinSql(bpAlias = "bp", franchiseAlias = "f", pubAlias = "p", options = {}) {
   const b = assertAlias(bpAlias, "brand proof alias");
   const f = assertAlias(franchiseAlias, "franchise alias");
   const p = assertAlias(pubAlias, "publication alias");
-  return [
-    `LEFT JOIN brand_proofs ${b} ON ${b}.site_id = ${p}.site_id AND ${b}.publication_id = ${p}.id AND ${b}.franchise_id = ${f}.id AND ${b}.purpose = 'badge' AND ${b}.state = 'granted' AND ${b}.target_owner_user_id IS ${f}.owner_user_id`,
-    `LEFT JOIN brand_proof_generations bpg ON bpg.site_id = ${p}.site_id AND bpg.publication_id = ${p}.id`,
-    `LEFT JOIN brand_proof_policies bpp ON bpp.policy_version = ${b}.policy_version`,
-    `LEFT JOIN brand_proof_control bpc ON bpc.control_key = ${p}.site_id`,
-    `LEFT JOIN users bpu ON bpu.id = ${b}.target_owner_user_id`,
-  ].join(" ");
+  const testPolicyClause = options && options.allowTestPolicy === true ? "" : " AND bpp.is_test_policy = 0";
+  const conditions = [
+    `${b}.site_id = ${p}.site_id AND ${b}.publication_id = ${p}.id AND ${b}.franchise_id = ${f}.id`,
+    `${b}.purpose = 'badge' AND ${b}.state = 'granted'`,
+    `${b}.evidence_mode = 'personal_name_match_v1' AND ${b}.holder_kind = 'individual'`,
+    `${b}.linkage_method = 'certified_name_match' AND ${b}.letter_profile = 'vida-personal-v1'`,
+    // Everything the label states was saved with the grant.
+    `${b}.name_match_registration IS NOT NULL AND ${b}.decision_at IS NOT NULL AND ${b}.cert_class IS NOT NULL AND ${b}.protection_end IS NOT NULL`,
+    `${b}.target_owner_user_id IS ${f}.owner_user_id AND ${b}.requester_user_id IS ${f}.owner_user_id`,
+    `EXISTS (SELECT 1 FROM brand_proof_generations bpg WHERE bpg.site_id = ${p}.site_id AND bpg.publication_id = ${p}.id AND bpg.generation = ${b}.material_generation)`,
+    `EXISTS (SELECT 1 FROM brand_proof_control bpc JOIN brand_proof_policies bpp ON bpp.policy_version = bpc.active_policy_version`
+      + ` WHERE bpc.control_key = ${p}.site_id AND bpc.active_policy_version = ${b}.policy_version AND bpc.activation_version = ${b}.activation_version`
+      + ` AND instr(bpc.suspended_policy_versions_json, '"' || ${b}.policy_version || '"') = 0`
+      + ` AND bpp.enabled = 1 AND bpp.suspended_at IS NULL${testPolicyClause}`
+      // One whole version set and the letter profile, the same test that qualifies a new grant.
+      + ` AND ${qualifiedVersionsSql("bpp")}`
+      // Suppressed when it could not safely last until the next refresh of the static pages.
+      + ` AND datetime('now', '+' || COALESCE(bpc.max_build_refresh_window_hours, 24) || ' hours') <= ${b}.effective_end_at)`,
+    // Protection starts on a Jakarta day; its end is stored as a UTC instant.
+    `${b}.protection_start <= date('now', '+7 hours') AND datetime('now') < ${b}.effective_end_at`,
+    `EXISTS (SELECT 1 FROM users bpu WHERE bpu.id = ${b}.target_owner_user_id AND bpu.status = 'active')`,
+    `EXISTS (SELECT 1 FROM user_roles bpr WHERE bpr.user_id = ${b}.target_owner_user_id AND bpr.role = 'franchisor' AND (bpr.scope_type = 'network' OR bpr.site_id = ${p}.site_id))`,
+    `${b}.requester_identity_id IS NOT NULL AND EXISTS (SELECT 1 FROM user_identities bpui WHERE bpui.id = ${b}.requester_identity_id AND bpui.user_id = ${b}.requester_user_id AND bpui.revoked_at IS NULL)`,
+    `NOT EXISTS (SELECT 1 FROM user_blocks bpub WHERE bpub.user_id = ${b}.requester_user_id AND bpub.revoked_at IS NULL)`,
+  ];
+  return `LEFT JOIN brand_proofs ${b} ON ${conditions.join(" AND ")}`;
 }
 
 export function buildListingSql(siteId = BUILD_SITE_ID, options = {}) {
@@ -146,14 +148,14 @@ export function buildListingSql(siteId = BUILD_SITE_ID, options = {}) {
     "pkg.max_capital_idr AS package_max_capital_idr",
     "CASE WHEN ld.attempt_id IS NOT NULL AND lda.id IS NOT NULL AND ld.authority=1 AND ld.truth=1 THEN 1 ELSE 0 END AS listing_declared",
     "CASE WHEN ld.attempt_id IS NOT NULL AND lda.id IS NOT NULL AND ld.authority=1 AND ld.truth=1 THEN ld.stpw_number ELSE NULL END AS stpw_number",
-    effectiveBrandProofSelectColsSql("bp", "p", options),
+    effectiveBrandProofSelectColsSql("bp"),
     "p.canonical_url",
     "p.publication_status",
     "p.is_primary",
     "p.first_published_at",
     "f.updated_at",
   ].join(",");
-  return `SELECT ${selectList} FROM franchises f JOIN franchise_site_publications p ON p.franchise_id=f.id LEFT JOIN franchisor_profiles fp ON fp.id=f.franchisor_profile_id LEFT JOIN listing_contacts lc ON lc.franchise_id=f.id AND lc.owner_user_id=f.owner_user_id LEFT JOIN franchise_packages pkg ON pkg.id=(${activePkgIdSql}) LEFT JOIN listing_declarations ld ON ld.franchise_id=f.id AND ld.site_id=p.site_id AND ld.user_id=f.owner_user_id LEFT JOIN franchisor_submission_attempts lda ON lda.id=ld.attempt_id AND lda.kind='brand' AND lda.status='approved' AND lda.franchise_id=f.id AND lda.user_id=ld.user_id ${effectiveBrandProofJoinSql("bp", "f", "p")} WHERE p.site_id='${siteId}' AND ${PUBLIC_LISTING_PREDICATE} ORDER BY CASE f.verification_tier WHEN 'premium' THEN 4 WHEN 'verified' THEN 3 WHEN 'free' THEN 2 WHEN 'unclaimed' THEN 1 ELSE 0 END DESC,f.brand_name ASC;`;
+  return `SELECT ${selectList} FROM franchises f JOIN franchise_site_publications p ON p.franchise_id=f.id LEFT JOIN franchisor_profiles fp ON fp.id=f.franchisor_profile_id LEFT JOIN listing_contacts lc ON lc.franchise_id=f.id AND lc.owner_user_id=f.owner_user_id LEFT JOIN franchise_packages pkg ON pkg.id=(${activePkgIdSql}) LEFT JOIN listing_declarations ld ON ld.franchise_id=f.id AND ld.site_id=p.site_id AND ld.user_id=f.owner_user_id LEFT JOIN franchisor_submission_attempts lda ON lda.id=ld.attempt_id AND lda.kind='brand' AND lda.status='approved' AND lda.franchise_id=f.id AND lda.user_id=ld.user_id ${effectiveBrandProofJoinSql("bp", "f", "p", options)} WHERE p.site_id='${siteId}' AND ${PUBLIC_LISTING_PREDICATE} ORDER BY CASE f.verification_tier WHEN 'premium' THEN 4 WHEN 'verified' THEN 3 WHEN 'free' THEN 2 WHEN 'unclaimed' THEN 1 ELSE 0 END DESC,f.brand_name ASC;`;
 }
 
 export const BUILD_LISTING_SQL = buildListingSql();

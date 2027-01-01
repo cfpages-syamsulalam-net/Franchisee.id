@@ -7,13 +7,14 @@
 import { SITE_FRANCHISEE_ID, siteRebuildStatements } from "./_site-publish-queue.js";
 import { adminActorPredicate, commitGuardStatements, decisionToken, guardedAuditStatement, isEffectiveAdminGrant } from "./_review-guards.js";
 import { PUBLIC_LISTING_PREDICATE } from "../src/lib/public-predicate.mjs";
+import { LETTER_PROFILE, isQualifiedPolicyRow, policyVersions, qualifiedVersionsSql } from "../src/lib/brand-proof-versions.mjs";
 
 export const BRAND_PROOF_SITE_ID = SITE_FRANCHISEE_ID;
-export const BRAND_PROOF_WORDING_VERSION = "bp-id-2026-12-27-v1";
-export const BRAND_PROOF_TEMPLATE_VERSION = "bp-letter-1.0";
-export const BRAND_PROOF_FIELD_MAP_VERSION = "djki-jasper-2p-v1";
-export const APPROVED_VERIFIER_ROUTE = "actions_pyhanko";
-export const APPROVED_VERIFIER_VERSION = "pyhanko-0.38.2-v1";
+// The one evidence mode: a mark holder's name compared with the name on a certified personal signature.
+export const EVIDENCE_MODE = "personal_name_match_v1";
+export const LINKAGE_METHOD = "certified_name_match";
+export { LETTER_PROFILE };
+export const EVIDENCE_COVERAGE = "ENTIRE_SIGNED_REVISION_WITH_DSS";
 
 // Official DJKI register search destination (never scraped; manual verification per O3).
 export const DJKI_REGISTER_SEARCH_BASE = "https://pdki-indonesia.dgip.go.id/search";
@@ -52,13 +53,6 @@ export const BUDGET = Object.freeze({
   MAINT_MAX_TOTAL_CALLS: 18,
 });
 
-export const ALLOWED_LICENSE_TERRITORIES = new Set([
-  "indonesia",
-  "seluruh indonesia",
-  "republik indonesia",
-  "id",
-]);
-
 export const INFRA_REASON_CODES = new Set([
   "timeout",
   "verifier_subprocess_failed",
@@ -67,7 +61,13 @@ export const INFRA_REASON_CODES = new Set([
   "verifier_rlimit_failed",
   "verifier_malformed_output",
   "unknown_verifier_op",
+  "verifier_trust_config_invalid",
+  "brand_reader_unavailable",
 ]);
+
+// Failures that only put a certificate check off to a later run: no retry is charged, and the revision's own hard end
+// still closes it. A picture reader that is busy, over its limit or unreachable is not the applicant's failure.
+export const DEFER_REASON_CODES = new Set(["brand_reader_unavailable"]);
 
 export const WITHDRAWAL_REASON_CODES = Object.freeze([
   "mark_cancelled_or_transferred",
@@ -78,63 +78,82 @@ export const WITHDRAWAL_REASON_CODES = Object.freeze([
   "admin_error",
 ]);
 
-export const REASON_USER_MESSAGES = Object.freeze({
-  disabled: "Pemeriksaan otomatis bukti merek sedang dinonaktifkan.",
-  pdf_unsigned: "Tanda tangan digital tidak ditemukan. Unduh PDF asli dari akun DJKI Anda tanpa mengompres atau menggabungkannya.",
-  pdf_incremental_update: "File sudah diubah atau disimpan ulang setelah ditandatangani. Unggah PDF asli dari akun DJKI.",
-  pdf_too_large: "Ukuran file melebihi batas 5 MiB.",
-  pdf_empty: "File PDF kosong.",
-  pdf_bad_magic: "File yang diunggah bukan PDF yang valid.",
-  pdf_decoded_limit_exceeded: "Isi PDF terkompresi melebihi batas keamanan 16 MiB.",
-  pdf_forbidden_encrypt: "PDF terenkripsi tidak dapat diperiksa otomatis.",
-  pdf_forbidden_javascript: "PDF dengan skrip aktif tidak diizinkan.",
-  djki_signer_not_pinned: "Penanda tangan sertifikat belum dikenali. Ajukan pemeriksaan format manual.",
-  djki_unknown_heading: "Format sertifikat baru belum didukung otomatis. Ajukan pemeriksaan format manual.",
-  djki_figurative_mark: "Merek figuratif atau logo memerlukan pemeriksaan manual.",
-  djki_multiple_holders: "Merek dengan lebih dari satu pemegang memerlukan pemeriksaan manual.",
-  djki_pending_application: "Nomor permohonan merek belum merupakan sertifikat terdaftar.",
-  djki_unsupported_profile: "Profil tanda tangan sertifikat belum didukung otomatis.",
-  djki_unsupported_version: "Versi PDF sertifikat tidak sesuai profil resmi DJKI yang didukung.",
-  trademark_expired: "Masa perlindungan merek pada sertifikat sudah berakhir.",
-  trademark_not_yet_active: "Masa perlindungan merek pada sertifikat belum dimulai.",
-  class_activity_mismatch: "Kelas atau barang/jasa pada sertifikat tidak cocok dengan aktivitas usaha pada listing.",
-  brand_name_mismatch: "Nama merek pada sertifikat tidak cocok persis dengan nama merek pada listing.",
-  declaration_conflict: "Nomor registrasi pada sertifikat berbeda dengan nomor HAKI yang tercatat pada listing.",
-  letter_holder_link_missing: "Tanda tangan belum memuat tautan identitas pemegang merek yang dapat diverifikasi.",
-  letter_company_authority_missing: "Sertifikat pribadi karyawan belum membuktikan kewenangan atas badan usaha pemegang merek.",
-  letter_holder_name_mismatch: "Nama penanda tangan tersertifikasi tidak cocok persis dengan pemegang merek.",
-  letter_revocation_unknown: "Status pencabutan sertifikat penanda tangan belum tersedia.",
-  letter_cert_revoked: "Sertifikat penanda tangan telah dicabut.",
-  letter_cert_expired: "Sertifikat penanda tangan sudah kedaluwarsa.",
-  letter_weak_hash: "Algoritma tanda tangan surat otorisasi terlalu lemah.",
-  letter_missing_key_usage: "Sertifikat penanda tangan tidak memiliki izin digitalSignature.",
-  letter_invalid_key_usage: "Penggunaan kunci sertifikat penanda tangan tidak diizinkan.",
-  letter_untrusted_issuer: "Penerbit sertifikat penanda tangan tidak termasuk penyedia tersertifikasi.",
-  letter_base_modified: "Isi surat otorisasi berubah sebelum atau saat ditandatangani.",
-  letter_expired: "Batas waktu unggah surat bertanda tangan sudah berakhir.",
-  quota_exceeded: "Batas harian pemeriksaan bukti merek tercapai. Silakan coba lagi besok.",
-  registration_blocked: "Nomor registrasi ini sedang ditahan karena sengketa atau pencabutan sebelumnya.",
-  registration_conflict: "Nomor registrasi ini sudah terpasang pada penawaran lain.",
-  stale_snapshot: "Data listing berubah selama pemeriksaan. Mulai ulang revisi baru.",
-  timeout: "Pemeriksaan melebihi batas waktu. Mulai ulang revisi baru.",
-  dispute_requested: "Permintaan pemeriksaan format atau sengketa telah dicatat.",
-});
-
-export const ALLOWED_UNVERIFIED_REASONS = new Set(Object.keys(REASON_USER_MESSAGES).concat([
-  "unverified", "certificate_invalid", "letter_unverified", "letter_base_missing",
-  "claimed_registration_mismatch", "claimed_class_mismatch", "djki_ambiguous_field",
-  "djki_invalid_class", "djki_invalid_dates", "djki_missing_brand", "djki_missing_goods",
-  "djki_missing_holder", "djki_unexpected_page_count", "pdf_malformed", "pdf_duplicate_object",
-  "pdf_bad_byterange", "pdf_contents_bad_der", "pdf_contents_bad_hex", "pdf_contents_bad_padding",
-  "pdf_contents_gap_mismatch", "pdf_hidden_text", "pdf_clipped_text", "pdf_overlapping_text",
-  "pdf_too_deep", "pdf_too_many_objects", "pdf_unsupported_filter", "cms_malformed",
-  "cms_multiple_signers", "cms_digest_mismatch", "cms_invalid_signature", "cms_ambiguous_signer",
-  "cms_spare_certificate", "pdf_unsupported_font", "pdf_ambiguous_transform",
-  "letter_content_overflow", "letter_unsupported_char", "verifier_subprocess_failed",
-  "verifier_output_too_large", "verifier_error", "verifier_rlimit_failed",
-  "verifier_malformed_output", "attestation_revoked", "territory_not_covered",
-  "invalid_license_scope", "invalid_date",
+const messageFor = (message, codes) => codes.trim().split(/\s+/).map((code) => [code, message]);
+export const REASON_USER_MESSAGES = Object.freeze(Object.fromEntries([
+  ...messageFor("Pemeriksaan nama pemegang merek belum dibuka.", "disabled"),
+  ...messageFor("Pemeriksaan ini hanya tersedia untuk merek atas nama perorangan.", "djki_organization_holder"),
+  ...messageFor("Merek dengan beberapa pemegang belum dapat diperiksa.", "djki_multiple_holders"),
+  ...messageFor("Kami belum dapat memastikan apakah merek ini atas nama perorangan.",
+    "djki_holder_type_unknown djki_holder_ambiguous djki_holder_name_invalid djki_missing_holder"),
+  ...messageFor("Nama penanda tangan berbeda dari nama pada sertifikat merek.", "letter_holder_name_mismatch"),
+  ...messageFor("Isi surat berubah. Unduh dan tanda tangani surat baru.",
+    `letter_base_modified letter_postsign_modified letter_xref_invalid letter_xref_conflict letter_xref_duplicate
+     letter_revision_profile letter_unsigned_revision letter_unaccounted_content letter_parser_disagreement
+     letter_annotation_forbidden letter_widget_invalid letter_stamp_overlap letter_resource_invalid
+     letter_multiple_signatures letter_unsigned_gap letter_signed_revision_incomplete`),
+  ...messageFor("Tanda tangan belum dapat diperiksa. Gunakan akun pribadi VIDA.",
+    `cms_algorithm_mismatch cms_ambiguous_signer cms_bad_content_type cms_digest_mismatch cms_duplicate_signed_attr
+     cms_invalid_signature cms_malformed cms_missing_required_attr cms_missing_signed_attrs cms_missing_signer_cert
+     cms_multiple_signers cms_not_signed_data cms_spare_certificate cms_unsupported_digest cms_unsupported_key_type
+     letter_personal_profile_required letter_policy_unsupported letter_untrusted_issuer letter_chain_invalid
+     letter_pdf_profile letter_appearance_unsupported letter_appearance_bounds letter_signature_profile
+     letter_stamp_profile letter_signed_attrs_unsupported letter_weak_hash letter_missing_key_usage
+     letter_invalid_key_usage letter_invalid_extended_usage letter_cert_extension_unsupported
+     letter_signer_name_invalid letter_signing_area_occupied pdf_bad_byterange pdf_contents_bad_der
+     pdf_contents_bad_hex pdf_contents_bad_padding pdf_contents_gap_mismatch`),
+  ...messageFor("Tanda tangan belum dapat dipastikan. Tanda tangani surat baru.",
+    `letter_revocation_missing letter_revocation_unknown letter_revocation_conflict
+     letter_revocation_time_invalid letter_cert_revoked letter_cert_expired letter_cert_not_yet_valid
+     letter_ocsp_invalid letter_ocsp_responder_invalid letter_ocsp_target_invalid letter_crl_invalid
+     letter_crl_issuer_invalid letter_dss_missing letter_dss_invalid letter_dss_catalog_invalid
+     letter_dss_evidence_invalid letter_dss_limit letter_timestamp_missing letter_timestamp_invalid
+     letter_timestamp_profile letter_timestamp_usage_invalid letter_timestamp_time_invalid
+     letter_timestamp_imprint_mismatch letter_unverified`),
+  ...messageFor("Masa perlindungan merek pada sertifikat sudah berakhir.", "trademark_expired"),
+  ...messageFor("Masa perlindungan merek pada sertifikat belum dimulai.", "trademark_not_yet_active"),
+  ...messageFor("Waktu unggah sudah habis. Mulai lagi.", "letter_expired timeout"),
+  ...messageFor("Batas harian pemeriksaan bukti merek tercapai. Silakan coba lagi besok.", "quota_exceeded"),
+  ...messageFor("Pemeriksaan tertunda. Kami akan mencoba lagi.",
+    `verifier_error verifier_subprocess_failed verifier_output_too_large verifier_rlimit_failed
+     verifier_malformed_output verifier_trust_config_invalid unknown_verifier_op brand_reader_unavailable`),
+  ...messageFor("Pemeriksaan belum berhasil. Silakan mulai lagi nanti.", "infra_retry_exhausted base_letter_unrecoverable"),
+  ...messageFor("Tanda tangan digital tidak ditemukan. Unggah file asli tanpa mengompres atau menggabungkannya.",
+    "pdf_unsigned pdf_sig_incomplete"),
+  ...messageFor("File sudah diubah atau disimpan ulang setelah ditandatangani. Unggah file asli.",
+    "pdf_incremental_update pdf_multiple_signatures"),
+  ...messageFor("Ukuran file melebihi batas 5 MiB.", "pdf_too_large"),
+  ...messageFor("File PDF kosong.", "pdf_empty"),
+  ...messageFor("File yang diunggah bukan PDF yang valid.", "pdf_bad_magic pdf_invalid_type"),
+  ...messageFor("File PDF belum dapat diperiksa. Unggah file asli tanpa diubah.",
+    `pdf_malformed pdf_duplicate_object pdf_too_deep pdf_too_many_objects pdf_decoded_limit_exceeded
+     pdf_unsupported_filter pdf_unsupported_font pdf_ambiguous_transform pdf_hidden_text pdf_clipped_text
+     pdf_overlapping_text pdf_forbidden_encrypt pdf_forbidden_javascript pdf_forbidden_js pdf_forbidden_openaction
+     pdf_forbidden_aa pdf_forbidden_launch pdf_forbidden_uri pdf_forbidden_gotor pdf_forbidden_submitform
+     pdf_forbidden_importdata pdf_forbidden_embeddedfiles pdf_forbidden_filespec pdf_forbidden_richmedia
+     pdf_forbidden_xfa`),
+  ...messageFor("Tanda tangan pada sertifikat belum dapat dikenali. Unggah sertifikat merek asli dari DJKI.",
+    "djki_signer_not_pinned djki_unsupported_profile certificate_invalid unverified"),
+  ...messageFor("Format sertifikat ini belum dapat diperiksa.",
+    `djki_unknown_heading djki_unsupported_version djki_unexpected_page_count djki_ambiguous_field djki_invalid_class
+     djki_invalid_dates djki_missing_brand djki_missing_goods djki_picture_ambiguous djki_picture_unreadable
+     invalid_date`),
+  ...messageFor("Merek berupa gambar atau logo belum dapat diperiksa.", "djki_figurative_mark"),
+  ...messageFor("Nomor permohonan merek belum merupakan sertifikat terdaftar.", "djki_pending_application"),
+  ...messageFor("Kelas atau barang/jasa pada sertifikat tidak cocok dengan usaha pada penawaran.", "class_activity_mismatch"),
+  ...messageFor("Nama merek pada gambar sertifikat tidak terbaca sama dengan nama merek pada penawaran.",
+    "brand_name_mismatch"),
+  ...messageFor("Nomor registrasi atau kelas pada sertifikat berbeda dengan yang Anda isi.",
+    "claimed_registration_mismatch claimed_class_mismatch"),
+  ...messageFor("Nomor registrasi pada sertifikat berbeda dengan nomor yang tercatat pada penawaran.", "declaration_conflict"),
+  ...messageFor("Surat ini tidak dapat dibuat. Mulai lagi.",
+    "letter_content_overflow letter_unsupported_char letter_template_unsupported letter_base_missing grant_type_unsupported"),
+  ...messageFor("Nomor registrasi ini sedang ditahan. Hubungi kami lewat halaman kontak.", "registration_blocked"),
+  ...messageFor("Data penawaran berubah selama pemeriksaan. Mulai lagi.", "stale_snapshot"),
+  ...messageFor("Waktu pemeriksaan habis. Mulai lagi dan segera unggah surat baru setelah ditandatangani.",
+    "return_window_closed letter_revocation_stale"),
 ]));
+
+export const ALLOWED_UNVERIFIED_REASONS = new Set(Object.keys(REASON_USER_MESSAGES));
 
 // Exact 1:1 reviewed (category, subcategory) -> Nice class + exact service phrases.
 export const REVIEWED_CLASS_ACTIVITY_MAP = Object.freeze([
@@ -162,9 +181,6 @@ export const REVIEWED_CLASS_ACTIVITY_MAP = Object.freeze([
   { category: "ekspedisi & logistik", subcategory: "kurir", niceClass: "39", phrases: ["jasa kurir", "pengiriman paket", "kurir"] },
   { category: "ekspedisi & logistik", subcategory: "logistik", niceClass: "39", phrases: ["jasa logistik", "jasa kargo", "pengangkutan barang"] },
 ]);
-
-// Licence operations are a closed set: the applicant chooses one; free text is never interpreted (F06).
-export const LICENSE_OPERATIONS = Object.freeze(["Operasional waralaba", "Pengoperasian gerai waralaba"]);
 
 export function normalizeName(value) {
   return String(value ?? "")
@@ -315,74 +331,15 @@ export function createCallBudget({
   };
 }
 
-// Exact structured licensee scope validator (F06).
-// Rejects excluded/ambiguous territories, unrelated operations, and unbound grantees.
-export function validateLicenseScope({
-  licenseeName,
-  permittedOperation,
-  territory,
-  permissionEnd,
-  actorDisplayName = "",
-  actorCompanyNames = [],
-  todayJakarta = jakartaTodayString(),
-}) {
-  const licNorm = normalizeName(licenseeName);
-  const operation = String(permittedOperation || "").trim();
-  const terrNorm = String(territory || "").trim().toLowerCase().replace(/\s+/g, " ");
-  const endStr = String(permissionEnd || "").trim();
-
-  if (!licNorm || licNorm.length < 2 || !operation || !terrNorm || !isRealIsoDate(endStr)) {
-    return {
-      ok: false,
-      error: "INCOMPLETE_LICENSE_SCOPE",
-      message: "Untuk penerima lisensi, lengkapi nama penerima lisensi, ruang lingkup operasi, wilayah, dan tanggal berakhir izin yang valid.",
-    };
-  }
-  if (endStr < todayJakarta) {
-    return {
-      ok: false,
-      error: "PERMISSION_EXPIRED",
-      message: "Tanggal berakhir izin lisensi sudah lewat.",
-    };
-  }
-  if (!ALLOWED_LICENSE_TERRITORIES.has(terrNorm)) {
-    return {
-      ok: false,
-      error: "TERRITORY_NOT_COVERED",
-      message: "Wilayah lisensi harus bernilai tepat Indonesia (bukan wilayah lain atau pengecualian).",
-    };
-  }
-  // Bind grantee strictly to the requester's verified account display name or listing/profile company name.
-  const allowedGrantees = [actorDisplayName, ...(Array.isArray(actorCompanyNames) ? actorCompanyNames : [])]
-    .map((v) => normalizeName(v))
-    .filter(Boolean);
-  if (!allowedGrantees.length || !allowedGrantees.includes(licNorm)) {
-    return {
-      ok: false,
-      error: "GRANTEE_MISMATCH",
-      message: "Nama penerima lisensi harus cocok dengan identitas akun atau badan usaha listing yang diajukan.",
-    };
-  }
-  if (!LICENSE_OPERATIONS.includes(operation)) {
-    return {
-      ok: false,
-      error: "INVALID_LICENSE_OPERATION",
-      message: "Pilih ruang lingkup operasi lisensi dari daftar yang tersedia.",
-    };
-  }
-  return { ok: true, licenseeName: String(licenseeName).trim(), permittedOperation: operation, territory: "Indonesia", permissionEnd: endStr };
-}
-
 // Keyed SQL policy qualification guard reused in EVERY winning transition (F03/F07/F09).
-export function qualifiedPolicyGuardSql(controlAlias = "c") {
+export function qualifiedPolicyGuardSql(controlAlias = "c", policyVersion = "?") {
   return `EXISTS (
     SELECT 1 FROM brand_proof_policies bpp
     WHERE bpp.policy_version = ${controlAlias}.active_policy_version
-      AND bpp.policy_version = ?
+      AND bpp.policy_version = ${policyVersion}
       AND bpp.enabled = 1
       AND bpp.suspended_at IS NULL
-      AND bpp.verifier_route = '${APPROVED_VERIFIER_ROUTE}'
-      AND bpp.verifier_version = '${APPROVED_VERIFIER_VERSION}'
+      AND ${qualifiedVersionsSql("bpp")}
       AND (bpp.is_test_policy = 0 OR ? = 1)
       AND instr(${controlAlias}.suspended_policy_versions_json, '"' || bpp.policy_version || '"') = 0
   )`;
@@ -394,11 +351,14 @@ export const ACCOUNT_NOT_BLOCKED_SQL = "NOT EXISTS (SELECT 1 FROM user_blocks ub
 
 // ── Worker result contract (F07) ──
 // One operation per piece of work: derived from the evidence and policy under decision, so a renewed lease
-// offers the same id and a lost reply can be reconciled.
+// offers the same id and a lost reply can be reconciled. A policy this code does not know has no operation: null,
+// which equals no id a caller sends.
 export async function leaseOperationId(proof) {
+  const versions = policyVersions(proof.policy_version);
+  if (!versions) return null;
   const letter = proof.state === "letter_check";
   const digest = await sha256HexAsync(JSON.stringify([
-    "bp-op-v1", proof.state, proof.id, proof.certificate_sha256,
+    "bp-op-v2", EVIDENCE_MODE, versions.receipt_version, proof.state, proof.id, proof.certificate_sha256,
     letter ? proof.base_pdf_sha256 : null, letter ? proof.signed_letter_sha256 : null,
     letter ? proof.statement_digest : null,
     proof.policy_version, Number(proof.activation_version), Number(proof.material_generation),
@@ -421,6 +381,9 @@ export async function currentSnapshotDigest(db, proof) {
 const isText = (max) => (v) => typeof v === "string" && v.length > 0 && v.length <= max;
 const isHex64 = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 const isOneOf = (...values) => (v) => values.includes(v);
+// A real UTC instant written as YYYY-MM-DDTHH:MM:SSZ; the round trip refuses 30 February and hour 24.
+const isUtcInstant = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(v)
+  && !Number.isNaN(Date.parse(v)) && new Date(Date.parse(v)).toISOString() === v.replace("Z", ".000Z");
 const DJKI_FIELD_SPEC = Object.freeze({
   registration_number: isText(40),
   registration_canonical: isText(40),
@@ -443,18 +406,25 @@ const RESULT_SPECS = Object.freeze({
     statement_digest: isHex64,
     signer_fingerprint_sha256: isHex64,
     digest_alg: isOneOf("sha1", "sha256", "sha384", "sha512"),
+    holder_kind: isOneOf("individual", "unknown"),
   },
   letter_check: {
+    evidence_mode: isOneOf(EVIDENCE_MODE),
+    letter_profile: isOneOf(LETTER_PROFILE),
+    linkage_method: isOneOf(LINKAGE_METHOD),
+    holder_kind: isOneOf("individual"),
+    name_match: (v) => v === true,
+    coverage: isOneOf(EVIDENCE_COVERAGE),
     snapshot_digest: isHex64,
     certificate_sha256: isHex64,
-    statement_digest: isHex64,
-    signed_letter_sha256: isHex64,
     base_pdf_sha256: isHex64,
-    attestation_id: isText(80),
-    attestation_version: isText(40),
+    signed_letter_sha256: isHex64,
+    statement_digest: isHex64,
+    challenge_hash: isHex64,
     signer_fingerprint: isHex64,
-    hash_alg: isOneOf("sha256", "sha384", "sha512"),
-    linkage_method: isOneOf("attested_holder_id", "certified_company_authority"),
+    hash_alg: isOneOf("sha256"),
+    evidence_valid_until: isUtcInstant,
+    timestamp_status: isOneOf("present_untrusted_time"),
   },
 });
 const RESULT_ENVELOPE = Object.freeze(["action", "proof_id", "lease_token", "stage", "ok", "operation_id"]);
@@ -483,11 +453,23 @@ const RECEIPT_FIELDS = Object.freeze([
   "goods_services", "holder_display_name", "protection_start", "protection_end",
 ]);
 
-export async function certificateReceipt({ certificate_sha256, base_pdf_sha256, statement_digest, challenge_hash, fields }) {
+export async function certificateReceipt({ certificate_sha256, base_pdf_sha256, statement_digest, challenge_hash, fields, policy_version, holder_kind }) {
+  const versions = policyVersions(policy_version);
+  // No receipt for a policy this code does not know: null matches no stored or sent receipt.
+  if (!versions) return null;
   return sha256HexAsync(JSON.stringify([
-    "bp-receipt-v1", certificate_sha256, base_pdf_sha256, statement_digest, challenge_hash,
+    versions.receipt_version, EVIDENCE_MODE, policy_version ?? null, versions.template_version,
+    versions.wording_version, versions.field_map_version,
+    certificate_sha256, base_pdf_sha256, statement_digest, challenge_hash,
     ...RECEIPT_FIELDS.map((name) => fields?.[name] ?? null),
+    holder_kind ?? null,
   ]));
+}
+
+// The canonical registration of a proof. A name match keeps it apart from registration_canonical, whose unique
+// index reserves a registration for one publication.
+export function canonicalRegistration(proof) {
+  return (proof?.evidence_mode === EVIDENCE_MODE ? proof.name_match_registration : proof?.registration_canonical) ?? null;
 }
 
 // The one mapping from verifier field names to the matcher's and the grant's names.
@@ -508,7 +490,7 @@ function toCertFields(fields) {
 function storedFields(proof) {
   return {
     registration_number: proof.registration_number,
-    registration_canonical: proof.registration_canonical,
+    registration_canonical: canonicalRegistration(proof),
     brand_name: proof.cert_brand_name,
     trademark_class: proof.cert_class,
     goods_services: proof.cert_goods_services,
@@ -606,63 +588,6 @@ export async function lookupDeliveryStatusBatch(db, proofIds) {
   return result;
 }
 
-// Independently attested holder-ID / corporate-authority link resolver (F06/F07).
-// Never derives the link from registration_canonical or name alone.
-export async function resolveAttestedHolderLink(db, env, proof, now = new Date(), requiredBinding = null) {
-  if (!proof || !proof.registration_canonical || !proof.holder_display_name) {
-    return { ok: false, reason: "letter_holder_link_missing" };
-  }
-  const todayJakarta = jakartaTodayString(now);
-  try {
-    const querySql = requiredBinding && requiredBinding.attestationId
-      ? `SELECT id, attested_holder_id, holder_display_name, attestation_source, attestation_version,
-                company_authority_ref, valid_from, valid_until
-         FROM brand_proof_holder_attestations
-         WHERE id = ? AND site_id = ? AND jurisdiction = 'ID' AND registration_canonical = ?
-           AND revoked_at IS NULL
-           AND valid_from <= ?
-           AND (valid_until IS NULL OR valid_until >= ?)
-         LIMIT 1`
-      : `SELECT id, attested_holder_id, holder_display_name, attestation_source, attestation_version,
-                company_authority_ref, valid_from, valid_until
-         FROM brand_proof_holder_attestations
-         WHERE site_id = ? AND jurisdiction = 'ID' AND registration_canonical = ?
-           AND revoked_at IS NULL
-           AND valid_from <= ?
-           AND (valid_until IS NULL OR valid_until >= ?)
-         ORDER BY created_at DESC, id DESC
-         LIMIT 1`;
-    const params = requiredBinding && requiredBinding.attestationId
-      ? [requiredBinding.attestationId, BRAND_PROOF_SITE_ID, proof.registration_canonical, todayJakarta, todayJakarta]
-      : [BRAND_PROOF_SITE_ID, proof.registration_canonical, todayJakarta, todayJakarta];
-    const row = await db.prepare(querySql).bind(...params).first();
-    if (row && row.attested_holder_id) {
-      if (requiredBinding && requiredBinding.attestationVersion && String(row.attestation_version || "v1") !== String(requiredBinding.attestationVersion)) {
-        return { ok: false, reason: "attestation_revoked" };
-      }
-      if (normalizeName(row.holder_display_name) !== normalizeName(proof.holder_display_name)) {
-        return { ok: false, reason: "letter_holder_name_mismatch" };
-      }
-      return {
-        ok: true,
-        attestation_id: String(row.id),
-        attested_holder_id: String(row.attested_holder_id).trim(),
-        attestation_source: String(row.attestation_source || "attested_db"),
-        attestation_version: String(row.attestation_version || "v1"),
-        company_authority_ref: row.company_authority_ref || null,
-      };
-    }
-    if (requiredBinding && requiredBinding.attestationId) {
-      return { ok: false, reason: "attestation_revoked" };
-    }
-  } catch {
-    if (requiredBinding && requiredBinding.attestationId) {
-      return { ok: false, reason: "attestation_revoked" };
-    }
-  }
-  return { ok: false, reason: "letter_holder_link_missing" };
-}
-
 export function addHoursIso(now, hours) {
   const ms = (now instanceof Date ? now.getTime() : Number(now)) + hours * 3600 * 1000;
   return new Date(ms).toISOString().replace("T", " ").slice(0, 19);
@@ -691,6 +616,12 @@ export async function sha256HexAsync(input) {
   const buf = await globalThis.crypto.subtle.digest("SHA-256", data);
   return bytesToHex(new Uint8Array(buf));
 }
+
+export async function leaseDigestHex(leaseToken) {
+  // Digest only; raw lease token never stored.
+  return sha256HexAsync(String(leaseToken || ""));
+}
+
 
 export function sanitizeBoundedReasonCode(value, fallback = "unverified") {
   const s = String(value || "").trim().toLowerCase();
@@ -759,7 +690,7 @@ export async function isCapacityConfirmed(db) {
 export async function loadActiveProofControl(db, env = {}) {
   const control = await db
     .prepare(
-      `SELECT control_key, active_policy_version, activation_version, auto_enabled, hides_enabled,
+      `SELECT control_key, active_policy_version, activation_version, auto_enabled,
               suspended_policy_versions_json, max_build_refresh_window_hours
        FROM brand_proof_control
        WHERE control_key = ?
@@ -771,7 +702,6 @@ export async function loadActiveProofControl(db, env = {}) {
     return {
       ok: false,
       autoEnabled: false,
-      hidesEnabled: false,
       activationVersion: 0,
       policy: null,
       suspendedPolicies: [],
@@ -796,11 +726,13 @@ export async function loadActiveProofControl(db, env = {}) {
   const envAutoOn = env.BRAND_PROOF_AUTO_ENABLED === "1" || env.BRAND_PROOF_AUTO_ENABLED === "true";
   const allowTestPins = env.BRAND_PROOF_ALLOW_TEST_PINS === "1";
   const isTestPolicyBlocked = Boolean(policy && Number(policy.is_test_policy) === 1 && !allowTestPins);
-  const routeApproved = Boolean(
-    policy
-    && policy.verifier_route === APPROVED_VERIFIER_ROUTE
-    && policy.verifier_version === APPROVED_VERIFIER_VERSION,
-  );
+  let letterProfile = null;
+  try {
+    letterProfile = JSON.parse(policy?.provider_policy_json || "{}")?.letter_profile ?? null;
+  } catch {
+    letterProfile = null;
+  }
+  const routeApproved = Boolean(policy && isQualifiedPolicyRow({ ...policy, letter_profile: letterProfile }));
   const policyActive = Boolean(
     policy
     && Number(policy.enabled) === 1
@@ -810,14 +742,12 @@ export async function loadActiveProofControl(db, env = {}) {
     && routeApproved,
   );
   const autoEnabled = Boolean(envAutoOn && Number(control.auto_enabled) === 1 && policyActive);
-  const hidesEnabled = Boolean(autoEnabled && Number(control.hides_enabled) === 1);
   // Without that confirmation new work stops (F13).
   const capacityConfirmed = await isCapacityConfirmed(db);
   return {
     ok: true,
     capacityConfirmed,
     autoEnabled,
-    hidesEnabled,
     activationVersion: Number(control.activation_version || 0),
     policy,
     suspendedPolicies,
@@ -939,6 +869,7 @@ export async function reserveAndCreateFileSlot(db, {
   requireCapacity = false,
   expected = null,
   replacement = null,
+  linked = null,
 }) {
   if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > BUDGET.MAX_FILE_BYTES) {
     return { ok: false, reason: "invalid_file_size" };
@@ -975,6 +906,8 @@ export async function reserveAndCreateFileSlot(db, {
     await db.batch([
       // Stale work is refused before any charge or insert.
       ...commitGuardStatements(db, decisionToken(), live.sql, live.params),
+      // `linked` is what the caller records with the slot: statements before and after it, under its own guards.
+      ...(linked?.before || []),
       db.prepare(`INSERT OR IGNORE INTO brand_proof_quota_buckets (bucket_key, bucket_date, scope) VALUES (?, ?, 'global_day')`).bind(globalKey, day),
       db.prepare(`INSERT OR IGNORE INTO brand_proof_quota_buckets (bucket_key, bucket_date, scope) VALUES (?, ?, 'storage')`).bind(storageKey, day),
       // Capacity is asserted before any charge or insert: a full cap aborts the whole transaction.
@@ -997,6 +930,7 @@ export async function reserveAndCreateFileSlot(db, {
         `INSERT INTO brand_proof_files (id, proof_id, role, object_key, size_bytes, sha256, receipt_sha256, state, purge_due_at, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 'put_in_flight', ?, ?, ?)`,
       ).bind(fileId, proofId, role, objectKey, sizeBytes, sha256, receiptSha256, purgeDueAt, nowIso, nowIso),
+      ...(linked?.after || []),
     ]);
     return { ok: true, globalKey, storageKey, sizeBytes, fileId };
   } catch (err) {
@@ -1011,6 +945,7 @@ export async function reserveAndCreateFileSlot(db, {
         const unchanged = await db.prepare(`SELECT CASE WHEN ${replaced.sql} THEN 1 ELSE 0 END AS ok`).bind(...replaced.params).first();
         if (Number(unchanged?.ok) !== 1) return { ok: false, reason: "duplicate_file_slot" };
       }
+      if (linked && !(await linked.holds())) return { ok: false, reason: "stale_proof" };
       if (requireCapacity && !(await isCapacityConfirmed(db))) return { ok: false, reason: "capacity_unconfirmed" };
       return { ok: false, reason: "storage_cap_exceeded" };
     }
@@ -1018,56 +953,81 @@ export async function reserveAndCreateFileSlot(db, {
   }
 }
 
-// Reconcile a lease after an infrastructure/parser failure with bounded retries (F01).
-export async function releaseLeaseForInfraRetry(db, proofId, leaseToken, reasonCode, now = new Date()) {
-  const safeCode = INFRA_REASON_CODES.has(String(reasonCode || "").trim().toLowerCase())
-    ? String(reasonCode).trim().toLowerCase()
-    : "verifier_subprocess_failed";
-  const nowIso = sqlNowIso(now);
-  const backoffIso = new Date(now.getTime() + BUDGET.INFRA_RETRY_BACKOFF_SECONDS * 1000).toISOString().replace("T", " ").slice(0, 19);
-  const purgeAt = addDaysIso(now, BUDGET.RETENTION_SUMMARY_DAYS);
+// ── History of claimed checks (0065). The claim, release and recovery logic is in _brand-proof-attempts.js. ──
+export const OPEN_ATTEMPT_SQL = "('leased', 'reconciling')";
 
-  const proof = await db
-    .prepare(`SELECT id, state, lease_token, infra_retry_count FROM brand_proofs WHERE id = ? LIMIT 1`)
-    .bind(proofId)
-    .first();
-  if (!proof || proof.lease_token !== leaseToken || !["certificate_check", "letter_check"].includes(proof.state)) {
-    return { ok: false, reason: "lease_conflict" };
-  }
-  const nextCount = Number(proof.infra_retry_count || 0) + 1;
-  if (nextCount >= BUDGET.INFRA_MAX_RETRIES) {
-    const res = await db.batch([
-      db.prepare(
-        `UPDATE brand_proofs
-         SET state = 'unverified', reason_code = ?, infra_retry_count = ?,
-             lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL, next_eligible_at = NULL,
-             summary_purge_due_at = COALESCE(summary_purge_due_at, ?), updated_at = ?
-         WHERE id = ? AND lease_token = ? AND state IN ('certificate_check', 'letter_check')`,
-      ).bind(safeCode, nextCount, purgeAt, nowIso, proofId, leaseToken),
-      db.prepare(
-        `UPDATE brand_proof_files
-         SET state = 'delete_pending', purge_due_at = ?, updated_at = ?
-         WHERE proof_id = ? AND state IN ('reserved', 'stored')
-           AND EXISTS (SELECT 1 FROM brand_proofs bp WHERE bp.id = ? AND bp.state = 'unverified' AND bp.lease_token IS NULL)`,
-      ).bind(nowIso, nowIso, proofId, proofId),
-    ]);
-    return { ok: Number(res[0]?.meta?.changes || 0) === 1, exhausted: true, retryCount: nextCount };
-  }
-  const upd = await db
+// A batch lost a race: a guard or a unique open attempt refused it. Anything else is a fault.
+export const isContention = (err) => /review_commit_guards|CHECK constraint|UNIQUE/i.test(String(err?.message || err));
+
+// The history row of one assignment, named by the SHA-256 of its lease token.
+export function openAttemptStatement(db, { proof, digest, operationId, dueAt, nowIso, orIgnore = false }) {
+  return db
     .prepare(
-      `UPDATE brand_proofs
-       SET reason_code = ?, infra_retry_count = ?,
-           lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL, next_eligible_at = ?,
-           updated_at = ?
-       WHERE id = ? AND lease_token = ? AND state IN ('certificate_check', 'letter_check')`,
+      `INSERT ${orIgnore ? "OR IGNORE " : ""}INTO brand_proof_settlements
+         (proof_id, stage, lease_digest, operation_id, activation_version, material_generation, policy_version, due_at, outcome, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'leased', ?, ?)`,
     )
-    .bind(safeCode, nextCount, backoffIso, nowIso, proofId, leaseToken)
-    .run();
-  return { ok: Number(upd?.meta?.changes || 0) === 1, exhausted: false, retryCount: nextCount, nextEligibleAt: backoffIso };
+    .bind(
+      proof.id, proof.state, digest, operationId, Number(proof.activation_version), Number(proof.material_generation),
+      proof.policy_version, dueAt, nowIso, nowIso,
+    );
+}
+
+// Part of every decision batch (issuance, grant, document refusal): the assignment closes as committed, with the
+// fingerprint of the exact result, or the whole batch rolls back. A lease made before 0065 gets its row here.
+export async function commitAttemptStatements(db, { proof, leaseToken, fingerprint, nowIso, baseFileId = null }) {
+  const digest = await leaseDigestHex(leaseToken);
+  const operationId = await leaseOperationId(proof);
+  const key = [proof.id, proof.state, digest];
+  return [
+    openAttemptStatement(db, { proof, digest, operationId, dueAt: proof.lease_expires_at, nowIso, orIgnore: true }),
+    db.prepare(
+      `UPDATE brand_proof_settlements SET outcome = 'committed', result_fingerprint = ?, settled_at = ?, updated_at = ?,
+         base_file_id = COALESCE(?, base_file_id)
+       WHERE proof_id = ? AND stage = ? AND lease_digest = ? AND outcome IN ${OPEN_ATTEMPT_SQL}`,
+    ).bind(fingerprint, nowIso, nowIso, baseFileId, ...key),
+    ...commitGuardStatements(
+      db,
+      decisionToken(),
+      `EXISTS (SELECT 1 FROM brand_proof_settlements WHERE proof_id = ? AND stage = ? AND lease_digest = ?
+         AND outcome = 'committed' AND result_fingerprint = ? AND settled_at = ?)`,
+      [...key, fingerprint, nowIso],
+    ),
+  ];
+}
+
+// Removes the prepared stage-one result (0065) of the proofs that `proofs` selects from brand_proofs `bp`.
+export function dropPreparationStatement(db, { proofs, params }) {
+  return db
+    .prepare(`DELETE FROM brand_proof_preparations WHERE proof_id IN (SELECT bp.id FROM brand_proofs bp WHERE ${proofs})`)
+    .bind(...params);
+}
+
+// Closes, without a charge, the open attempts of proofs that the same batch ended. `proofs` selects them from
+// brand_proofs `bp`.
+export function obsoleteAttemptStatement(db, { proofs, params, nowIso }) {
+  return db
+    .prepare(
+      `UPDATE brand_proof_settlements SET outcome = 'obsolete', settled_at = ?, updated_at = ?
+       WHERE proof_id IN (SELECT bp.id FROM brand_proofs bp WHERE ${proofs}) AND outcome IN ${OPEN_ATTEMPT_SQL}`,
+    )
+    .bind(nowIso, nowIso, ...params);
+}
+
+// A base-letter write that is no longer in flight stops marking its attempt as uncertain.
+export function confirmedWriteStatement(db, { proofId, fileId, nowIso }) {
+  return db
+    .prepare(
+      `UPDATE brand_proof_settlements SET outcome = 'leased', updated_at = ?
+       WHERE proof_id = ? AND stage = 'certificate_check' AND base_file_id = ? AND outcome = 'reconciling'
+         AND NOT EXISTS (SELECT 1 FROM brand_proof_files f WHERE f.id = ? AND f.state = 'put_in_flight')`,
+    )
+    .bind(nowIso, proofId, fileId, fileId);
 }
 
 // Atomically reserve quota for starting a proof revision (F13).
-export async function reserveStartQuota(db, accountUserId, options = {}) {
+// The guard and writes of one start in the shared quota, for the batch that books the revision.
+export function startQuotaStatements(db, accountUserId, options = {}) {
   const now = options.now ? new Date(options.now) : new Date();
   const day = utcDayString(now);
   const globalKey = `global:${day}`;
@@ -1077,16 +1037,14 @@ export async function reserveStartQuota(db, accountUserId, options = {}) {
   const estWrites = Number(options.estimatedWrites ?? 15);
   const globalCap = Number(options.globalStartsCap ?? BUDGET.STARTS_GLOBAL_DAY);
   const accountCap = Number(options.accountStartsCap ?? BUDGET.STARTS_PER_ACCOUNT_DAY);
-
-  const guardToken = decisionToken();
   const caps = laneCaps("intake");
-  const stmts = [
+  const statements = [
     db.prepare(`INSERT OR IGNORE INTO brand_proof_quota_buckets (bucket_key, bucket_date, scope) VALUES (?, ?, 'global_day')`).bind(globalKey, day),
     db.prepare(`INSERT OR IGNORE INTO brand_proof_quota_buckets (bucket_key, bucket_date, scope) VALUES (?, ?, 'account_day')`).bind(accountKey, day),
     db.prepare(`INSERT OR IGNORE INTO brand_proof_quota_buckets (bucket_key, bucket_date, scope) VALUES (?, ?, 'storage')`).bind(storageKey, day),
     ...commitGuardStatements(
       db,
-      guardToken,
+      decisionToken(),
       `EXISTS (SELECT 1 FROM brand_proof_quota_buckets WHERE bucket_key = ? AND starts_used < ? AND (d1_reads_used + ?) <= ? AND (d1_writes_used + ?) <= ?)
        AND EXISTS (SELECT 1 FROM brand_proof_quota_buckets WHERE bucket_key = ? AND starts_used < ?)
        AND EXISTS (SELECT 1 FROM brand_proof_quota_buckets WHERE bucket_key = ? AND r2_bytes_outstanding < ?)
@@ -1105,18 +1063,37 @@ export async function reserveStartQuota(db, accountUserId, options = {}) {
     ).bind(estReads, estWrites, globalKey),
     db.prepare(`UPDATE brand_proof_quota_buckets SET starts_used = starts_used + 1, updated_at = CURRENT_TIMESTAMP WHERE bucket_key = ?`).bind(accountKey),
   ];
+  return { statements, day, globalKey, accountKey, storageKey, estReads, estWrites, globalCap, accountCap, caps };
+}
 
+// After a refused batch: which quota was used up, or null when the quota was not the reason.
+export async function startQuotaRefusal(db, quota) {
+  const read = (key) => db.prepare(
+    "SELECT starts_used, d1_reads_used, d1_writes_used, r2_bytes_outstanding FROM brand_proof_quota_buckets WHERE bucket_key = ?",
+  ).bind(key).first();
+  const account = await read(quota.accountKey);
+  if (Number(account?.starts_used || 0) >= quota.accountCap) return "account_starts_exceeded";
+  const global = await read(quota.globalKey);
+  const storage = await read(quota.storageKey);
+  const full = Number(global?.starts_used || 0) >= quota.globalCap
+    || Number(global?.d1_reads_used || 0) + quota.estReads > quota.caps.reads
+    || Number(global?.d1_writes_used || 0) + quota.estWrites > quota.caps.writes
+    || Number(storage?.r2_bytes_outstanding || 0) >= BUDGET.R2_BYTES_HARD_CAP;
+  return full ? "global_starts_exceeded" : null;
+}
+
+export async function reserveStartQuota(db, accountUserId, options = {}) {
+  const quota = startQuotaStatements(db, accountUserId, options);
+  const { day, globalKey, accountKey, storageKey, estReads, estWrites } = quota;
   try {
-    await db.batch(stmts);
+    await db.batch(quota.statements);
     return { ok: true, globalKey, accountKey, storageKey, day, estReads, estWrites };
   } catch (err) {
     if (!/review_commit_guards|CHECK constraint/i.test(String(err))) {
       return { ok: false, reason: "quota_exceeded", retryAt: `${day}T23:59:59Z` };
     }
     if (!(await isCapacityConfirmed(db))) return { ok: false, reason: "capacity_unconfirmed" };
-    const account = await db.prepare("SELECT starts_used FROM brand_proof_quota_buckets WHERE bucket_key = ?").bind(accountKey).first();
-    const reason = Number(account?.starts_used || 0) >= accountCap ? "account_starts_exceeded" : "global_starts_exceeded";
-    return { ok: false, reason, retryAt: `${day}T23:59:59Z` };
+    return { ok: false, reason: (await startQuotaRefusal(db, quota)) || "global_starts_exceeded", retryAt: `${day}T23:59:59Z` };
   }
 }
 
@@ -1160,29 +1137,6 @@ export function isFullPublicListing(listing) {
   return Number(listing.is_public_listing) === 1;
 }
 
-// Refund a start quota reservation when inserting the brand_proofs row fails (e.g. UNIQUE open revision; F13).
-export async function refundStartQuota(db, quota) {
-  if (!quota || !quota.ok) return;
-  const estReads = Number(quota.estReads ?? 50);
-  const estWrites = Number(quota.estWrites ?? 15);
-  await db.batch([
-    db.prepare(
-      `UPDATE brand_proof_quota_buckets
-       SET starts_used = MAX(0, starts_used - 1),
-           d1_reads_used = MAX(0, d1_reads_used - ?),
-           d1_writes_used = MAX(0, d1_writes_used - ?),
-           updated_at = CURRENT_TIMESTAMP
-       WHERE bucket_key = ?`,
-    ).bind(estReads, estWrites, quota.globalKey),
-    db.prepare(
-      `UPDATE brand_proof_quota_buckets
-       SET starts_used = MAX(0, starts_used - 1),
-           updated_at = CURRENT_TIMESTAMP
-       WHERE bucket_key = ?`,
-    ).bind(quota.accountKey),
-  ]).catch(() => {});
-}
-
 // Guarded certificate-stage transition (F07): consumes lease, uses the streamed, tracked base letter upload
 // (F01), creates one-use challenge, records untrusted signing_time & request fingerprint, and transitions
 // atomically to `awaiting_signature`.
@@ -1196,6 +1150,7 @@ export async function commitCertificateStageResult(db, {
   challengeHash,
   baseFileId = null,
   signerFingerprint = "",
+  holderKind = null,
   basePdfSha256,
   statementDigest,
   signingTimeUntrusted = null,
@@ -1238,6 +1193,14 @@ export async function commitCertificateStageResult(db, {
   if (!proof.requester_identity_id) {
     return { ok: false, status: 409, error: "IDENTITY_MISSING" };
   }
+  if (proof.purpose !== "badge" || proof.grant_type !== "owner" || proof.evidence_mode !== EVIDENCE_MODE
+    || proof.policy_version !== control.policy.policy_version) {
+    return { ok: false, status: 409, error: "POLICY_CHANGED" };
+  }
+  // v1 stores a stated person; v2 stores "unknown" until the signed name is matched at the grant.
+  if (holderKind !== policyVersions(proof.policy_version)?.candidate_kind) {
+    return { ok: false, status: 409, error: "HOLDER_NOT_ELIGIBLE", reason: "djki_holder_type_unknown" };
+  }
   if (proof.certificate_sha256 !== certificateSha256) {
     return { ok: false, status: 409, error: "CERTIFICATE_DIGEST_MISMATCH" };
   }
@@ -1250,7 +1213,7 @@ export async function commitCertificateStageResult(db, {
   if (!basePdfSha256 || !/^[0-9a-f]{64}$/.test(basePdfSha256)) {
     return { ok: false, status: 400, error: "INVALID_BASE_PDF" };
   }
-  // Enforce active mark dates & future permission_end for licensees (F06)
+  // Enforce active mark dates (F06)
   const todayJakarta = jakartaTodayString(now);
   if (todayJakarta < fields.protection_start) {
     return { ok: false, status: 409, error: "TRADEMARK_NOT_YET_ACTIVE", reason: "trademark_not_yet_active" };
@@ -1259,23 +1222,6 @@ export async function commitCertificateStageResult(db, {
   if (!markEndIso || nowIso >= markEndIso) {
     return { ok: false, status: 409, error: "TRADEMARK_EXPIRED", reason: "trademark_expired" };
   }
-  if (proof.grant_type === "licensee") {
-    const listing = await loadListingForProof(db, { publicationId: proof.publication_id });
-    const reqUser = await db.prepare(`SELECT display_name FROM users WHERE id = ? LIMIT 1`).bind(proof.requester_user_id).first();
-    const licCheck = validateLicenseScope({
-      licenseeName: proof.grantee_account_ref,
-      permittedOperation: proof.permitted_operation,
-      territory: proof.territory,
-      permissionEnd: proof.permission_end,
-      actorDisplayName: reqUser?.display_name || "",
-      actorCompanyNames: [listing?.company_name].filter(Boolean),
-      todayJakarta,
-    });
-    if (!licCheck.ok) {
-      return { ok: false, status: 409, error: licCheck.error, reason: licCheck.error === "PERMISSION_EXPIRED" ? "letter_expired" : "invalid_license_scope" };
-    }
-  }
-
   // Check minimal withdrawal block before issuing letter
   const regBlock = await db
     .prepare(
@@ -1311,9 +1257,23 @@ export async function commitCertificateStageResult(db, {
   const receipt = await certificateReceipt({
     certificate_sha256: certificateSha256, base_pdf_sha256: basePdfSha256,
     statement_digest: statementDigest, challenge_hash: challengeHash, fields,
+    policy_version: proof.policy_version, holder_kind: holderKind,
   });
   if (existingBase.receipt_sha256 !== receipt) {
     return { ok: false, status: 409, error: "CERTIFICATE_RECEIPT_MISMATCH" };
+  }
+  // A letter uploaded with its result may only be issued with exactly that result, whichever lease submits it. A plain
+  // PDF upload of an earlier worker saved none.
+  const prepared = await db
+    .prepare(`SELECT base_file_id, operation_id, object_version, receipt_sha256, result_json FROM brand_proof_preparations WHERE proof_id = ?`)
+    .bind(proofId)
+    .first();
+  if (prepared && (prepared.base_file_id !== baseFileId || prepared.operation_id !== operationId
+    || prepared.object_version !== existingBase.object_version || prepared.receipt_sha256 !== receipt
+    || requestFingerprint !== await leaseResultFingerprint({
+      ...JSON.parse(prepared.result_json), proof_id: proofId, stage: "certificate_check", ok: true, base_file_id: baseFileId,
+    }))) {
+    return { ok: false, status: 409, error: "PREPARED_RESULT_MISMATCH" };
   }
 
   const commitNowIso = sqlNowIso();
@@ -1326,16 +1286,34 @@ export async function commitCertificateStageResult(db, {
   const guardToken = decisionToken();
   const safeSigningTime = typeof signingTimeUntrusted === "string" ? signingTimeUntrusted.trim().slice(0, 64) : null;
 
-  const validOwnerRoleSql = proof.purpose === "badge"
-    ? `AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = ? AND ur.role = 'franchisor' AND (ur.scope_type = 'network' OR ur.site_id = ?))
-       AND EXISTS (SELECT 1 FROM franchises f JOIN franchise_site_publications p ON p.franchise_id = f.id WHERE f.id = ? AND p.id = ? AND p.site_id = ? AND f.owner_user_id = ? AND ${PUBLIC_LISTING_PREDICATE})`
-    : `AND EXISTS (SELECT 1 FROM franchises f JOIN franchise_site_publications p ON p.franchise_id = f.id WHERE f.id = ? AND p.id = ? AND p.site_id = ? AND f.owner_user_id IS ? AND ${PUBLIC_LISTING_PREDICATE})`;
-  const validOwnerRoleParams = proof.purpose === "badge"
-    ? [proof.requester_user_id, BRAND_PROOF_SITE_ID, proof.franchise_id, proof.publication_id, BRAND_PROOF_SITE_ID, proof.requester_user_id]
-    : [proof.franchise_id, proof.publication_id, BRAND_PROOF_SITE_ID, proof.target_owner_user_id ?? null];
+  const validOwnerRoleSql = `AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = ? AND ur.role = 'franchisor' AND (ur.scope_type = 'network' OR ur.site_id = ?))
+       AND EXISTS (SELECT 1 FROM franchises f JOIN franchise_site_publications p ON p.franchise_id = f.id WHERE f.id = ? AND p.id = ? AND p.site_id = ? AND f.owner_user_id = ? AND ${PUBLIC_LISTING_PREDICATE})`;
+  const validOwnerRoleParams = [proof.requester_user_id, BRAND_PROOF_SITE_ID, proof.franchise_id, proof.publication_id, BRAND_PROOF_SITE_ID, proof.requester_user_id];
 
   const allowTestPins = env.BRAND_PROOF_ALLOW_TEST_PINS === "1" ? 1 : 0;
+  // Judged by the database when the batch runs, before the lease is cleared: the captured lease and the upload are
+  // still open, the stored letter is the same unexpired version, and its saved result has not changed.
+  const stillOpen = commitGuardStatements(
+    db,
+    decisionToken(),
+    `EXISTS (SELECT 1 FROM brand_proofs bp WHERE bp.id = ? AND bp.state = 'certificate_check' AND bp.lease_token = ?
+       AND bp.lease_expires_at = ? AND ${LEASE_LIVE_SQL} AND ${UPLOAD_OPEN_SQL})
+     AND EXISTS (SELECT 1 FROM brand_proof_files f WHERE f.id = ? AND f.proof_id = ? AND f.role = 'base_letter'
+       AND f.state = 'stored' AND f.object_version = ? AND f.sha256 = ? AND f.receipt_sha256 = ?
+       AND datetime(julianday(f.purge_due_at)) = f.purge_due_at AND f.purge_due_at >= datetime('now'))
+     AND ${prepared
+    ? `EXISTS (SELECT 1 FROM brand_proof_preparations p WHERE p.proof_id = ? AND p.base_file_id = ? AND p.operation_id = ?
+         AND p.object_version = ? AND p.receipt_sha256 = ? AND p.result_json = ?)`
+    : "NOT EXISTS (SELECT 1 FROM brand_proof_preparations p WHERE p.proof_id = ?)"}`,
+    [
+      proofId, leaseToken, proof.lease_expires_at, baseFileId, proofId, existingBase.object_version, basePdfSha256, receipt,
+      ...(prepared
+        ? [proofId, baseFileId, operationId, existingBase.object_version, receipt, prepared.result_json]
+        : [proofId]),
+    ],
+  );
   const statements = [
+    ...stillOpen,
     db.prepare(
       `INSERT INTO brand_proof_challenges (
          challenge_hash, proof_id, purpose, site_id, publication_id, requester_user_id,
@@ -1358,7 +1336,8 @@ export async function commitCertificateStageResult(db, {
            challenge_expires_at = ?,
            jurisdiction = 'ID',
            registration_number = ?,
-           registration_canonical = ?,
+           name_match_registration = ?,
+           holder_kind = ?,
            cert_brand_name = ?,
            cert_class = ?,
            cert_goods_services = ?,
@@ -1369,6 +1348,7 @@ export async function commitCertificateStageResult(db, {
            lease_owner = NULL,
            lease_expires_at = NULL,
            next_eligible_at = NULL,
+           reason_code = NULL,
            updated_at = ?
        WHERE id = ?
          AND state = 'certificate_check'
@@ -1379,7 +1359,7 @@ export async function commitCertificateStageResult(db, {
     ).bind(
       opToken, operationId || opToken, requestFingerprint || null, safeSigningTime,
       challengeHash, statementDigest, basePdfSha256, challengeExpiresAt,
-      fields.registration_number, fields.registration_canonical,
+      fields.registration_number, fields.registration_canonical, holderKind,
       fields.brand_name, fields.trademark_class, fields.goods_services,
       fields.holder_display_name, fields.protection_start, fields.protection_end,
       effectiveNowIso, proofId, leaseToken, nowIso,
@@ -1412,11 +1392,15 @@ export async function commitCertificateStageResult(db, {
         ...validOwnerRoleParams,
       ],
     ),
+    ...await commitAttemptStatements(db, { proof, leaseToken, fingerprint: requestFingerprint || opToken, nowIso: effectiveNowIso, baseFileId }),
+    dropPreparationStatement(db, { proofs: "bp.id = ?", params: [proofId] }),
   ];
 
   try {
     const res = await db.batch(statements);
-    if (Number(res[0]?.meta?.changes || 0) !== 1 || Number(res[1]?.meta?.changes || 0) !== 1) {
+    const [inserted, moved] = res.slice(stillOpen.length);
+    // The queue trigger of 0065 adds to the count of a proof write, so "one row moved" is "at least one".
+    if (Number(inserted?.meta?.changes || 0) !== 1 || Number(moved?.meta?.changes || 0) < 1) {
       return { ok: false, status: 409, error: "CERT_STAGE_CONFLICT" };
     }
     return { ok: true, replayed: false, proofId, state: "awaiting_signature", operationToken: opToken, baseFileId };
@@ -1427,8 +1411,9 @@ export async function commitCertificateStageResult(db, {
     }
     // Uncertain batch outcome (F07): reconcile state BEFORE scheduling deletion!
     try {
-      const reconciled = await db.prepare(`SELECT state, base_pdf_sha256, challenge_hash, operation_token FROM brand_proofs WHERE id = ? LIMIT 1`).bind(proofId).first();
-      if (reconciled && reconciled.state === "awaiting_signature" && reconciled.base_pdf_sha256 === basePdfSha256 && reconciled.challenge_hash === challengeHash) {
+      const reconciled = await db.prepare(`SELECT state, base_pdf_sha256, challenge_hash, operation_token, stage1_fingerprint FROM brand_proofs WHERE id = ? LIMIT 1`).bind(proofId).first();
+      if (reconciled && reconciled.state === "awaiting_signature" && reconciled.base_pdf_sha256 === basePdfSha256 && reconciled.challenge_hash === challengeHash
+        && (!requestFingerprint || reconciled.stage1_fingerprint === requestFingerprint)) {
         return { ok: true, replayed: true, proofId, state: "awaiting_signature", operationToken: reconciled.operation_token, baseFileId };
       }
     } catch {
@@ -1438,8 +1423,8 @@ export async function commitCertificateStageResult(db, {
   }
 }
 
-// Atomically commit a positive badge grant (F07/F10).
-// Requires an active unexpired `letter_check` lease — never accepts unleased `awaiting_signature`!
+// Atomically record a name match (F07/F10). Requires an active unexpired `letter_check` lease, and a result that
+// says exactly what the lease handed out. It grants a label about two names, never ownership or a licence.
 export async function commitBadgeGrant(db, {
   proofId,
   actorUserId,
@@ -1452,9 +1437,14 @@ export async function commitBadgeGrant(db, {
   statementDigest = null,
   signedLetterSha256,
   snapshotDigest = null,
-  attestationId = null,
-  attestationVersion = null,
-  permissionEnd,
+  challengeHash = null,
+  evidenceMode = null,
+  letterProfile = null,
+  linkageMethod = null,
+  holderKind = null,
+  nameMatch = false,
+  coverage = null,
+  evidenceValidUntil = null,
   privateSummary,
   now = new Date(),
   env = {},
@@ -1466,7 +1456,9 @@ export async function commitBadgeGrant(db, {
   const allowTestPins = env.BRAND_PROOF_ALLOW_TEST_PINS === "1" ? 1 : 0;
   const proof = await db.prepare(`SELECT * FROM brand_proofs WHERE id = ? LIMIT 1`).bind(proofId).first();
   if (!proof) return { ok: false, status: 404, error: "PROOF_NOT_FOUND" };
-  if (proof.purpose !== "badge") return { ok: false, status: 409, error: "INVALID_PURPOSE" };
+  if (proof.purpose !== "badge" || proof.grant_type !== "owner" || proof.evidence_mode !== EVIDENCE_MODE) {
+    return { ok: false, status: 409, error: "INVALID_PURPOSE" };
+  }
 
   if (proof.state === "granted") {
     const exactMatch = proof.signed_letter_sha256 === signedLetterSha256
@@ -1487,6 +1479,10 @@ export async function commitBadgeGrant(db, {
   if (!proof.requester_identity_id) {
     return { ok: false, status: 409, error: "IDENTITY_MISSING" };
   }
+  if (proof.policy_version !== control.policy.policy_version
+    || Number(proof.activation_version) !== control.activationVersion) {
+    return { ok: false, status: 409, error: "POLICY_CHANGED" };
+  }
   if (expectedOperationToken && proof.operation_token && proof.operation_token !== expectedOperationToken) {
     return { ok: false, status: 409, error: "OPERATION_TOKEN_MISMATCH" };
   }
@@ -1503,6 +1499,19 @@ export async function commitBadgeGrant(db, {
   if (proof.challenge_expires_at && nowIso > proof.challenge_expires_at) {
     return { ok: false, status: 409, error: "CHALLENGE_EXPIRED", reason: "letter_expired" };
   }
+  if (evidenceMode !== EVIDENCE_MODE || letterProfile !== LETTER_PROFILE || coverage !== EVIDENCE_COVERAGE
+    || linkageMethod !== LINKAGE_METHOD) {
+    return { ok: false, status: 409, error: "LINKAGE_METHOD_MISMATCH" };
+  }
+  if (holderKind !== "individual" || proof.holder_kind !== policyVersions(proof.policy_version)?.candidate_kind
+    || nameMatch !== true) {
+    return { ok: false, status: 409, error: "HOLDER_NOT_ELIGIBLE" };
+  }
+  // The revocation evidence the worker relied on must still be fresh when the decision is written.
+  const validUntil = isUtcInstant(evidenceValidUntil) ? sqlNowIso(new Date(evidenceValidUntil)) : null;
+  if (!validUntil || nowIso >= validUntil) {
+    return { ok: false, status: 409, error: "EVIDENCE_STALE", reason: "letter_revocation_stale" };
+  }
   if (!proof.certificate_sha256 || proof.certificate_sha256 !== certificateSha256) {
     return { ok: false, status: 409, error: "CERTIFICATE_DIGEST_MISMATCH", reason: "stale_snapshot" };
   }
@@ -1518,63 +1527,28 @@ export async function commitBadgeGrant(db, {
   if (proof.statement_digest !== statementDigest) {
     return { ok: false, status: 409, error: "STATEMENT_DIGEST_MISMATCH", reason: "stale_snapshot" };
   }
+  if (proof.challenge_hash !== challengeHash) {
+    return { ok: false, status: 409, error: "CHALLENGE_DIGEST_MISMATCH", reason: "stale_snapshot" };
+  }
   const todayJakarta = jakartaTodayString(now);
   const certFields = toCertFields(storedFields(proof));
   if (!isRealIsoDate(certFields.protectionStart) || todayJakarta < certFields.protectionStart) {
     return { ok: false, status: 409, error: "TRADEMARK_NOT_YET_ACTIVE", reason: "trademark_not_yet_active" };
   }
-  const effectiveEndAt = computeEffectiveEndAtIso(certFields.protectionEnd, permissionEnd || certFields.protectionEnd);
+  // The label ends with the mark's protection; nobody chooses an end date.
+  const effectiveEndAt = computeEffectiveEndAtIso(certFields.protectionEnd);
   if (!effectiveEndAt) {
     return { ok: false, status: 400, error: "INVALID_EXPIRY_DATE" };
   }
   if (nowIso >= effectiveEndAt) {
     return { ok: false, status: 409, error: "TRADEMARK_EXPIRED", reason: "trademark_expired" };
   }
-  // Re-validate licensee scope at decision time (F06).
-  if (proof.grant_type === "licensee") {
-    const listing = await loadListingForProof(db, { publicationId: proof.publication_id });
-    const reqUser = await db.prepare(`SELECT display_name FROM users WHERE id = ? LIMIT 1`).bind(proof.requester_user_id).first();
-    const licCheck = validateLicenseScope({
-      licenseeName: proof.grantee_account_ref,
-      permittedOperation: proof.permitted_operation,
-      territory: proof.territory,
-      permissionEnd: proof.permission_end,
-      actorDisplayName: reqUser?.display_name || "",
-      actorCompanyNames: [listing?.company_name].filter(Boolean),
-      todayJakarta,
-    });
-    if (!licCheck.ok) {
-      return { ok: false, status: 409, error: licCheck.error, reason: "invalid_license_scope" };
-    }
-  }
   // The result must name exactly what the lease handed out, and the listing must still be the one snapshotted.
   if (!snapshotDigest || snapshotDigest !== proof.snapshot_digest || await currentSnapshotDigest(db, proof) !== proof.snapshot_digest) {
     return { ok: false, status: 409, error: "SNAPSHOT_DIGEST_MISMATCH", reason: "stale_snapshot" };
   }
-  if (!attestationId || attestationId !== proof.attestation_id || !attestationVersion || attestationVersion !== proof.attestation_version) {
-    return { ok: false, status: 409, error: "ATTESTATION_BINDING_MISMATCH", reason: "stale_snapshot" };
-  }
   const facts = await decisionFacts(db, proof);
   if (facts.refusal) return facts.refusal;
-  // Re-verify live non-revoked holder attestation at commit time (F07)!
-  const holderLink = await resolveAttestedHolderLink(
-    db,
-    env,
-    { ...proof, registration_canonical: certFields.registrationCanonical, holder_display_name: certFields.holderDisplayName },
-    now,
-    { attestationId, attestationVersion },
-  );
-  if (!holderLink.ok) {
-    return { ok: false, status: 409, error: "ATTESTATION_REVOKED", reason: holderLink.reason || "attestation_revoked" };
-  }
-  const boundAttId = holderLink.attestation_id || null;
-  const boundAttVer = holderLink.attestation_version || null;
-  const attGuardSql = boundAttId
-    ? `EXISTS (SELECT 1 FROM brand_proof_holder_attestations bpa WHERE bpa.id = ? AND bpa.attestation_version = ? AND bpa.site_id = ? AND bpa.jurisdiction = 'ID' AND bpa.registration_canonical = ? AND bpa.revoked_at IS NULL AND bpa.valid_from <= ? AND (bpa.valid_until IS NULL OR bpa.valid_until >= ?))`
-    : "1 = 1";
-  const attGuardParams = boundAttId
-    ? [boundAttId, boundAttVer, BRAND_PROOF_SITE_ID, certFields.registrationCanonical, todayJakarta, todayJakarta]
-    : [];
 
   const opToken = decisionToken();
   const guardToken = decisionToken();
@@ -1599,20 +1573,13 @@ export async function commitBadgeGrant(db, {
            operation_token = ?,
            stage2_operation_id = ?,
            stage2_fingerprint = ?,
-           attestation_id = COALESCE(?, attestation_id),
-           attestation_version = COALESCE(?, attestation_version),
            certificate_sha256 = ?,
            signed_letter_sha256 = ?,
            jurisdiction = 'ID',
-           registration_number = ?,
-           registration_canonical = ?,
-           cert_brand_name = ?,
-           cert_class = ?,
-           cert_goods_services = ?,
-           holder_display_name = ?,
-           protection_start = ?,
-           protection_end = ?,
-           permission_end = ?,
+           holder_kind = 'individual',
+           linkage_method = ?,
+           letter_profile = ?,
+           evidence_valid_until = ?,
            effective_end_at = ?,
            private_summary_json = ?,
            summary_purge_due_at = NULL,
@@ -1632,12 +1599,8 @@ export async function commitBadgeGrant(db, {
          AND (upload_deadline_at IS NULL OR upload_deadline_at >= ?)`,
     ).bind(
       opToken, operationId || opToken, requestFingerprint || null,
-      boundAttId, boundAttVer,
       certificateSha256, signedLetterSha256,
-      certFields.registrationNumber, certFields.registrationCanonical,
-      certFields.brandName, certFields.trademarkClass, certFields.goodsServices,
-      certFields.holderDisplayName, certFields.protectionStart, certFields.protectionEnd,
-      permissionEnd || certFields.protectionEnd, effectiveEndAt,
+      LINKAGE_METHOD, LETTER_PROFILE, validUntil, effectiveEndAt,
       JSON.stringify(privateSummary || { verified: true }),
       nowIso, actorUserId || proof.requester_user_id, nowIso,
       proofId, leaseToken, nowIso,
@@ -1650,7 +1613,7 @@ export async function commitBadgeGrant(db, {
       "brand_proof.granted",
       "brand_proofs",
       proofId,
-      { proof_id: proofId, publication_id: proof.publication_id, franchise_id: proof.franchise_id, operation_token: opToken, registration_canonical: certFields.registrationCanonical },
+      { proof_id: proofId, publication_id: proof.publication_id, franchise_id: proof.franchise_id, operation_token: opToken, evidence_mode: EVIDENCE_MODE, registration_canonical: certFields.registrationCanonical },
       actorUserId || proof.requester_user_id,
     ),
     ...siteRebuildStatements(db, {
@@ -1696,12 +1659,15 @@ export async function commitBadgeGrant(db, {
         `EXISTS (SELECT 1 FROM franchises f JOIN franchise_site_publications p ON p.franchise_id = f.id WHERE f.id = ? AND p.id = ? AND p.site_id = ? AND f.owner_user_id = ? AND ${PUBLIC_LISTING_PREDICATE})`,
         `EXISTS (SELECT 1 FROM brand_proof_generations g WHERE g.site_id = ? AND g.publication_id = ? AND g.generation = ?)`,
         `EXISTS (SELECT 1 FROM brand_proof_control c WHERE c.control_key = ? AND c.auto_enabled = 1 AND c.activation_version = ? AND c.active_policy_version = ? AND ${qualifiedPolicyGuardSql("c")})`,
-        attGuardSql,
         `NOT EXISTS (SELECT 1 FROM brand_proof_registration_blocks b WHERE b.jurisdiction = 'ID' AND b.registration_canonical = ? AND b.site_id = ? AND b.resolved_at IS NULL)`,
         `EXISTS (SELECT 1 FROM brand_proof_files fc WHERE fc.proof_id = ? AND fc.role = 'certificate' AND fc.sha256 = ? AND fc.object_version IS NOT NULL AND fc.state IN ('stored','delete_pending','delete_failed','deleted'))`,
         `EXISTS (SELECT 1 FROM brand_proof_files fb WHERE fb.proof_id = ? AND fb.role = 'base_letter' AND fb.sha256 = ? AND fb.receipt_sha256 = ? AND fb.object_version IS NOT NULL AND fb.state IN ('stored','delete_pending','delete_failed','deleted'))`,
         `EXISTS (SELECT 1 FROM brand_proof_files fs WHERE fs.proof_id = ? AND fs.role = 'signed_letter' AND fs.sha256 = ? AND fs.object_version IS NOT NULL AND fs.state IN ('stored','delete_pending','delete_failed','deleted'))`,
-        `EXISTS (SELECT 1 FROM brand_proofs bp WHERE bp.id = ? AND bp.state = 'granted' AND bp.operation_token = ? AND bp.lease_token IS NULL AND bp.jurisdiction = 'ID' AND bp.registration_canonical = ? AND bp.certificate_sha256 = ? AND bp.statement_digest = ? AND bp.base_pdf_sha256 = ? AND bp.signed_letter_sha256 = ? AND bp.snapshot_digest = ?)`,
+        // The database clock, independently of the time this request started.
+        `EXISTS (SELECT 1 FROM brand_proofs bp WHERE bp.id = ? AND bp.state = 'granted' AND bp.operation_token = ? AND bp.lease_token IS NULL AND bp.jurisdiction = 'ID' AND bp.holder_kind = 'individual' AND bp.name_match_registration = ? AND bp.certificate_sha256 = ? AND bp.statement_digest = ? AND bp.base_pdf_sha256 = ? AND bp.signed_letter_sha256 = ? AND bp.snapshot_digest = ?
+           AND bp.evidence_valid_until > datetime('now') AND bp.effective_end_at > datetime('now')
+           AND (bp.upload_deadline_at IS NULL OR bp.upload_deadline_at >= datetime('now'))
+           AND (bp.challenge_expires_at IS NULL OR bp.challenge_expires_at >= datetime('now')))`,
         `EXISTS (SELECT 1 FROM brand_proof_challenges ch WHERE ch.proof_id = ? AND ch.consumed_operation_token = ? AND ch.base_pdf_sha256 = ? AND ch.statement_digest = ?)`,
         `EXISTS (SELECT 1 FROM audit_events ae WHERE ae.entity_type = 'brand_proofs' AND ae.entity_id = ? AND ae.action = 'brand_proof.granted' AND json_extract(ae.metadata, '$.operation_token') = ?)`,
         `EXISTS (SELECT 1 FROM site_rebuild_requests sr WHERE sr.site_id = ? AND sr.reason = 'brand_proof_granted' AND sr.franchise_id IS ? AND sr.entity_type IS 'brand_proofs' AND sr.entity_id IS ? AND sr.status IN ('pending', 'failed_retryable'))`,
@@ -1716,7 +1682,6 @@ export async function commitBadgeGrant(db, {
         BRAND_PROOF_SITE_ID, proof.publication_id, Number(proof.material_generation),
         BRAND_PROOF_SITE_ID, control.activationVersion, control.policy.policy_version,
         control.policy.policy_version, allowTestPins,
-        ...attGuardParams,
         certFields.registrationCanonical, BRAND_PROOF_SITE_ID,
         proofId, certificateSha256,
         proofId, proof.base_pdf_sha256, facts.receipt,
@@ -1728,13 +1693,14 @@ export async function commitBadgeGrant(db, {
         proofId, opToken,
       ],
     ),
+    ...await commitAttemptStatements(db, { proof, leaseToken, fingerprint: requestFingerprint || opToken, nowIso }),
   ];
 
   try {
     const res = await db.batch(statements);
     if (
       Number(res[1]?.meta?.changes || 0) !== 1
-      || Number(res[2]?.meta?.changes || 0) !== 1
+      || Number(res[2]?.meta?.changes || 0) < 1
       || Number(res[3]?.meta?.changes || 0) < 1
       || Number(res[7]?.meta?.changes || 0) !== 1
     ) {
@@ -1743,358 +1709,8 @@ export async function commitBadgeGrant(db, {
     return { ok: true, replayed: false, proofId, state: "granted", operationToken: opToken };
   } catch (err) {
     const msg = String(err?.message || err);
-    if (/UNIQUE|uq_brand_proofs_active_badge_reg/i.test(msg)) {
-      return { ok: false, status: 409, error: "REGISTRATION_CONFLICT", reason: "registration_conflict" };
-    }
-    if (/review_commit_guards|CHECK constraint/i.test(msg)) {
+    if (/review_commit_guards|CHECK constraint|BRAND_PROOF_GRANT_INCOMPLETE|UNIQUE/i.test(msg)) {
       return { ok: false, status: 409, error: "PROOF_COMMIT_CONFLICT", reason: "stale_snapshot" };
-    }
-    throw err;
-  }
-}
-
-// Atomically commit a proven-owner impostor takedown with full F07 + expiry guards (F09/F10).
-export async function commitTakedownHide(db, {
-  proofId,
-  leaseToken = null,
-  operationId = null,
-  requestFingerprint = null,
-  certificateSha256,
-  basePdfSha256 = null,
-  statementDigest = null,
-  signedLetterSha256,
-  snapshotDigest = null,
-  attestationId = null,
-  attestationVersion = null,
-  now = new Date(),
-  env = {},
-}) {
-  const control = await loadActiveProofControl(db, env);
-  if (!control.hidesEnabled || !control.policy) {
-    return { ok: false, status: 409, error: "PROOF_HIDES_DISABLED", reason: "disabled" };
-  }
-  const allowTestPins = env.BRAND_PROOF_ALLOW_TEST_PINS === "1" ? 1 : 0;
-  const proof = await db.prepare(`SELECT * FROM brand_proofs WHERE id = ? LIMIT 1`).bind(proofId).first();
-  if (!proof) return { ok: false, status: 404, error: "PROOF_NOT_FOUND" };
-  if (proof.purpose !== "takedown" || proof.grant_type !== "takedown_owner") {
-    return { ok: false, status: 409, error: "INVALID_TAKEDOWN_PURPOSE" };
-  }
-  if (!proof.requester_identity_id) {
-    return { ok: false, status: 409, error: "IDENTITY_MISSING" };
-  }
-  const existingLock = await db.prepare(`SELECT proof_id, report_id, operation_token FROM brand_proof_takedown_locks WHERE proof_id = ? LIMIT 1`).bind(proofId).first();
-  if (existingLock) {
-    return { ok: false, status: 409, error: "TAKEDOWN_ALREADY_CONSUMED", reason: "replay" };
-  }
-  if (proof.state !== "letter_check") {
-    return { ok: false, status: 409, error: "PROOF_STATE_CONFLICT", state: proof.state };
-  }
-  const nowIso = sqlNowIso(now);
-  if (!leaseToken || proof.lease_token !== leaseToken) {
-    return { ok: false, status: 409, error: "INVALID_LEASE" };
-  }
-  if (!proof.lease_expires_at || nowIso > proof.lease_expires_at) {
-    return { ok: false, status: 409, error: "LEASE_EXPIRED" };
-  }
-  if (proof.upload_deadline_at && nowIso > proof.upload_deadline_at) {
-    return { ok: false, status: 409, error: "UPLOAD_DEADLINE_EXPIRED", reason: "letter_expired" };
-  }
-  if (proof.challenge_expires_at && nowIso > proof.challenge_expires_at) {
-    return { ok: false, status: 409, error: "CHALLENGE_EXPIRED", reason: "letter_expired" };
-  }
-  if (!proof.certificate_sha256 || proof.certificate_sha256 !== certificateSha256) {
-    return { ok: false, status: 409, error: "CERTIFICATE_DIGEST_MISMATCH", reason: "stale_snapshot" };
-  }
-  if (!proof.signed_letter_sha256 || proof.signed_letter_sha256 !== signedLetterSha256) {
-    return { ok: false, status: 409, error: "SIGNED_LETTER_DIGEST_MISMATCH", reason: "stale_snapshot" };
-  }
-  if (!proof.base_pdf_sha256 || !proof.statement_digest || !proof.challenge_hash) {
-    return { ok: false, status: 409, error: "EVIDENCE_BINDING_MISSING" };
-  }
-  if (proof.base_pdf_sha256 !== basePdfSha256) {
-    return { ok: false, status: 409, error: "BASE_PDF_DIGEST_MISMATCH", reason: "stale_snapshot" };
-  }
-  if (proof.statement_digest !== statementDigest) {
-    return { ok: false, status: 409, error: "STATEMENT_DIGEST_MISMATCH", reason: "stale_snapshot" };
-  }
-  const todayJakarta = jakartaTodayString(now);
-  const certFields = toCertFields(storedFields(proof));
-  if (!isRealIsoDate(certFields.protectionStart) || !isRealIsoDate(certFields.protectionEnd)) {
-    return { ok: false, status: 400, error: "INVALID_EXPIRY_DATE" };
-  }
-  if (todayJakarta < certFields.protectionStart) {
-    return { ok: false, status: 409, error: "TRADEMARK_NOT_YET_ACTIVE", reason: "trademark_not_yet_active" };
-  }
-  const markEndIso = computeEffectiveEndAtIso(certFields.protectionEnd, null);
-  if (!markEndIso || nowIso >= markEndIso) {
-    return { ok: false, status: 409, error: "TRADEMARK_EXPIRED", reason: "trademark_expired" };
-  }
-  // Check unresolved registration blocks BEFORE automatic hide (F09)!
-  const regBlock = await db
-    .prepare(
-      `SELECT reason_code FROM brand_proof_registration_blocks
-       WHERE jurisdiction = 'ID' AND registration_canonical = ? AND site_id = ? AND resolved_at IS NULL
-       LIMIT 1`,
-    )
-    .bind(certFields.registrationCanonical, BRAND_PROOF_SITE_ID)
-    .first();
-  if (regBlock) {
-    return { ok: false, status: 409, error: "REGISTRATION_BLOCKED", reason: "registration_blocked" };
-  }
-  // The result must name exactly what the lease handed out, and the listing must still be the one snapshotted.
-  if (!snapshotDigest || snapshotDigest !== proof.snapshot_digest || await currentSnapshotDigest(db, proof) !== proof.snapshot_digest) {
-    return { ok: false, status: 409, error: "SNAPSHOT_DIGEST_MISMATCH", reason: "stale_snapshot" };
-  }
-  if (!attestationId || attestationId !== proof.attestation_id || !attestationVersion || attestationVersion !== proof.attestation_version) {
-    return { ok: false, status: 409, error: "ATTESTATION_BINDING_MISMATCH", reason: "stale_snapshot" };
-  }
-  const facts = await decisionFacts(db, proof);
-  if (facts.refusal) return facts.refusal;
-  // Re-verify live non-revoked holder attestation at hide time (F07/F09)!
-  const holderLink = await resolveAttestedHolderLink(
-    db,
-    env,
-    { ...proof, registration_canonical: certFields.registrationCanonical, holder_display_name: certFields.holderDisplayName },
-    now,
-    { attestationId, attestationVersion },
-  );
-  if (!holderLink.ok) {
-    return { ok: false, status: 409, error: "ATTESTATION_REVOKED", reason: holderLink.reason || "attestation_revoked" };
-  }
-  const boundAttId = holderLink.attestation_id || null;
-  const boundAttVer = holderLink.attestation_version || null;
-  const attGuardSql = boundAttId
-    ? `EXISTS (SELECT 1 FROM brand_proof_holder_attestations bpa WHERE bpa.id = ? AND bpa.attestation_version = ? AND bpa.site_id = ? AND bpa.jurisdiction = 'ID' AND bpa.registration_canonical = ? AND bpa.revoked_at IS NULL AND bpa.valid_from <= ? AND (bpa.valid_until IS NULL OR bpa.valid_until >= ?))`
-    : "1 = 1";
-  const attGuardParams = boundAttId
-    ? [boundAttId, boundAttVer, BRAND_PROOF_SITE_ID, certFields.registrationCanonical, todayJakarta, todayJakarta]
-    : [];
-
-  const targetGrant = await db
-    .prepare(`SELECT id FROM brand_proofs WHERE site_id = ? AND publication_id = ? AND purpose = 'badge' AND state = 'granted' LIMIT 1`)
-    .bind(BRAND_PROOF_SITE_ID, proof.publication_id)
-    .first();
-  if (targetGrant) {
-    return { ok: false, status: 409, error: "CONFLICTING_CHECKED_RIGHT", reason: "dispute_requested" };
-  }
-
-  const opToken = decisionToken();
-  const guardToken = decisionToken();
-  const reportId = `bp-rep-${opToken.slice(9, 29)}`;
-  const safeDetail = `Penyembunyian otomatis berdasarkan bukti merek tersertifikasi (${certFields.registrationNumber}, kelas ${certFields.trademarkClass}).`;
-  const summaryPurgeAt = addDaysIso(now, BUDGET.RETENTION_SUMMARY_DAYS);
-
-  const statements = [
-    db.prepare(
-      `UPDATE brand_proof_challenges
-       SET consumed_at = ?, consumed_operation_token = ?
-       WHERE proof_id = ? AND challenge_hash = ? AND consumed_at IS NULL AND expires_at >= ?
-         AND base_pdf_sha256 = ? AND statement_digest = ?`,
-    ).bind(nowIso, opToken, proofId, proof.challenge_hash, nowIso, proof.base_pdf_sha256, proof.statement_digest),
-    db.prepare(
-      `INSERT INTO listing_reports (id, site_id, franchise_id, publication_id, reason, detail, handled_at, handled_by, operation_token)
-       SELECT ?, ?, ?, ?, 'merek_tanpa_izin', ?, ?, ?, ?
-       WHERE EXISTS (SELECT 1 FROM users u WHERE u.id = ? AND u.status = 'active')
-         AND NOT EXISTS (
-           SELECT 1 FROM brand_proofs bp_c
-           WHERE bp_c.site_id = ? AND bp_c.publication_id = ? AND bp_c.purpose = 'badge' AND bp_c.state = 'granted'
-         )
-         AND EXISTS (
-           SELECT 1 FROM franchise_site_publications p
-           JOIN franchises f ON f.id = p.franchise_id
-           WHERE p.id = ? AND p.site_id = ? AND p.franchise_id = ? AND p.slug = ?
-             AND p.publication_status = 'published' AND f.owner_user_id IS ?
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM brand_proof_registration_blocks b
-           WHERE b.jurisdiction = 'ID' AND b.registration_canonical = ? AND b.site_id = ? AND b.resolved_at IS NULL
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM listing_moderation_holds mh
-           WHERE mh.publication_id = ? AND mh.cleared_at IS NULL
-         )`,
-    ).bind(
-      reportId, BRAND_PROOF_SITE_ID, proof.franchise_id, proof.publication_id, safeDetail, nowIso, proof.requester_user_id, opToken,
-      proof.requester_user_id,
-      BRAND_PROOF_SITE_ID, proof.publication_id,
-      proof.publication_id, BRAND_PROOF_SITE_ID, proof.franchise_id, proof.target_slug, proof.target_owner_user_id ?? null,
-      certFields.registrationCanonical, BRAND_PROOF_SITE_ID,
-      proof.publication_id,
-    ),
-    db.prepare(
-      `UPDATE franchise_site_publications
-       SET publication_status = 'hidden', updated_at = ?
-       WHERE id = ? AND site_id = ? AND franchise_id = ? AND slug = ? AND publication_status = 'published'
-         AND EXISTS (SELECT 1 FROM brand_proof_generations g WHERE g.site_id = ? AND g.publication_id = ? AND g.generation = ?)
-         AND NOT EXISTS (SELECT 1 FROM brand_proofs bp_c WHERE bp_c.site_id = ? AND bp_c.publication_id = ? AND bp_c.purpose = 'badge' AND bp_c.state = 'granted')
-         AND NOT EXISTS (SELECT 1 FROM brand_proof_registration_blocks b WHERE b.jurisdiction = 'ID' AND b.registration_canonical = ? AND b.site_id = ? AND b.resolved_at IS NULL)
-         AND NOT EXISTS (SELECT 1 FROM listing_moderation_holds mh WHERE mh.publication_id = ? AND mh.cleared_at IS NULL)`,
-    ).bind(
-      nowIso, proof.publication_id, BRAND_PROOF_SITE_ID, proof.franchise_id, proof.target_slug,
-      BRAND_PROOF_SITE_ID, proof.publication_id, Number(proof.material_generation),
-      BRAND_PROOF_SITE_ID, proof.publication_id,
-      certFields.registrationCanonical, BRAND_PROOF_SITE_ID,
-      proof.publication_id,
-    ),
-    db.prepare(
-      `INSERT INTO listing_moderation_holds (
-         publication_id, site_id, franchise_id, report_id, reason, created_by, created_at, cleared_at, cleared_by, operation_token
-       ) SELECT ?, ?, ?, ?, 'brand_proof_takedown_hidden', ?, ?, NULL, NULL, ?
-         WHERE NOT EXISTS (SELECT 1 FROM listing_moderation_holds existing WHERE existing.publication_id = ? AND existing.cleared_at IS NULL)
-           AND EXISTS (SELECT 1 FROM listing_reports lr WHERE lr.id = ? AND lr.operation_token = ?)
-           AND EXISTS (SELECT 1 FROM franchise_site_publications p WHERE p.id = ? AND p.publication_status = 'hidden')
-       ON CONFLICT(publication_id) DO UPDATE SET
-         site_id = excluded.site_id, franchise_id = excluded.franchise_id, report_id = excluded.report_id,
-         reason = excluded.reason, created_by = excluded.created_by, created_at = excluded.created_at,
-         cleared_at = NULL, cleared_by = NULL, operation_token = excluded.operation_token
-       WHERE listing_moderation_holds.cleared_at IS NOT NULL`,
-    ).bind(proof.publication_id, BRAND_PROOF_SITE_ID, proof.franchise_id, reportId, proof.requester_user_id, nowIso, opToken, proof.publication_id, reportId, opToken, proof.publication_id),
-    db.prepare(
-      `UPDATE brand_proofs
-       SET state = 'hidden',
-           reason_code = NULL,
-           operation_token = ?,
-           stage2_operation_id = ?,
-           stage2_fingerprint = ?,
-           attestation_id = COALESCE(?, attestation_id),
-           attestation_version = COALESCE(?, attestation_version),
-           certificate_sha256 = ?,
-           signed_letter_sha256 = ?,
-           jurisdiction = 'ID',
-           registration_number = ?,
-           registration_canonical = ?,
-           cert_brand_name = ?,
-           cert_class = ?,
-           cert_goods_services = ?,
-           holder_display_name = ?,
-           protection_start = ?,
-           protection_end = ?,
-           report_id = ?,
-           decision_at = ?,
-           actor_user_id = ?,
-           lease_token = NULL,
-           lease_owner = NULL,
-           lease_expires_at = NULL,
-           next_eligible_at = NULL,
-           summary_purge_due_at = COALESCE(summary_purge_due_at, ?),
-           updated_at = ?
-       WHERE id = ? AND state = 'letter_check' AND lease_token = ? AND lease_expires_at >= ?
-         AND material_generation = ? AND activation_version = ?
-         AND EXISTS (SELECT 1 FROM listing_reports lr WHERE lr.id = ? AND lr.operation_token = ?)
-         AND EXISTS (SELECT 1 FROM listing_moderation_holds mh WHERE mh.publication_id = ? AND mh.cleared_at IS NULL AND mh.operation_token = ?)`,
-    ).bind(
-      opToken, operationId || opToken, requestFingerprint || null,
-      boundAttId, boundAttVer,
-      certificateSha256, signedLetterSha256,
-      certFields.registrationNumber, certFields.registrationCanonical,
-      certFields.brandName, certFields.trademarkClass, certFields.goodsServices,
-      certFields.holderDisplayName, certFields.protectionStart, certFields.protectionEnd,
-      reportId, nowIso, proof.requester_user_id, summaryPurgeAt, nowIso,
-      proofId, leaseToken, nowIso,
-      Number(proof.material_generation), control.activationVersion,
-      reportId, opToken, proof.publication_id, opToken,
-    ),
-    db.prepare(
-      `INSERT INTO brand_proof_takedown_locks (proof_id, publication_id, site_id, report_id, operation_token, created_at)
-       SELECT ?, ?, ?, ?, ?, ?
-       WHERE EXISTS (SELECT 1 FROM listing_reports lr WHERE lr.id = ? AND lr.operation_token = ?)
-         AND EXISTS (SELECT 1 FROM brand_proofs bp WHERE bp.id = ? AND bp.state = 'hidden' AND bp.operation_token = ?)`,
-    ).bind(proofId, proof.publication_id, BRAND_PROOF_SITE_ID, reportId, opToken, nowIso, reportId, opToken, proofId, opToken),
-    guardedAuditStatement(
-      db,
-      `EXISTS (SELECT 1 FROM brand_proofs bp WHERE bp.id = ? AND bp.state = 'hidden' AND bp.operation_token = ?)`,
-      [proofId, opToken],
-      "brand_proof.takedown_hidden",
-      "brand_proofs",
-      proofId,
-      { proof_id: proofId, report_id: reportId, publication_id: proof.publication_id, franchise_id: proof.franchise_id, operation_token: opToken, provenance: "automatic_certified_holder" },
-      proof.requester_user_id,
-    ),
-    ...siteRebuildStatements(db, {
-      siteId: BRAND_PROOF_SITE_ID,
-      franchiseId: proof.franchise_id,
-      reason: "moderation_listing_hidden",
-      entityType: "franchise_site_publications",
-      entityId: proof.publication_id,
-      actorUserId: proof.requester_user_id,
-      source: "brand_proof_takedown",
-      exactCoalesce: true,
-      metadata: { proof_id: proofId, report_id: reportId, publication_id: proof.publication_id, slug: proof.target_slug, operation_token: opToken },
-      guardSql: `EXISTS (SELECT 1 FROM brand_proofs bp WHERE bp.id = ? AND bp.state = 'hidden' AND bp.operation_token = ?)`,
-      guardParams: [proofId, opToken],
-    }),
-    rebuildReceiptStatement(db, {
-      proofId,
-      operationToken: opToken,
-      effect: "hidden",
-      reason: "moderation_listing_hidden",
-      franchiseId: proof.franchise_id,
-      entityType: "franchise_site_publications",
-      entityId: proof.publication_id,
-    }),
-    db.prepare(
-      `UPDATE brand_proof_files SET state = 'delete_pending', purge_due_at = ?, updated_at = ?
-       WHERE proof_id = ? AND state IN ('reserved', 'stored')`,
-    ).bind(nowIso, nowIso, proofId),
-    db.prepare(
-      `UPDATE brand_proof_files SET cancel_requested_at = COALESCE(cancel_requested_at, ?), updated_at = ?
-       WHERE proof_id = ? AND state = 'put_in_flight'`,
-    ).bind(nowIso, nowIso, proofId),
-    ...commitGuardStatements(
-      db,
-      guardToken,
-      `${ACCOUNT_NOT_BLOCKED_SQL}
-       AND EXISTS (SELECT 1 FROM brand_proof_control c WHERE c.control_key = ? AND c.auto_enabled = 1 AND c.hides_enabled = 1 AND c.activation_version = ? AND c.active_policy_version = ? AND ${qualifiedPolicyGuardSql("c")})
-       AND ${attGuardSql}
-       AND NOT EXISTS (SELECT 1 FROM brand_proof_registration_blocks b WHERE b.jurisdiction = 'ID' AND b.registration_canonical = ? AND b.site_id = ? AND b.resolved_at IS NULL)
-       AND EXISTS (SELECT 1 FROM user_identities ui WHERE ui.id = ? AND ui.user_id = ? AND ui.revoked_at IS NULL)
-       AND EXISTS (SELECT 1 FROM brand_proof_files fc WHERE fc.proof_id = ? AND fc.role = 'certificate' AND fc.sha256 = ? AND fc.object_version IS NOT NULL AND fc.state IN ('stored','delete_pending','delete_failed','deleted'))
-       AND EXISTS (SELECT 1 FROM brand_proof_files fb WHERE fb.proof_id = ? AND fb.role = 'base_letter' AND fb.sha256 = ? AND fb.receipt_sha256 = ? AND fb.object_version IS NOT NULL AND fb.state IN ('stored','delete_pending','delete_failed','deleted'))
-       AND EXISTS (SELECT 1 FROM brand_proof_files fs WHERE fs.proof_id = ? AND fs.role = 'signed_letter' AND fs.sha256 = ? AND fs.object_version IS NOT NULL AND fs.state IN ('stored','delete_pending','delete_failed','deleted'))
-       AND EXISTS (SELECT 1 FROM listing_reports lr WHERE lr.id = ? AND lr.operation_token = ?)
-       AND EXISTS (SELECT 1 FROM franchise_site_publications p WHERE p.id = ? AND p.publication_status = 'hidden')
-       AND EXISTS (SELECT 1 FROM listing_moderation_holds mh WHERE mh.publication_id = ? AND mh.cleared_at IS NULL AND mh.operation_token = ?)
-       AND EXISTS (SELECT 1 FROM brand_proofs bp WHERE bp.id = ? AND bp.state = 'hidden' AND bp.operation_token = ? AND bp.lease_token IS NULL AND bp.certificate_sha256 = ? AND bp.base_pdf_sha256 = ? AND bp.statement_digest = ? AND bp.signed_letter_sha256 = ? AND bp.snapshot_digest = ?)
-       AND EXISTS (SELECT 1 FROM brand_proof_challenges ch WHERE ch.proof_id = ? AND ch.consumed_operation_token = ? AND ch.base_pdf_sha256 = ? AND ch.statement_digest = ?)
-       AND EXISTS (SELECT 1 FROM site_rebuild_requests sr WHERE sr.site_id = ? AND sr.reason = 'moderation_listing_hidden' AND sr.franchise_id IS ? AND sr.entity_type IS 'franchise_site_publications' AND sr.entity_id IS ? AND sr.status IN ('pending', 'failed_retryable'))
-       AND EXISTS (SELECT 1 FROM brand_proof_rebuild_receipts rr WHERE rr.proof_id = ? AND rr.operation_token = ? AND rr.effect = 'hidden')`,
-      [
-        proof.requester_user_id,
-        BRAND_PROOF_SITE_ID, control.activationVersion, control.policy.policy_version,
-        control.policy.policy_version, allowTestPins,
-        ...attGuardParams,
-        certFields.registrationCanonical, BRAND_PROOF_SITE_ID,
-        proof.requester_identity_id, proof.requester_user_id,
-        proofId, certificateSha256,
-        proofId, proof.base_pdf_sha256, facts.receipt,
-        proofId, signedLetterSha256,
-        reportId, opToken,
-        proof.publication_id,
-        proof.publication_id, opToken,
-        proofId, opToken, certificateSha256, proof.base_pdf_sha256, proof.statement_digest, signedLetterSha256, snapshotDigest,
-        proofId, opToken, proof.base_pdf_sha256, proof.statement_digest,
-        BRAND_PROOF_SITE_ID, proof.franchise_id, proof.publication_id,
-        proofId, opToken,
-      ],
-    ),
-  ];
-
-  try {
-    const res = await db.batch(statements);
-    if (
-      Number(res[0]?.meta?.changes || 0) !== 1
-      || Number(res[1]?.meta?.changes || 0) !== 1
-      || Number(res[2]?.meta?.changes || 0) < 1
-      || Number(res[3]?.meta?.changes || 0) !== 1
-      || Number(res[4]?.meta?.changes || 0) !== 1
-      || Number(res[10]?.meta?.changes || 0) !== 1
-    ) {
-      return { ok: false, status: 409, error: "TAKEDOWN_CONFLICT", reason: "stale_snapshot" };
-    }
-    return { ok: true, proofId, reportId, state: "hidden", operationToken: opToken };
-  } catch (err) {
-    if (/review_commit_guards|CHECK constraint|UNIQUE/i.test(String(err))) {
-      return { ok: false, status: 409, error: "TAKEDOWN_CONFLICT", reason: "stale_snapshot" };
     }
     throw err;
   }
@@ -2144,15 +1760,27 @@ export async function withdrawBrandProof(db, {
            updated_at = ?
        WHERE id = ? AND state = 'granted' AND operation_token IS ?`,
     ).bind(reasonCode, nowIso, adminUserId, opToken, summaryPurgeAt, nowIso, proofId, proof.operation_token ?? null),
+    dropPreparationStatement(db, {
+      proofs: `bp.site_id = ? AND bp.publication_id = ? AND (? IS NULL OR bp.requester_user_id = ?)
+        AND bp.state IN ('started', 'certificate_check', 'awaiting_signature', 'letter_check')`,
+      params: [
+        BRAND_PROOF_SITE_ID, proof.publication_id,
+        proof.evidence_mode === EVIDENCE_MODE ? proof.requester_user_id : null, proof.requester_user_id,
+      ],
+    }),
     db.prepare(
       `UPDATE brand_proofs
        SET state = 'cancelled', reason_code = 'withdrawn_parent',
            lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL, next_eligible_at = NULL,
            summary_purge_due_at = COALESCE(summary_purge_due_at, ?), updated_at = ?
-       WHERE site_id = ? AND publication_id = ?
+       WHERE site_id = ? AND publication_id = ? AND (? IS NULL OR requester_user_id = ?)
          AND state IN ('started', 'certificate_check', 'awaiting_signature', 'letter_check')`,
-    ).bind(summaryPurgeAt, nowIso, BRAND_PROOF_SITE_ID, proof.publication_id),
-    ...(proof.registration_canonical ? [
+    ).bind(
+      summaryPurgeAt, nowIso, BRAND_PROOF_SITE_ID, proof.publication_id,
+      proof.evidence_mode === EVIDENCE_MODE ? proof.requester_user_id : null, proof.requester_user_id,
+    ),
+    // Only the older exclusive evidence reserves a registration, so only it can block one.
+    ...(proof.evidence_mode !== EVIDENCE_MODE && proof.registration_canonical ? [
       db.prepare(
         `INSERT INTO brand_proof_registration_blocks (
            jurisdiction, registration_canonical, site_id, reason_code, source_proof_id, blocked_at, blocked_by_user_id, resolved_at, resolved_by_user_id
@@ -2331,7 +1959,8 @@ export async function expireDueBrandProofs(db, now = new Date(), limit = BUDGET.
            SET state = 'unverified', reason_code = 'timeout',
                lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL, next_eligible_at = NULL,
                summary_purge_due_at = COALESCE(summary_purge_due_at, ?), updated_at = ?
-           WHERE id IN (${tPh}) AND state IN ('started', 'certificate_check', 'awaiting_signature', 'letter_check')`,
+           WHERE id IN (${tPh}) AND state IN ('started', 'certificate_check', 'awaiting_signature', 'letter_check')
+           RETURNING id`,
         ).bind(purgeAt, nowIso, ...tIds),
         db.prepare(
           `UPDATE brand_proof_files
@@ -2343,8 +1972,10 @@ export async function expireDueBrandProofs(db, now = new Date(), limit = BUDGET.
            SET cancel_requested_at = COALESCE(cancel_requested_at, ?), updated_at = ?
            WHERE proof_id IN (${tPh}) AND state = 'put_in_flight'`,
         ).bind(nowIso, nowIso, ...tIds),
+        obsoleteAttemptStatement(db, { proofs: `bp.id IN (${tPh}) AND bp.state = 'unverified'`, params: tIds, nowIso }),
+        dropPreparationStatement(db, { proofs: `bp.id IN (${tPh}) AND bp.state = 'unverified'`, params: tIds }),
       ]);
-      timedOutRevisions = Number(res[0]?.meta?.changes || 0);
+      timedOutRevisions = (res[0]?.results || []).length;
     }
   }
 
@@ -2520,6 +2151,7 @@ export async function purgeRetiredProofSummaries(db, now = new Date(), limit = 5
            claimed_registration_number = NULL,
            claimed_class = NULL,
            holder_display_name = CASE WHEN state = 'granted' THEN holder_display_name ELSE NULL END,
+           name_match_registration = CASE WHEN state = 'granted' THEN name_match_registration ELSE NULL END,
            grantee_account_ref = NULL,
            permitted_operation = NULL,
            territory = NULL,
@@ -2528,6 +2160,10 @@ export async function purgeRetiredProofSummaries(db, now = new Date(), limit = 5
            certificate_sha256 = NULL,
            signed_letter_sha256 = NULL,
            challenge_hash = NULL,
+           holder_kind = NULL,
+           linkage_method = NULL,
+           letter_profile = NULL,
+           evidence_valid_until = NULL,
            stage1_operation_id = NULL,
            stage1_fingerprint = NULL,
            stage2_operation_id = NULL,
@@ -2536,6 +2172,8 @@ export async function purgeRetiredProofSummaries(db, now = new Date(), limit = 5
            updated_at = ?
        WHERE id IN (${ph})`,
     ).bind(nowIso, ...ids),
+    db.prepare(`DELETE FROM brand_proof_settlements WHERE proof_id IN (${ph})`).bind(...ids),
+    db.prepare(`DELETE FROM brand_proof_preparations WHERE proof_id IN (${ph})`).bind(...ids),
   ]);
   return { purged: Number(res[2]?.meta?.changes || 0) };
 }
@@ -2572,6 +2210,8 @@ export function brandProofErasureStatements(db, { proofIds, grants, nowIso }) {
        WHERE proof_id ${captured}`,
     ).bind(nowIso, ids),
     db.prepare(`DELETE FROM brand_proof_challenges WHERE proof_id ${captured}`).bind(ids),
+    // The check history and prepared letter result go with this update (trigger trg_bp_erased_drop, 0065): the erasure
+    // batch is bounded and takes no statement for them.
     db.prepare(
       `UPDATE brand_proofs
        SET state = CASE WHEN state IN ('started','certificate_check','awaiting_signature','letter_check','granted') THEN 'erased' ELSE state END,
@@ -2593,6 +2233,11 @@ export function brandProofErasureStatements(db, { proofIds, grants, nowIso }) {
            base_pdf_sha256 = NULL,
            certificate_sha256 = NULL,
            signed_letter_sha256 = NULL,
+           holder_kind = NULL,
+           name_match_registration = NULL,
+           linkage_method = NULL,
+           letter_profile = NULL,
+           evidence_valid_until = NULL,
            stage1_operation_id = NULL,
            stage1_fingerprint = NULL,
            stage2_operation_id = NULL,

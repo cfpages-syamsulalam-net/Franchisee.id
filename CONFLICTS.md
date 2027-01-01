@@ -18,3 +18,4 @@ Checked 26 December 2026 against the code and the public pages. ✅ resolved · 
 | ✅ | 23 | Deletion page promises an admin restore that does not exist | Promise removed from the deletion page and agreement (27 December 2026) |
 | ✅ | 25 | Every listing page declared the empty template as its own address | Templates restored; the automated index fix now skips them |
 | ✅ | 26 | A newly approved listing never gets a public page: pages are built from a saved copy that nothing refreshes | Rebuilds now refresh the pages from live data; confirmed on 27 December 2026 |
+| ✅ | 27 | PRD.md rules 2, 3, 4 and 7 describe an ownership check, a "partly verified" label, a public owner name and a takedown by proof; the part 5 design builds a holder name match without any of them | Rules reworded to the built design on 2026-12-31 (owner approval, 2026-12-30); the feature stays switched off |

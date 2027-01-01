@@ -2,6 +2,7 @@
 // (review finding P1-02). Real schema in memory, real handler. Test data only. No network access.
 // Run from app/:  pnpm exec tsx scripts/check-part4-deletion-progress.ts
 import { createRequire } from "node:module";
+import { allowEarlierGrantRows } from "./db-fixtures";
 
 import { counter, d1, deletionPayload, makeDb, testActor, type Hooks } from "./_review-fixture";
 
@@ -15,6 +16,7 @@ const actor = testActor("u", "one@example.invalid");
 
 function seed() {
   const db = makeDb();
+  allowEarlierGrantRows(db);
   db.exec("INSERT INTO users(id, clerk_user_id, primary_email, status) VALUES ('u','u1','one@example.invalid','active')");
   db.exec("INSERT INTO users(id, clerk_user_id, primary_email, status) VALUES ('v','v1','two@example.invalid','active')");
   db.exec("INSERT INTO user_membership_events(id,user_id,status,effective_at) VALUES ('e','u','free','2026-01-01 00:00:00')");

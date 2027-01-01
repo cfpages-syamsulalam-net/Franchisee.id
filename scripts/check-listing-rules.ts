@@ -31,7 +31,9 @@ function main() {
   for (const anchor of ANCHORS) {
     const count = (rulesHtml.match(new RegExp(`id="${anchor}"`, "g")) || []).length;
     assert.equal(count, 1, `rules page must have exactly one element with id="${anchor}"`);
-    assert(rulesHtml.includes(RULES_COPY[anchor]), `rules page must contain the exact copy for ${anchor}`);
+    for (const paragraph of [RULES_COPY[anchor]].flat()) {
+      assert(rulesHtml.includes(`<p>${paragraph}</p>`), `rules page must contain the exact copy for ${anchor}`);
+    }
   }
   assert(rulesHtml.includes(RULES_SOURCE_URL), "rules page must cite the supplied PP 35/2024 source link");
   assert(!rulesHtml.includes("Franchise.id"), "rules page must not use the old Franchise.id brand");
@@ -85,15 +87,17 @@ function main() {
   windowRun();
 }
 
-function windowRun() {
+// The profile's brand section as it stands with the name check open or closed.
+function profilePanel(open: boolean): string {
   const window: Record<string, any> = {};
   runInNewContext(readFileSync("js/profile-applicant.js", "utf8"), { window });
   const renderer = window.FranchiseProfileApplicant.createRenderer({
     data: {
+      brand_proof_auto_enabled: open,
       applicant_notices: [{
         review_id: null,
         brand_name: "Kopi Uji",
-        message: "Penawaran Anda bisa tayang tanpa bukti merek. Unggah bukti untuk mendapatkan tanda bahwa kepemilikan merek sudah diperiksa.",
+        message: "Penawaran Anda bisa tayang tanpa bukti merek. Bila Anda sendiri pemegang mereknya, unggah sertifikat merek dari DJKI lalu surat yang ditandatangani dengan VIDA atas nama pribadi untuk mendapatkan tanda bahwa nama penanda tangan sesuai dengan nama pemegang merek.",
         link: { href: "/peraturan-waralaba/#data-merek", label: "Mengapa bukti diperlukan?" },
         fix_link: { href: "/profil/#bukti-merek", label: "Lihat cara melengkapi bukti" },
       }],
@@ -114,14 +118,20 @@ function windowRun() {
     attr: (value: unknown) => String(value ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;"),
     escapeHtml: (value: unknown) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
   });
-  const html = renderer.noticesPanel();
+  return renderer.noticesPanel();
+}
+
+function windowRun() {
+  const html = profilePanel(true);
+  const closed = profilePanel(false);
+  assert(!closed.includes("data-applicant-notice"), "no invitation while the check is closed");
   assert(html.includes('id="bukti-merek"'), "profile proof destination exists");
   assert(html.includes('href="/profil/#bukti-merek"'), "profile notice points to the working fix target");
   assert(html.includes('href="/peraturan-waralaba/#data-merek"'), "profile notice links why proof is needed");
   assert(html.includes('id="brand-proof-form"'), "profile destination renders the brand proof form");
   assert(html.includes("certificate_pdf") && html.includes("signed_letter_pdf"), "profile proof form includes both PDF upload inputs");
-  assert(html.includes("Jangan kirim sertifikat lewat kolom foto atau brosur"), "profile destination warns about photo/brochure fields");
-  assert(html.includes("email@franchisee.id"), "profile destination names the current contact option");
+  assert(closed.includes("Jangan kirim sertifikat lewat kolom foto atau brosur"), "profile destination warns about photo/brochure fields");
+  assert(closed.includes("email@franchisee.id"), "profile destination names the current contact option");
   assert(html.includes("Lengkapi pernyataan") || html.includes("Kirim pernyataan"), "profile offers the declaration completion action");
   assert(html.includes("declare_authority") && html.includes("declare_truth"), "profile completion includes both declaration controls");
   assert(html.includes('href="/peraturan-waralaba/#pernyataan-franchisor"'), "profile declaration links to the rules section");

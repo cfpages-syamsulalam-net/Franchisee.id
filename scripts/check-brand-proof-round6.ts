@@ -10,14 +10,13 @@ import vm from "node:vm";
 
 import {
   OID,
-  buildSignedX509Crl,
   buildSyntheticDjkiCertPdf,
   generateRsa2048KeyPair,
   issueSyntheticCert,
-  signAuthorizationLetterIncremental,
 } from "./brand-proof-fixtures";
 import {
   PY_BIN,
+  PY_TICK_OK,
   PY_VERIFIER,
   b64,
   buildOidcEnv,
@@ -26,15 +25,16 @@ import {
   hexSha,
   runPyVerifierBatch,
   seedFixtures,
+  signVidaLetter,
 } from "./brand-proof-harness";
 import { erasureInputs } from "./_review-fixture";
 
 const req = createRequire(__filename);
 const Module = req("node:module");
 const core = req("../functions/_brand-proof-core.js");
+const { runCutoff } = req("../functions/_brand-proof-schedule.js");
 const { eraseAccount } = req("../functions/_account-erasure.js");
 const { loadProfileData } = req("../functions/_profile-read-model.js");
-const { handleRestoreModeratedListing } = req("../functions/_dashboard-actions.js");
 
 export const SITE = "site_franchisee_id";
 export const ORIGIN = "https://franchisee.id";
@@ -84,10 +84,8 @@ function loadRoute() {
 }
 export const route = loadRoute();
 
-// ── Synthetic PKI, dated relative to the real clock the handlers use. ──
-const DAY = 86400000;
+// ── Synthetic DJKI signing key for certificates. Letters are signed by signVidaLetter. ──
 function makePki() {
-  const now = Date.now();
   const djkiCaKey = generateRsa2048KeyPair();
   const djkiLeafKey = generateRsa2048KeyPair();
   const djkiIssuer: Array<[string, string]> = [[OID.COMMON_NAME, "OSD LU Kelas 2"], [OID.COUNTRY, "ID"]];
@@ -102,42 +100,7 @@ function makePki() {
     hashAlg: "sha1",
     keyUsageByte: 0x80,
   });
-  const provKey = generateRsa2048KeyPair();
-  const provIssuer: Array<[string, string]> = [[OID.COMMON_NAME, "Synthetic Provider CA"], [OID.COUNTRY, "ID"]];
-  const provCa = issueSyntheticCert({
-    subject: provIssuer,
-    issuer: provIssuer,
-    issuerPrivateKey: provKey.privateKey,
-    subjectPublicKeyDer: provKey.publicKeyDer,
-    serial: 0x10,
-    notBefore: new Date("2025-01-01T00:00:00Z"),
-    notAfter: new Date("2035-01-01T00:00:00Z"),
-    isCa: true,
-    keyUsageByte: 0x06,
-  });
-  const leaf = (name: string, holderId: string, serial: number) => {
-    const key = generateRsa2048KeyPair();
-    const cert = issueSyntheticCert({
-      subject: [[OID.COMMON_NAME, name], [OID.COUNTRY, "ID"]],
-      issuer: provIssuer,
-      issuerPrivateKey: provKey.privateKey,
-      subjectPublicKeyDer: key.publicKeyDer,
-      serial,
-      notBefore: new Date("2025-01-01T00:00:00Z"),
-      notAfter: new Date("2034-01-01T00:00:00Z"),
-      keyUsageByte: 0xc0,
-      akiBytes: provCa.skiBytes,
-      holderIdAssertion: holderId,
-    });
-    return { key, cert };
-  };
-  const crl = buildSignedX509Crl({
-    issuerDer: provCa.issuerDer,
-    issuerPrivateKey: provKey.privateKey,
-    thisUpdate: new Date(now - DAY),
-    nextUpdate: new Date(now + 10 * DAY),
-  });
-  const certPdf = (opts: { brand: string; reg: string; goods: string; holderLines: string[] }) => buildSyntheticDjkiCertPdf({
+  const certPdf = (opts: { brand: string; reg: string; goods: string; holderLines: string[]; holderCategory?: null }) => buildSyntheticDjkiCertPdf({
     signerKey: djkiLeafKey.privateKey,
     signerCert: djkiLeaf,
     extraCerts: [],
@@ -146,17 +109,14 @@ function makePki() {
     trademarkClass: "43",
     goodsServices: opts.goods,
     holderLines: opts.holderLines,
+    ...(opts.holderCategory === null ? { holderCategory: null } : {}),
     addressLines: ["Jl. Privat Rahasia 99", "SECRET_ADDR_MARKER Jakarta"],
     startDate: "2020-01-01",
     endDate: "2035-01-01",
   });
   return {
     pin: djkiLeaf.fingerprintSha256.replace(/:/g, "").toLowerCase(),
-    provCa,
-    crl,
     certPdf,
-    budi: leaf("Budi Sintetis", "HOLDER-ID-BUDI-001", 0x20),
-    asli: leaf("Pemegang Asli", "HOLDER-ID-ASLI-001", 0x30),
   };
 }
 let pkiCache: ReturnType<typeof makePki> | null = null;
@@ -164,13 +124,12 @@ export const pki = () => (pkiCache ||= makePki());
 export const oidc = buildOidcEnv();
 
 export const GOODS = "Jasa penyediaan makanan dan minuman, kafe dan restoran";
-export const budiCert = (goods = GOODS) => pki().certPdf({ brand: "Kopi Sintetis", reg: "IDM000123456", goods, holderLines: ["1. Budi", "Sintetis"] });
-export const asliCert = () => pki().certPdf({ brand: "Merek Impostor", reg: "IDM000999888", goods: GOODS, holderLines: ["1. Pemegang", "Asli"] });
+export const budiCert = (goods = GOODS) => pki().certPdf({ brand: "Kopi Sintetis", reg: "IDM000123456", goods, holderLines: ["Budi Sintetis"] });
 
 export async function makeWorld() {
   const db = createD1LikeDb();
   const bucket = createFakeR2Bucket();
-  await seedFixtures(db, pki().pin, pki().provCa.certDer);
+  await seedFixtures(db, pki().pin);
   currentDb = db;
   const env: any = {
     ...oidc.env,
@@ -212,11 +171,12 @@ export async function makeWorld() {
     }),
     env,
   }));
-  const workerUploadBase = async (proofId: string, leaseToken: string, bytes: Uint8Array, receipt?: string) => respond(await route.onRequestPost({
+  // With `prepared`, the framed request the worker sends; a Buffer is sent as the whole body.
+  const workerUploadBase = async (proofId: string, leaseToken: string, bytes: Uint8Array, receipt?: string, prepared?: object) => respond(await route.onRequestPost({
     request: new Request(`${ORIGIN}/trademark-proof`, {
       method: "POST",
       headers: {
-        "Content-Type": "application/pdf",
+        "Content-Type": prepared ? "application/vnd.brand-proof.prepared" : "application/pdf",
         "X-Brand-Proof-Worker": "1",
         "X-Proof-Action": "upload_base_letter",
         "X-Proof-Id": proofId,
@@ -225,7 +185,7 @@ export async function makeWorld() {
         ...(receipt ? { "X-Proof-Receipt-Sha256": receipt } : {}),
         Authorization: `Bearer ${oidc.signJwt()}`,
       },
-      body: Buffer.from(bytes),
+      body: new Uint8Array(!prepared ? bytes : Buffer.isBuffer(prepared) ? prepared : preparedBody(prepared, bytes)),
     }),
     env,
   }));
@@ -234,8 +194,8 @@ export async function makeWorld() {
 export type World = Awaited<ReturnType<typeof makeWorld>>;
 
 export type FlowOpts = {
-  user?: string; slug?: string; purpose?: "badge" | "takedown"; grantType?: "owner" | "licensee";
-  cert?: Uint8Array; reg?: string; signer?: "budi" | "asli"; licence?: Record<string, string>;
+  user?: string; slug?: string; purpose?: "badge" | "takedown";
+  cert?: Uint8Array; reg?: string; signer?: "budi" | "asli";
 };
 
 export async function startProof(w: World, o: FlowOpts = {}) {
@@ -243,15 +203,25 @@ export async function startProof(w: World, o: FlowOpts = {}) {
   return w.applicant(o.user || "user_owner", {
     action: "start",
     purpose,
-    grant_type: purpose === "takedown" ? undefined : (o.grantType || "owner"),
+    grant_type: purpose === "takedown" ? undefined : "owner",
     slug: o.slug || "kopi-sintetis",
     claimed_registration_number: o.reg || "IDM000123456",
     claimed_class: "43",
-    ...(o.licence || {}),
   });
 }
 
+// A claim takes only what was due at the current run's tick, so a file uploaded since then waits for the next run.
+// A test that claims it at once seeds it as due at this tick, as it will be by then. Only work queued for immediately
+// (due when it was received) is moved; a retry delay or a kept target stays as it is.
+export function atNextRun(w: World) {
+  const tick = runCutoff(new Date());
+  // Queued at once: the time it was received, or one second later where that fell on a tick (immediateDue).
+  w.run(`UPDATE brand_proofs SET next_eligible_at = ? WHERE next_eligible_at > ?
+    AND next_eligible_at IN (updated_at, datetime(updated_at, '+1 second'))`, tick, tick);
+}
+
 export async function claim(w: World) {
+  atNextRun(w);
   const c = await w.worker({ action: "claim_lease", worker_id: "round6" });
   assert.equal(c.json.leased, true, `claim: ${JSON.stringify(c.json)}`);
   return c.json.lease as any;
@@ -260,10 +230,39 @@ export const fetchInput = async (w: World, lease: any, fileRole?: string) => w.w
   action: "fetch_lease_input", proof_id: lease.proof_id, lease_token: lease.lease_token, ...(fileRole ? { file_role: fileRole } : {}),
 });
 
-// Builds exactly the result the scheduled worker sends for a certificate lease (contract checked in F07).
-export async function certificateResult(w: World, lease: any, opts: { upload?: boolean } = {}) {
-  const inp = (await fetchInput(w, lease)).json;
+// The body of a prepared upload: metadata length (4 bytes, big-endian), UTF-8 JSON, then the PDF.
+export function preparedBody(meta: object, pdf: Uint8Array) {
+  const json = Buffer.from(JSON.stringify(meta));
+  const head = Buffer.alloc(4);
+  head.writeUInt32BE(json.length);
+  return Buffer.concat([head, json, Buffer.from(pdf)]);
+}
+const PREPARED_MEMBERS = [
+  "operation_id", "certificate_sha256", "fields", "challenge_hash", "base_pdf_sha256", "statement_digest",
+  "signing_time_untrusted", "signer_fingerprint_sha256", "digest_alg", "holder_kind",
+];
+export const preparedMeta = (result: { body: Record<string, any> }) =>
+  Object.fromEntries(PREPARED_MEMBERS.map((name) => [name, result.body[name]]));
+
+// Builds exactly the result the scheduled worker sends for a certificate lease (contract checked in F07). A saved
+// letter is submitted as it is. `input` builds another letter from an earlier input, as a competing worker would.
+// The versions the server states for a lease, which the worker hands to every parser step.
+export const statedVersions = (inp: Record<string, any>) => Object.fromEntries(
+  ["policy_version", "verifier_version", "template_version", "wording_version", "field_map_version", "receipt_version"]
+    .filter((name) => name in inp).map((name) => [name, inp[name]]),
+);
+
+export async function certificateResult(w: World, lease: any, opts: { upload?: boolean; input?: any } = {}) {
+  const inp = opts.input || (await fetchInput(w, lease)).json;
   assert.equal(inp.success, true, `certificate input: ${JSON.stringify(inp)}`);
+  if (inp.action === "resume") {
+    const body: Record<string, any> = {
+      action: "submit_lease_result", proof_id: lease.proof_id, lease_token: lease.lease_token,
+      stage: "certificate_check", ok: true, operation_id: inp.operation_id, ...inp.resume,
+    };
+    const key = w.one("SELECT object_key FROM brand_proof_files WHERE id = ?", body.base_file_id).object_key;
+    return { inp, ver: null as any, base: w.bucket.store.get(key)!.bytes, uploaded: null as any, body };
+  }
   const file = await fetchInput(w, lease, "certificate");
   const nonce = hexSha(new TextEncoder().encode(`${Math.random()}`));
   const [ver] = runPyVerifierBatch([{
@@ -274,11 +273,11 @@ export async function certificateResult(w: World, lease: any, opts: { upload?: b
     claimed: inp.claimed,
     purpose: inp.purpose,
     now_iso: inp.now_iso,
+    policy: statedVersions(inp),
     letter_payload: { ...inp.letter_template, nonce },
   }]);
   assert.equal(ver.ok, true, `certificate verifier: ${JSON.stringify(ver)}`);
   const base = new Uint8Array(Buffer.from(ver.base_pdf_b64, "base64"));
-  const uploaded = opts.upload === false ? null : await w.workerUploadBase(lease.proof_id, lease.lease_token, base, ver.receipt_sha256);
   const body: Record<string, any> = {
     action: "submit_lease_result",
     proof_id: lease.proof_id,
@@ -288,14 +287,18 @@ export async function certificateResult(w: World, lease: any, opts: { upload?: b
     certificate_sha256: ver.certificate_sha256,
     fields: ver.fields,
     challenge_hash: hexSha(new TextEncoder().encode(nonce)),
-    base_file_id: uploaded?.json?.base_file_id,
+    base_file_id: undefined,
     base_pdf_sha256: ver.base_pdf_sha256,
     statement_digest: ver.statement_digest,
     signing_time_untrusted: ver.signing_time_untrusted,
+    holder_kind: ver.holder_kind,
     signer_fingerprint_sha256: ver.signer_fingerprint_sha256,
     digest_alg: ver.digest_alg,
     operation_id: inp.operation_id,
   };
+  const uploaded = opts.upload === false ? null
+    : await w.workerUploadBase(lease.proof_id, lease.lease_token, base, ver.receipt_sha256, preparedMeta({ body }));
+  body.base_file_id = uploaded?.json?.base_file_id;
   return { inp, ver, base, uploaded, body };
 }
 
@@ -308,10 +311,12 @@ export async function letterResult(w: World, lease: any) {
     op: "verify_letter",
     signed_letter_b64: b64(signed.bytes),
     base_pdf_b64: b64(base.bytes),
-    provider_trust_anchors_b64: inp.provider_trust_anchors_b64,
     expected_holder_name: inp.expected_holder_name,
-    expected_holder_id: inp.expected_holder_id,
+    holder_kind: inp.holder_kind,
+    issued_at: inp.issued_at,
+    deadline_at: inp.deadline_at,
     now_iso: inp.now_iso,
+    policy: statedVersions(inp),
   }]);
   assert.equal(ver.ok, true, `letter verifier: ${JSON.stringify(ver)}`);
   const body: Record<string, any> = {
@@ -323,23 +328,26 @@ export async function letterResult(w: World, lease: any) {
     snapshot_digest: inp.snapshot_digest,
     certificate_sha256: inp.certificate_sha256,
     statement_digest: inp.statement_digest,
+    challenge_hash: inp.challenge_hash,
     signed_letter_sha256: ver.signed_letter_sha256,
     base_pdf_sha256: ver.base_pdf_sha256,
-    attestation_id: inp.attestation_id,
-    attestation_version: inp.attestation_version,
+    evidence_mode: ver.evidence_mode,
+    letter_profile: ver.letter_profile,
+    linkage_method: ver.linkage_method,
+    holder_kind: ver.holder_kind,
+    name_match: ver.name_match,
+    coverage: ver.coverage,
     signer_fingerprint: ver.signer_fingerprint,
     hash_alg: ver.hash_alg,
-    linkage_method: ver.linkage_method,
+    evidence_valid_until: ver.evidence_valid_until,
+    timestamp_status: ver.timestamp_status,
     operation_id: inp.operation_id,
   };
   return { inp, ver, body };
 }
 
 export function signLetter(base: Uint8Array, who: "budi" | "asli") {
-  const signer = pki()[who];
-  return signAuthorizationLetterIncremental(base, {
-    signerKey: signer.key.privateKey, signerCert: signer.cert, extraCerts: [pki().provCa.certDer], hashAlg: "sha256", crlDer: pki().crl,
-  });
+  return signVidaLetter(base, who === "budi" ? "Budi Sintetis" : "Pemegang Asli");
 }
 
 // start → certificate upload → leased certificate result, through the real handlers.
@@ -364,11 +372,6 @@ export async function toLetterLease(w: World, o: FlowOpts = {}) {
   assert.equal(up.status, 202, `signed upload: ${JSON.stringify(up.json)}`);
   return { proofId, lease: await claim(w), cert, signed };
 }
-
-const takedownFlow: FlowOpts = {
-  user: "user_complainant", slug: "merek-impostor", purpose: "takedown", reg: "IDM000999888", signer: "asli",
-};
-export const takedownOpts = () => ({ ...takedownFlow, cert: asliCert() });
 
 export const stateOf = (w: World, proofId: string) => w.one("SELECT state FROM brand_proofs WHERE id = ?", proofId).state as string;
 export const publicEffects = (w: World) => ({
@@ -418,7 +421,8 @@ async function f02() {
   check("zero-live fresh");
   w.db.raw.exec("ANALYZE;");
   check("zero-live analyzed");
-  insert.run("bp_live", SITE, "granted");
+  // A live revision (a grant cannot be written directly: the database refuses an incomplete one).
+  insert.run("bp_live", SITE, "letter_check");
   check("one-live analyzed");
 }
 
@@ -468,15 +472,15 @@ async function f03() {
     assert.equal(stateOf(w, proofId), "awaiting_signature");
     assertDiscarded(w, proofId, "signed_letter");
   }
-  for (const [label, flow, userId] of [["grant", {}, "user_owner"], ["takedown", takedownOpts(), "user_complainant"]] as const) {
+  {
     const w = await makeWorld();
-    const { proofId, lease } = await toLetterLease(w, flow);
+    const { proofId, lease } = await toLetterLease(w);
     const letter = await letterResult(w, lease);
-    block(w, userId);
+    block(w, "user_owner");
     const res = await w.worker(letter.body);
-    assert.equal(res.status, 409, `F03 ${label}: ${JSON.stringify(res.json)}`);
+    assert.equal(res.status, 409, `F03 grant: ${JSON.stringify(res.json)}`);
     assert.equal(stateOf(w, proofId), "letter_check");
-    assert.deepEqual(publicEffects(w), NO_EFFECT, `F03 ${label}: no public effect`);
+    assert.deepEqual(publicEffects(w), NO_EFFECT, "F03 grant: no public effect");
   }
   // Another account's block and a revoked block change nothing.
   const w = await makeWorld();
@@ -508,7 +512,7 @@ async function f05() {
   const claimed = { registration_number: "IDM000123456", trademark_class: "43" };
   const wrong: string[] = [];
   for (const [goods, expected] of SERVICE_CASES) {
-    for (const purpose of ["badge", "takedown"]) {
+    for (const purpose of ["badge"]) {
       const res = core.matchListingToCertificateFields(
         listing,
         { registrationNumber: "IDM000123456", registrationCanonical: "IDM000123456", brandName: "Kopi Sintetis", trademarkClass: "43", goodsServices: goods },
@@ -518,7 +522,7 @@ async function f05() {
       if (res.ok !== expected) wrong.push(`js ${purpose} "${goods}" -> ${res.ok}`);
     }
   }
-  const cases = SERVICE_CASES.flatMap(([goods, expected]) => ["badge", "takedown"].map((purpose) => ({ goods, expected, purpose })));
+  const cases = SERVICE_CASES.map(([goods, expected]) => ({ goods, expected, purpose: "badge" }));
   const out = runPyVerifierBatch(cases.map((c) => ({
     op: "verify_certificate",
     certificate_b64: b64(budiCert(c.goods)),
@@ -538,49 +542,35 @@ async function f05() {
   assert.deepEqual(wrong, [], "F05: reviewed service cases");
 }
 
-// ═══ F06 — licence operations are a closed set, checked at start, issuance and grant ═══
-const licence = (operation: string) => ({
-  licensee_name: "Pemilik Dua",
-  permitted_operation: operation,
-  territory: "Indonesia",
-  permission_end: "2030-01-01",
-});
-const licenseeFlow = (operation = "Operasional waralaba"): FlowOpts => ({
-  user: "user_owner2", slug: "kopi-sintetis-dua", grantType: "licensee", licence: licence(operation),
-});
-async function licenseeWorld() {
-  const w = await makeWorld();
-  w.run("UPDATE franchises SET brand_name = 'Kopi Sintetis' WHERE id = 'fr_2'");
-  return w;
-}
+// ═══ F06 — only the registered owner can ask; a licence is neither offered nor decided ═══
 async function f06() {
-  for (const operation of ["Tidak termasuk kafe", "Selain kafe", "Kafe kecuali minuman", "Operasional"]) {
-    const w = await licenseeWorld();
-    const start = await startProof(w, licenseeFlow(operation));
-    assert.equal(start.status, 400, `F06 start "${operation}": ${start.status} ${JSON.stringify(start.json)}`);
-    assert.equal(start.json.error, "INVALID_LICENSE_OPERATION");
-  }
   {
-    const w = await licenseeWorld();
-    const { proofId, lease } = await toCertificateLease(w, licenseeFlow());
-    w.run("UPDATE brand_proofs SET permitted_operation = 'Tidak termasuk kafe' WHERE id = ?", proofId);
-    const issued = await w.worker((await certificateResult(w, lease)).body);
+    const w = await makeWorld();
+    const res = await w.applicant("user_owner", {
+      action: "start", purpose: "badge", grant_type: "licensee", slug: "kopi-sintetis",
+      claimed_registration_number: "IDM000123456", claimed_class: "43", licensee_name: "Pemilik Dua",
+    });
+    assert.deepEqual([res.status, res.json.error], [400, "GRANT_TYPE_UNSUPPORTED"], "F06: licensee start");
+    assert.equal(w.one("SELECT COUNT(*) AS n FROM brand_proofs").n, 0);
+  }
+  // A revision that turns into a licence on the way is not decided, at issuance or at the grant.
+  {
+    const w = await makeWorld();
+    const { proofId, lease } = await toCertificateLease(w);
+    const cert = await certificateResult(w, lease);
+    w.run("UPDATE brand_proofs SET grant_type = 'licensee' WHERE id = ?", proofId);
+    const issued = await w.worker(cert.body);
     assert.equal(issued.status, 409, `F06 issuance: ${JSON.stringify(issued.json)}`);
     assert.equal(stateOf(w, proofId), "certificate_check");
   }
   {
-    const w = await licenseeWorld();
-    const { proofId, lease } = await toLetterLease(w, licenseeFlow());
-    w.run("UPDATE brand_proofs SET permitted_operation = 'Selain kafe' WHERE id = ?", proofId);
-    const res = await w.worker((await letterResult(w, lease)).body);
+    const w = await makeWorld();
+    const { proofId, lease } = await toLetterLease(w);
+    const letter = await letterResult(w, lease);
+    w.run("UPDATE brand_proofs SET grant_type = 'licensee' WHERE id = ?", proofId);
+    const res = await w.worker(letter.body);
     assert.equal(res.status, 409, `F06 grant: ${JSON.stringify(res.json)}`);
     assert.deepEqual(publicEffects(w), NO_EFFECT, "F06: no grant, approval audit or rebuild");
-  }
-  {
-    const w = await licenseeWorld();
-    const { proofId, lease } = await toLetterLease(w, licenseeFlow());
-    assert.equal((await w.worker((await letterResult(w, lease)).body)).status, 200, "F06: authorised licensee");
-    assert.equal(stateOf(w, proofId), "granted");
   }
   {
     const w = await makeWorld();
@@ -588,17 +578,15 @@ async function f06() {
     assert.equal((await w.worker((await letterResult(w, lease)).body)).status, 200, "F06: registered owner");
     assert.equal(stateOf(w, proofId), "granted");
   }
-  // The applicant control offers exactly the set the server accepts.
+  // The applicant control offers no licence fields.
   const ctx: any = { window: { location: { search: "" } }, URLSearchParams };
   vm.runInNewContext(readFileSync(path.join(APP_DIR, "js", "profile-applicant.js"), "utf8"), ctx);
   const html = ctx.window.FranchiseProfileApplicant.createRenderer(
     { data: { brand_proof_auto_enabled: true, owned_franchises: [], brand_proofs: [] } },
     { attr: (s: string) => String(s), escapeHtml: (s: string) => String(s) },
   ).noticesPanel();
-  const select = /<select[^>]*name="permitted_operation"[^>]*>([\s\S]*?)<\/select>/.exec(html);
-  assert.ok(select, "F06: permitted operation is a SELECT control");
-  const offered = [...select![1].matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(offered, [...(core.LICENSE_OPERATIONS || [])], "F06: select and server share one set");
+  assert.ok(html.includes("data-brand-proof-form"), "F06: the form is drawn");
+  assert.doesNotMatch(html, /name="(permitted_operation|licensee_name|territory|permission_end|grant_type)"[^>]*(?!type="hidden")<option|<select[^>]*name="permitted_operation"|name="licensee_name"/);
 }
 
 // ═══ F07 — only a complete, current result has an effect, exactly once ═══
@@ -619,8 +607,8 @@ function variants(body: Record<string, any>, keys: string[]) {
   }
   return out;
 }
-const CERT_KEYS = ["ok", "operation_id", "certificate_sha256", "fields", "challenge_hash", "base_file_id", "base_pdf_sha256", "statement_digest", "signer_fingerprint_sha256", "digest_alg"];
-const LETTER_KEYS = ["ok", "operation_id", "snapshot_digest", "certificate_sha256", "statement_digest", "signed_letter_sha256", "base_pdf_sha256", "attestation_id", "attestation_version", "signer_fingerprint", "hash_alg", "linkage_method"];
+const CERT_KEYS = ["ok", "operation_id", "certificate_sha256", "fields", "challenge_hash", "base_file_id", "base_pdf_sha256", "statement_digest", "signer_fingerprint_sha256", "digest_alg", "holder_kind"];
+const LETTER_KEYS = ["ok", "operation_id", "snapshot_digest", "certificate_sha256", "statement_digest", "challenge_hash", "signed_letter_sha256", "base_pdf_sha256", "evidence_mode", "letter_profile", "linkage_method", "holder_kind", "name_match", "coverage", "signer_fingerprint", "hash_alg", "evidence_valid_until", "timestamp_status"];
 // Values only the verifier knows: a different but well-formed value cannot be told apart by the server.
 const UNVERIFIABLE: Record<string, Set<string>> = {
   certificate_check: new Set(["change challenge_hash", "change statement_digest"]),
@@ -640,7 +628,7 @@ async function rejectEach(w: World, proofId: string, body: Record<string, any>, 
   assert.deepEqual(accepted, [], `F07 ${stage}: incomplete or mismatched result refused`);
 }
 
-async function rollbackEachStatement(w: World, proofId: string, body: Record<string, any>, match: RegExp) {
+export async function rollbackEachStatement(w: World, proofId: string, body: Record<string, any>, match: RegExp) {
   const before = JSON.stringify(publicEffects(w));
   let position = 0;
   for (; position < 60; position += 1) {
@@ -677,6 +665,11 @@ async function f07() {
     assert.deepEqual(publicEffects(w), NO_EFFECT, "F07: refused results have no effect");
     // Lost reply before commit: the lease expires, the same operation is offered again.
     w.run("UPDATE brand_proofs SET lease_expires_at = '2000-01-01 00:00:00', next_eligible_at = '2000-01-01 00:00:00' WHERE id = ?", proofId);
+    w.run("UPDATE brand_proof_settlements SET due_at = '2000-01-01 00:00:00' WHERE proof_id = ? AND stage = 'letter_check'", proofId);
+    assert.equal((await w.worker({ action: "maintenance_tick" })).status, 200);
+    assert.equal(w.one("SELECT infra_retry_count n FROM brand_proofs WHERE id = ?", proofId).n, 1, "F07: the lost work is charged once");
+    assert.equal((await w.worker({ action: "claim_lease" })).json.leased, false, "F07: no renewal before the delay");
+    w.run("UPDATE brand_proofs SET next_eligible_at = '2000-01-01 00:00:00' WHERE id = ?", proofId);
     const renewed = await claim(w);
     const again = await letterResult(w, renewed);
     assert.ok(letter.inp.operation_id && again.inp.operation_id === letter.inp.operation_id, "F07: operation id is stable across leases");
@@ -698,46 +691,16 @@ async function f07() {
     assert.equal(res.status, 409, `F07: listing snapshot differs from original: ${JSON.stringify(res.json)}`);
     assert.deepEqual(publicEffects(w), NO_EFFECT);
   }
-  {
-    const w = await makeWorld();
-    const { proofId, lease } = await toLetterLease(w, takedownOpts());
-    const letter = await letterResult(w, lease);
-    await rejectEach(w, proofId, letter.body, LETTER_KEYS, "letter_check");
-    assert.deepEqual(publicEffects(w), NO_EFFECT, "F07: refused complaint results have no effect");
-    const done = await rollbackEachStatement(w, proofId, letter.body, /SET state = 'hidden'/);
-    assert.ok(done.position >= 8, `F07: every hide statement exercised (${done.position})`);
-    assert.equal(done.res.status, 200, `F07 hide: ${JSON.stringify(done.res.json)}`);
-    const report = w.one("SELECT id FROM listing_reports");
-    const restored = await handleRestoreModeratedListing(
-      w.db,
-      { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: SITE, site_id: SITE }] },
-      { publication_id: "pub_imp", slug: "merek-impostor", expected_publication_status: "hidden", expected_report_id: report.id },
-    );
-    assert.equal(restored.status, 200);
-    const replay = await w.worker(letter.body);
-    assert.equal(replay.status, 200, `F07: exact retry after restore: ${JSON.stringify(replay.json)}`);
-    assert.equal(replay.json.replayed, true);
-    assert.equal(w.one("SELECT publication_status AS s FROM franchise_site_publications WHERE id = 'pub_imp'").s, "published", "F07: restore is not undone");
-  }
-  {
-    // Two accounts, one registration: one grant.
-    const w = await licenseeWorld();
-    const first = await toLetterLease(w);
-    assert.equal((await w.worker((await letterResult(w, first.lease)).body)).status, 200);
-    const second = await toLetterLease(w, licenseeFlow());
-    const res = await w.worker((await letterResult(w, second.lease)).body);
-    assert.equal(res.status, 409, `F07 competing account: ${JSON.stringify(res.json)}`);
-    assert.equal(w.one("SELECT COUNT(*) AS n FROM brand_proofs WHERE state = 'granted'").n, 1);
-  }
   // The scheduled worker sends exactly the result shape exercised above, echoing the server's operation id.
   const probe = execFileSync(PY_BIN, ["-c", `
 import importlib.util, sys, os, base64, json
 spec = importlib.util.spec_from_file_location('bpv', r'${PY_VERIFIER}')
 m = importlib.util.module_from_spec(spec); sys.modules['bpv'] = m; spec.loader.exec_module(m)
+V1 = {name: getattr(m.policy.V1, name) for name in ('policy_version', *m.policy.VERSION_MEMBERS)}
 m.sys.platform = 'linux'; m.resource = object(); m.shutil.which = lambda n: '/usr/bin/unshare'; os.environ['BRAND_PROOF_NET_ISOLATE'] = '1'
 m._fetch_github_oidc_token = lambda a: 'fake'
 m._fetch_worker_binary = lambda *a, **k: b'%PDF-1.5'
-m._upload_worker_binary = lambda *a, **k: {'success': True, 'base_file_id': 'bpf_1'}
+m._upload_worker_binary = lambda *a, **k: {'success': True, 'proof_id': a[2], 'base_file_id': 'bpf_1', 'base_pdf_sha256': m.sha256_hex(a[4]), 'object_version': 'v1'}
 sent = {}
 for stage in ('certificate_check', 'letter_check'):
     claims = []
@@ -746,12 +709,13 @@ for stage in ('certificate_check', 'letter_check'):
             claims.append(1)
             return {'success': True, 'leased': len(claims) == 1, 'lease': {'proof_id': 'p', 'lease_token': 'l', 'stage': stage}}
         if payload['action'] == 'fetch_lease_input':
-            return {'success': True, 'operation_id': 'op_from_server', 'certificate_sha256': 'c', 'letter_template': {}}
+            return {'success': True, 'operation_id': 'op_from_server', 'certificate_sha256': 'c', **V1, 'letter_template': V1, 'evidence_mode': 'personal_name_match_v1', 'letter_profile': 'vida-personal-v1'}
         if payload['action'] == 'submit_lease_result':
             sent[stage] = payload
-        return {'success': True}
+            return {'success': True, 'proof_id': 'p', 'operation_id': 'op_from_server', 'stage': stage, 'outcome': 'granted' if stage == 'letter_check' else 'awaiting_signature', 'replayed': False}
+        return ${PY_TICK_OK}
     m._post_worker_json = post
-    m.run_isolated_verification = lambda req, timeout_s=30: {'ok': True, 'receipt_sha256': 'r', 'base_pdf_b64': base64.b64encode(b'%PDF-1.5').decode(), 'certificate_sha256': 'c', 'fields': {}, 'base_pdf_sha256': 'b', 'statement_digest': 's', 'signing_time_untrusted': None, 'signer_fingerprint_sha256': 'f', 'digest_alg': 'sha1', 'signed_letter_sha256': 'g', 'signer_fingerprint': 'f', 'hash_alg': 'sha256', 'linkage_method': 'attested_holder_id'}
+    m.run_isolated_verification = lambda req, timeout_s=30, **k: {'ok': True, 'picture_png_b64': 'cG5n', 'receipt_sha256': 'r', 'base_pdf_b64': base64.b64encode(b'%PDF-1.5').decode(), 'certificate_sha256': 'c', 'fields': {}, 'base_pdf_sha256': 'b', 'statement_digest': 's', 'signing_time_untrusted': None, 'signer_fingerprint_sha256': 'f', 'digest_alg': 'sha1', 'signed_letter_sha256': 'g', 'signer_fingerprint': 'f', 'hash_alg': 'sha256', 'linkage_method': 'certified_name_match', 'evidence_mode': 'personal_name_match_v1', 'letter_profile': 'vida-personal-v1', 'holder_kind': 'individual', 'name_match': True, 'coverage': 'c', 'evidence_valid_until': 'e', 'timestamp_status': 't'}
     m.run_worker_cycle('https://franchisee.id', 'aud', max_items=1)
 print(json.dumps({k: {'keys': sorted(v), 'operation_id': v['operation_id']} for k, v in sent.items()}))
 `], { timeout: 15000, windowsHide: true, encoding: "utf8" });
@@ -869,7 +833,7 @@ export async function openProfile(
   preset: Partial<ProfileGate> & { withoutUser?: boolean; withoutForm?: boolean } = {},
 ) {
   // The proof section lives on the Listing tab (docs/product/PROFILE_ROLES.md).
-  if (!/[?&](tab|takedown)=/.test(search)) search = (search ? search + "&" : "?") + "tab=listing";
+  if (!/[?&]tab=/.test(search)) search = (search ? search + "&" : "?") + "tab=listing";
   const calls: string[] = [];
   let currentUser = userId;
   let form: any = null;
@@ -974,7 +938,7 @@ export async function openProfile(
     },
     URLSearchParams, fetch, console, AbortController, setTimeout: pageTimeout, clearTimeout: pageClearTimeout,
     FormData: class {
-      constructor(private f: any) {}
+      private f: any; constructor(f: any) { this.f = f; }
       get(k: string) {
         if (k === "purpose") return this.f.getAttribute("data-purpose");
         if (k === "slug") return this.f.select ? this.f.select.value : this.f.getAttribute("data-selected-slug");
@@ -1105,15 +1069,6 @@ async function f11() {
       assert.equal(stateOf(w, proofId), stage === "started" ? "certificate_check" : "letter_check", label);
     }
   }
-  {
-    // A complaint form has no listing select; its open revision is found by slug when history is truncated.
-    const w = await makeWorld();
-    const proofId = (await startProof(w, takedownOpts())).json.proof.id;
-    const page = await openProfile(w, "user_complainant", "?takedown=merek-impostor", (p) => { p.brand_proofs = []; });
-    assert.equal(page.form.getAttribute("data-resume-proof-id"), proofId, "F11 complaint: bound on load");
-    const plan = w.rows("EXPLAIN QUERY PLAN SELECT id FROM franchise_site_publications WHERE site_id = 'a' AND slug = 'b' LIMIT 1");
-    assert.match(plan[0].detail, /^SEARCH franchise_site_publications USING (COVERING )?INDEX .*\(site_id=\? AND slug=\?\)/);
-  }
   // Two owned targets: the address picks one, switching clears the file and binds the other.
   const w = await makeWorld();
   w.run("DELETE FROM legacy_declaration_holds");
@@ -1128,6 +1083,8 @@ async function f11() {
   assert.equal(page.form.fields.certificate_pdf.value, "", "F11: file cleared on a real target change");
   assert.notEqual(page.form.getAttribute("data-resume-proof-id"), a, "F11: old revision unbound");
 }
+
+const DAY = 86400000;
 
 // ═══ F12 — no file evidence survives erasure, in any file state or cleanup order ═══
 const residue = (w: World) => ({
@@ -1337,23 +1294,21 @@ async function f13() {
   }
 }
 
-// ═══ F14 — disabled intake: outstanding lease and existing hold, through removal and cleanup ═══
+// ═══ F14 — disabled intake: outstanding lease and existing grant, through removal and cleanup ═══
 async function f14() {
   const w = await makeWorld();
-  const hide = await toLetterLease(w, takedownOpts());
-  assert.equal((await w.worker((await letterResult(w, hide.lease)).body)).status, 200);
   const granted = await toLetterLease(w);
   assert.equal((await w.worker((await letterResult(w, granted.lease)).body)).status, 200);
-  const open = await toLetterLease(w, { user: "user_owner2", slug: "kopi-sintetis-dua", cert: pki().certPdf({ brand: "Kopi Sintetis Dua", reg: "IDM000123456", goods: GOODS, holderLines: ["1. Budi", "Sintetis"] }) });
+  const open = await toLetterLease(w, { user: "user_owner2", slug: "kopi-sintetis-dua", cert: pki().certPdf({ brand: "Kopi Sintetis Dua", reg: "IDM000123456", goods: GOODS, holderLines: ["Budi Sintetis"] }) });
   const letter = await letterResult(w, open.lease);
   w.run("UPDATE brand_proof_control SET auto_enabled = 0, hides_enabled = 0, activation_version = activation_version + 1");
   w.env.BRAND_PROOF_AUTO_ENABLED = "0";
   assert.equal((await w.worker(letter.body)).status, 409, "F14: outstanding lease cannot commit");
   assert.equal((await startProof(w)).status, 503, "F14: no new work");
   assert.equal(stateOf(w, granted.proofId), "granted", "F14: stopping intake keeps grants");
-  assert.equal(w.one("SELECT COUNT(*) AS n FROM listing_moderation_holds WHERE cleared_at IS NULL").n, 1, "F14: hold stays");
+  assert.equal(w.one("SELECT COUNT(*) AS n FROM listing_moderation_holds").n, 0, "F14: the service never hides a listing");
   const { handleSuspendBrandProofPolicy } = req("../functions/_dashboard-actions.js");
-  const suspended = await handleSuspendBrandProofPolicy(w.db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: SITE, site_id: SITE }] }, { policy_version: "pol-test-v1", reason: "rehearsal" });
+  const suspended = await handleSuspendBrandProofPolicy(w.db, { id: "user_admin", roles: [{ role: "admin", scope_type: "site", scope_id: SITE, site_id: SITE }] }, { policy_version: "bp-vida-personal-name-v1", reason: "rehearsal" });
   assert.equal(suspended.status, 200);
   assert.equal(await delivery(w, granted.proofId), "pending");
   w.run("UPDATE site_rebuild_requests SET status = 'deployed', deployed_at = CURRENT_TIMESTAMP");

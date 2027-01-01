@@ -120,6 +120,17 @@
   color: #0f2f8a;
 }
 
+/* Name match on a listing: a link on its own line, sized like the warnings around it. */
+.listing-disclosure .listing-name-match,
+.listing-disclosure .listing-name-match-detail {
+  margin: 0 0 4px;
+}
+#uc_post_grid_elementor_d0f4a5f .listing-disclosure-compact .listing-name-match {
+  margin: 0 0 3px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
 /* Directory cards: keep every warning visible, but compact so the card stays short. */
 #uc_post_grid_elementor_d0f4a5f .listing-disclosure-compact {
   margin: 8px 0 0;

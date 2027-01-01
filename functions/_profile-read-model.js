@@ -4,11 +4,14 @@ import {
   loadOwnedPublicationDistribution,
   loadOwnedStructuredLocations,
 } from "./_profile-franchisor-actions.js";
+import { returnWindow } from "./_brand-proof-schedule.js";
 import { loadPremiumMembershipData } from "./_profile-premium.js";
 import { loadOwnerAnalytics } from "./_profile-owner-analytics.js";
 import { loadFranchiseeRecommendations } from "./_profile-recommendations.js";
 import { getPrimaryEmail, isMissingSavedTableError } from "./_profile-utils.js";
 import { SITE_FRANCHISEE_ID } from "./_site-publish-queue.js";
+import { REASON_USER_MESSAGES } from "./_brand-proof-core.js";
+import { isQualifiedPolicyRow } from "../src/lib/brand-proof-versions.mjs";
 import { ownableFranchiseSql } from "./_ownership.js";
 import { applicantNotice } from "./_trademark-notice.js";
 import { INELIGIBLE_PENDING_MESSAGE, UNEXPECTED_CONTACT_MESSAGE, pendingDeclarationSummary, pendingSnapshotVersion, readEligiblePendingReview, readPendingReview } from "./_pending-declaration.js";
@@ -155,15 +158,15 @@ export async function loadProfileData(db, actor, options = {}) {
   const seenNoticeBrands = new Set();
   const applicantNotices = [];
   let brandProofAutoEnabled = false;
-  let brandProofHidesEnabled = false;
   let brandProofs = [];
-  const grantedFranchiseIds = new Set();
   try {
     const bpControl = await db
       .prepare(
-        `SELECT c.auto_enabled, c.hides_enabled, c.active_policy_version, c.suspended_policy_versions_json,
+        `SELECT c.auto_enabled, c.active_policy_version, c.suspended_policy_versions_json,
                 p.enabled AS policy_enabled, p.suspended_at AS policy_suspended_at,
-                p.verifier_route, p.verifier_version, p.is_test_policy
+                p.verifier_route, p.verifier_version, p.template_version, p.wording_version, p.field_map_version,
+                CASE WHEN json_valid(p.provider_policy_json) THEN json_extract(p.provider_policy_json, '$.letter_profile') END AS letter_profile,
+                p.is_test_policy
          FROM brand_proof_control c
          LEFT JOIN brand_proof_policies p ON p.policy_version = c.active_policy_version
          WHERE c.control_key = ?
@@ -184,44 +187,15 @@ export async function loadProfileData(db, actor, options = {}) {
       && Number(bpControl.policy_enabled) === 1
       && !bpControl.policy_suspended_at
       && !suspendedList.includes(bpControl.active_policy_version)
-      && bpControl.verifier_route === "actions_pyhanko"
-      && bpControl.verifier_version === "pyhanko-0.38.2-v1"
+      && isQualifiedPolicyRow({ ...bpControl, policy_version: bpControl.active_policy_version })
       && (Number(bpControl.is_test_policy) === 0 || allowTest),
     );
     brandProofAutoEnabled = Boolean(envAuto && Number(bpControl?.auto_enabled) === 1 && policyOk);
-    brandProofHidesEnabled = Boolean(brandProofAutoEnabled && Number(bpControl?.hides_enabled) === 1);
-    const activeGrantsRes = await db
-      .prepare(
-        `SELECT DISTINCT bp.franchise_id
-         FROM brand_proofs bp
-         JOIN brand_proof_generations bpg ON bpg.site_id = bp.site_id AND bpg.publication_id = bp.publication_id
-         JOIN brand_proof_policies bpp ON bpp.policy_version = bp.policy_version
-         LEFT JOIN brand_proof_control bpc ON bpc.control_key = bp.site_id
-         JOIN users bpu ON bpu.id = bp.target_owner_user_id
-         WHERE bp.requester_user_id = ? AND bp.site_id = ? AND bp.purpose = 'badge' AND bp.state = 'granted'
-           AND bpg.generation = bp.material_generation
-           AND bpp.enabled = 1 AND bpp.suspended_at IS NULL
-           AND bpp.verifier_route = 'actions_pyhanko' AND bpp.verifier_version = 'pyhanko-0.38.2-v1'
-           AND (bpp.is_test_policy = 0 OR ? = 1)
-           AND (bpc.control_key IS NULL OR instr(bpc.suspended_policy_versions_json, '"' || bp.policy_version || '"') = 0)
-           AND bpu.status = 'active'
-           AND bp.requester_identity_id IS NOT NULL
-           AND EXISTS (SELECT 1 FROM user_identities bpui WHERE bpui.id = bp.requester_identity_id AND bpui.user_id = bp.requester_user_id AND bpui.revoked_at IS NULL)
-           AND EXISTS (SELECT 1 FROM user_roles bpr WHERE bpr.user_id = bp.target_owner_user_id AND bpr.role = 'franchisor' AND (bpr.scope_type = 'network' OR bpr.site_id = bp.site_id))
-           AND bp.protection_start <= date('now')
-           AND ((bp.effective_end_at IS NOT NULL AND datetime('now', '+' || COALESCE(bpc.max_build_refresh_window_hours, 24) || ' hours') <= bp.effective_end_at AND datetime('now') < bp.effective_end_at)
-                OR (bp.effective_end_at IS NULL AND date('now') < bp.protection_end AND (bp.permission_end IS NULL OR date('now') < bp.permission_end)))`,
-      )
-      .bind(actor.id, SITE_FRANCHISEE_ID, allowTest ? 1 : 0)
-      .all();
-    for (const g of activeGrantsRes.results || []) {
-      grantedFranchiseIds.add(g.franchise_id);
-    }
     const bpRows = await db
       .prepare(
         `SELECT id, purpose, grant_type, publication_id, franchise_id, target_slug, state, reason_code,
-                registration_number, cert_brand_name, cert_class, holder_display_name, protection_end,
-                permission_end, upload_deadline_at, decision_at, withdrawal_reason, withdrawn_at, updated_at
+                registration_number, cert_brand_name, cert_class, holder_display_name, protection_end, evidence_mode,
+                permission_end, upload_deadline_at, challenge_expires_at, decision_at, withdrawal_reason, withdrawn_at, updated_at
          FROM brand_proofs
          WHERE requester_user_id = ? AND site_id = ?
          ORDER BY created_at DESC, id DESC
@@ -238,13 +212,18 @@ export async function loadProfileData(db, actor, options = {}) {
       const { lookupDeliveryStatusBatch } = await import("./_brand-proof-core.js");
       deliveryMap = await lookupDeliveryStatusBatch(db, deliveryIds);
     }
-    brandProofs = rawProofs.map((r) => ({ ...r, delivery_status: deliveryMap.get(r.id) || "none" }));
+    brandProofs = rawProofs.map(({ challenge_expires_at, ...r }) => ({
+      ...r,
+      ...returnWindow({ upload_deadline_at: r.upload_deadline_at, challenge_expires_at }),
+      reason_message: r.reason_code ? (REASON_USER_MESSAGES[r.reason_code] || "Belum dapat diperiksa.") : null,
+      delivery_status: deliveryMap.get(r.id) || "none",
+    }));
   } catch {
     // Graceful when running against a schema prior to migration 0061
   }
 
   for (const row of noticesResult.results || []) {
-    if (seenNoticeBrands.has(row.franchise_id) || grantedFranchiseIds.has(row.franchise_id)) continue;
+    if (seenNoticeBrands.has(row.franchise_id)) continue;
     seenNoticeBrands.add(row.franchise_id);
     const notice = applicantNotice(null, { franchiseId: row.franchise_id });
     applicantNotices.push({
@@ -256,7 +235,7 @@ export async function loadProfileData(db, actor, options = {}) {
     });
   }
   for (const row of declaredNoticeResult.results || []) {
-    if (seenNoticeBrands.has(row.franchise_id) || grantedFranchiseIds.has(row.franchise_id)) continue;
+    if (seenNoticeBrands.has(row.franchise_id)) continue;
     seenNoticeBrands.add(row.franchise_id);
     const notice = applicantNotice(null, { franchiseId: row.franchise_id });
     applicantNotices.push({
@@ -287,7 +266,6 @@ export async function loadProfileData(db, actor, options = {}) {
     franchisee_profile: franchiseeProfile || null,
     franchisor_profile: franchisorProfile || null,
     brand_proof_auto_enabled: brandProofAutoEnabled,
-    brand_proof_hides_enabled: brandProofHidesEnabled,
     brand_proofs: brandProofs,
     owned_franchises: ownedRows.map((row) => {
       const {

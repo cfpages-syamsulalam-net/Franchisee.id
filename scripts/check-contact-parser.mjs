@@ -8,7 +8,7 @@ const countrySource = fs
 
 const helperSource = fs
   .readFileSync("functions/_dashboard-utils.js", "utf8")
-  .replace(/^import[\s\S]*?;\n/gm, "")
+  .replace(/^import[\s\S]*?;\r?\n/gm, "")
   .replace(/export /g, "");
 
 const { parsePhoneContacts, parseWhatsAppContacts } = new Function(

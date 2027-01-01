@@ -40,7 +40,7 @@ import { onRequestGet } from "../functions/get-franchises.js";
 // @ts-ignore Node ESM helper without generated declarations.
 import { makeD1, createTestDb, seedUser } from "./db-fixtures.ts";
 
-const CANONICAL_NOTICE = "Penawaran Anda bisa tayang tanpa bukti merek. Unggah bukti untuk mendapatkan tanda bahwa kepemilikan merek sudah diperiksa.";
+const CANONICAL_NOTICE = "Penawaran Anda bisa tayang tanpa bukti merek. Bila Anda sendiri pemegang mereknya, unggah sertifikat merek dari DJKI lalu surat yang ditandatangani dengan VIDA atas nama pribadi untuk mendapatkan tanda bahwa nama penanda tangan sesuai dengan nama pemegang merek.";
 
 async function response(promise: Promise<Response>) {
   const result = await promise;
@@ -190,7 +190,9 @@ async function main() {
     const publicResponse = await onRequestGet({ request: new Request("https://franchisee.id/get-franchises?tab=FRANCHISOR&source=d1"), env: { franchise_db: db } } as never);
     assert(!(await publicResponse.text()).includes(marker), "private stored note never appears in public JSON");
 
-    const panelHtml = renderApplicantPanel(profileB as never);
+    // The invitation is shown only while the check is open.
+    assert.doesNotMatch(renderApplicantPanel({ ...profileB, brand_proof_auto_enabled: false } as never), /data-applicant-notice|Penawaran Anda bisa tayang tanpa bukti merek/);
+    const panelHtml = renderApplicantPanel({ ...profileB, brand_proof_auto_enabled: true } as never);
     assert.match(panelHtml, /id="bukti-merek"/);
     assert.match(panelHtml, /href="\/profil\/\?tab=summary&amp;listing=[^"]+#bukti-merek"/);
     assert.match(panelHtml, /href="\/peraturan-waralaba\/#data-merek"/);
@@ -199,7 +201,7 @@ async function main() {
     assert.match(panelHtml, /Menunggu pernyataan pemohon|lengkapi|Lengkapi/i);
     assert.match(readFileSync("src/pages/profil/index.astro", "utf8"), /profile-applicant\.js/);
     assert.match(readFileSync("js/profile-page.js", "utf8"), /applicantNoticesPanel\(\)/);
-    const harmful = JSON.parse(JSON.stringify(profileB));
+    const harmful = JSON.parse(JSON.stringify({ ...profileB, brand_proof_auto_enabled: true }));
     harmful.applicant_notices[0].message = "Untuk menayangkan listing: <img src=x onerror=alert(1)>";
     const harmfulHtml = renderApplicantPanel(harmful);
     assert(!/<img src=x onerror=alert\(1\)>/.test(harmfulHtml));

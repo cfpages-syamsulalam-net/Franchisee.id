@@ -9,10 +9,10 @@ import {
   APP_DIR, budiCert, certificateResult, fetchInput, makeWorld, openProfile, signLetter, startProof, stateOf as stateOfProof,
   toCertificateLease, type World,
 } from "./check-brand-proof-round6";
-import { badgeCase, takedownCase } from "./check-brand-proof-round8";
+import { badgeCase } from "./check-brand-proof-round8";
 import { assertCleared, changes, holdFirst } from "./check-brand-proof-round9";
 
-type Case = typeof badgeCase | typeof takedownCase;
+type Case = typeof badgeCase;
 type Page = Awaited<ReturnType<typeof openProfile>>;
 type SignIn = { session: string; user: string } | null;
 type Point = "entry" | "authentication" | "start answer" | "upload answer";
@@ -72,7 +72,7 @@ const AFTER: Record<Point, { writes: number; rows: (user: string) => Array<{ use
 
 async function staleSubmit() {
   // Control: held at each point with nothing changed, the submission completes exactly once.
-  for (const c of [badgeCase, takedownCase]) {
+  for (const c of [badgeCase]) {
     for (const point of ["authentication", "start answer", "upload answer"] as const) {
       const label = `F11 ${c.purpose} control, held at ${point}`;
       const s = await filled(c);
@@ -84,7 +84,7 @@ async function staleSubmit() {
     }
   }
   // A sign-in that changes under the form. A notified change clears the page first, so only a silent one can reach entry.
-  const c = takedownCase;
+  const c = badgeCase;
   for (const point of ["entry", "authentication", "start answer", "upload answer"] as const) {
     for (const [name, next] of changes(c)) {
       for (const silent of point === "entry" ? [true] : [false, true]) {
@@ -129,10 +129,10 @@ async function staleSubmit() {
   }
   // The sign-in left, and the same one came back: the cleared form stays dead.
   {
-    const s = await filled(takedownCase);
+    const s = await filled(badgeCase);
     const run = await submitHeldAt(s.page, "authentication");
     s.page.changeSignIn(null);
-    s.page.changeSignIn({ session: "s", user: takedownCase.owner }, { silent: true });
+    s.page.changeSignIn({ session: "s", user: badgeCase.owner }, { silent: true });
     await run.finish();
     assert.deepEqual(writes(s.page.calls), [], "F11 sign-in back again: the old form sent something");
   }
@@ -155,30 +155,30 @@ async function newerPage() {
   for (const point of ["authentication", "start answer"] as const) {
     // Another account's page.
     {
-      const s = await filled(takedownCase);
+      const s = await filled(badgeCase);
       const run = await submitHeldAt(s.page, point);
-      s.page.setUser(takedownCase.other);
-      s.page.changeSignIn({ session: "s2", user: takedownCase.other }, { silent: true });
+      s.page.setUser(badgeCase.other);
+      s.page.changeSignIn({ session: "s2", user: badgeCase.other }, { silent: true });
       await s.page.refresh();
       await unchanged(s.page, run.finish, AFTER[point].writes, `F11 next account's page, ${point}`);
     }
     // The same account, refreshed.
     {
-      const s = await filled(takedownCase);
+      const s = await filled(badgeCase);
       const run = await submitHeldAt(s.page, point);
       await s.page.refresh();
       await unchanged(s.page, run.finish, AFTER[point].writes, `F11 same account refreshed, ${point}`);
     }
     // The same account, re-rendered by a tab click.
     {
-      const s = await filled(takedownCase);
+      const s = await filled(badgeCase);
       const run = await submitHeldAt(s.page, point);
       await s.page.tab("listing");
       await unchanged(s.page, run.finish, AFTER[point].writes, `F11 same account re-rendered, ${point}`);
     }
     // The same page with a refresh begun and not finished.
     {
-      const s = await filled(takedownCase);
+      const s = await filled(badgeCase);
       const run = await submitHeldAt(s.page, point);
       const read = holdFirst((url) => url.pathname === "/profile-data");
       s.page.gate.hold = read.gate;
@@ -336,7 +336,7 @@ async function interruptedStart() {
 
   // A new certificate held before the handler; the read of the old stage arrives on either side of settlement.
   async function uploadOverlap() {
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       for (const omit of [false, true]) {
         for (const order of ["read-first", "settle-first"] as const) {
           const label = `F11-A ${tc.purpose} new certificate, omit=${omit}, ${order}`;
@@ -361,7 +361,7 @@ async function interruptedStart() {
               read.release();
               await settle();
               assert.equal(resumeId(s.page), "", `${label}: the old read restored the sent step`);
-              assert.ok(!s.page.history().includes(`>started<`) && !s.page.history().includes("Status: started"), label);
+              assert.ok(!s.page.history().includes(`data-proof-state="started"`), label);
             }
             const before = lookups(s.page, tc);
             await revisit(s.page, tc);
@@ -379,7 +379,7 @@ async function interruptedStart() {
 
   // Resumed from the profile or a lookup: the certificate reply is held after commit, the letter reply is lost.
   async function uploadResumed() {
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       for (const omit of [false, true]) {
         for (const [prior, stage, isSend] of [["started", "certificate_check", isUpload], ["awaiting", "letter_check", isLetterUpload]] as const) {
           for (const reply of ["held away", "lost here", "lost away"] as const) {
@@ -398,7 +398,7 @@ async function interruptedStart() {
               // Another listing's history must not offer the sent step either.
               if (tc.purpose === "badge" && reply !== "lost here") {
                 assert.ok(!s.page.history().includes(`data-proof-download="${s.id}"`), `${label}: offered elsewhere`);
-                assert.ok(!s.page.history().includes("Status: started") && !s.page.history().includes("Status: awaiting_signature"), label);
+                assert.ok(!s.page.history().includes(`data-proof-state="started"`) && !s.page.history().includes(`data-proof-state="awaiting_signature"`), label);
               }
               if (reply === "held away") held.release();
               else lost.fail();
@@ -426,7 +426,7 @@ async function interruptedStart() {
 
   // A later stage read before the reply is lost is kept.
   async function progressThenLost() {
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       const label = `F11-A ${tc.purpose}, progress read before a lost reply`;
       const s = await opened(tc, false, "none");
       s.choose();
@@ -448,7 +448,7 @@ async function interruptedStart() {
   // An uncertain send stays blocked until a read sent after it confirms the same step.
   async function uncertainSend() {
     const page200 = (items: unknown[]) => new Response(JSON.stringify({ success: true, items }), { status: 200 });
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       const label = `F11-A ${tc.purpose}, request lost before the server had it`;
       const s = await opened(tc, false, "started");
       s.choose();
@@ -482,7 +482,7 @@ async function interruptedStart() {
       assert.deepEqual(targetRows(s.w, tc, tc.slug), [{ id: s.id, state: "certificate_check" }], label);
     }
     // An accepted reply that does not name the revision confirms nothing.
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       const label = `F11-A ${tc.purpose}, ambiguous accepted reply`;
       const s = await opened(tc, false, "started");
       s.choose();
@@ -499,7 +499,7 @@ async function interruptedStart() {
 
   // A worker's negative decision stays in history and does not hide the next revision.
   async function closedPredecessor() {
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       const label = `F11-C ${tc.purpose}`;
       const w = await makeWorld();
       w.run("DELETE FROM legacy_declaration_holds");
@@ -546,7 +546,7 @@ async function interruptedStart() {
     const check = /state TEXT NOT NULL CHECK \(state IN \(([\s\S]*?)\)\)/.exec(sql)![1];
     const schema = [...check.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort();
     assert.deepEqual([...OPEN, ...CLOSED].sort(), schema, "F11-C: the tested states are the schema's");
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       const w = await makeWorld();
       w.run("DELETE FROM legacy_declaration_holds");
       let answer: () => Response = () => new Response("{}", { status: 500 });
@@ -662,7 +662,7 @@ async function interruptedStart() {
 
   // Another tab gets the same file in, capacity expires, then this request is refused before the stage check.
   async function capacityRefusalStaysOpen() {
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       for (const prior of ["none", "started", "awaiting"] as const) {
         for (const omit of [false, true]) {
           const label = `F11-A ${tc.purpose} capacity refusal, ${prior}, omit=${omit}`;
@@ -705,7 +705,7 @@ async function interruptedStart() {
 
   // Cancelled while the file is being stored, capacity expired before the commit.
   async function cancelledDuringPut() {
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       for (const prior of ["none", "awaiting"] as const) {
         for (const omit of [false, true]) {
           const label = `F11-A ${tc.purpose} cancelled during the put, ${prior}, omit=${omit}`;
@@ -757,7 +757,7 @@ async function interruptedStart() {
       ["daily limit", 429, { success: false, error: "ADMISSION_BUDGET_EXCEEDED", message: "Batas harian pemeriksaan bukti merek tercapai. Silakan coba lagi besok." }],
       ["upload interrupted", 400, { success: false, error: "UPLOAD_INTERRUPTED" }],
     ];
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       for (const [name, status, body] of answers) {
         const label = `F11-A ${tc.purpose}, ${name}`;
         const s = await opened(tc, false, "started");
@@ -777,7 +777,7 @@ async function interruptedStart() {
 
   // Control: a real refusal of the file itself allows a deliberate retry at once.
   async function refusedFileRetries() {
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       for (const prior of ["started", "awaiting"] as const) {
         const label = `F11-A ${tc.purpose} refused file, ${prior}`;
         const s = await opened(tc, false, prior);
@@ -802,7 +802,7 @@ async function interruptedStart() {
 
   // Only a 201 with success true is a start; anything else leaves the file unsent and the revision to be read.
   async function looseStartAnswers() {
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       for (const [name, status, patch] of [["status 200", 200, {}], ['success "false"', 201, { success: "false" }]] as const) {
         const label = `F11 ${tc.purpose} start answered with ${name}`;
         const s = await opened(tc, false, "none");
@@ -824,7 +824,7 @@ async function interruptedStart() {
 
   // A send that is never answered ends, stays unconfirmed, and is never replayed.
   async function uploadDeadline() {
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       for (const mode of ["request held", "reply held", "body never ends"] as const) {
         const label = `F11 ${tc.purpose} upload deadline, ${mode}`;
         const s = await opened(tc, false, "started");
@@ -855,7 +855,7 @@ async function interruptedStart() {
   }
 
   async function startDeadline() {
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       const label = `F11 ${tc.purpose} start deadline`;
       const s = await opened(tc, false, "none");
       s.choose();
@@ -879,7 +879,7 @@ async function interruptedStart() {
   }
 
   async function lookupDeadline() {
-    for (const tc of [badgeCase, takedownCase]) {
+    for (const tc of [badgeCase]) {
       const label = `F11 ${tc.purpose} lookup deadline`;
       const w = await makeWorld();
       w.run("DELETE FROM legacy_declaration_holds");
@@ -908,7 +908,7 @@ async function interruptedStart() {
 
   // Round 12 design-12 acceptance: returning lookup held after route answers, released AFTER or BEFORE start settlement,
   // for both badge and takedown, with 0 and 1 earlier starts, and with initial empty lookup held or delivered normally.
-  for (const tc of [badgeCase, takedownCase]) {
+  for (const tc of [badgeCase]) {
     const reg = tc.purpose === "takedown" ? "IDM000999888" : "IDM000123456";
     for (const priorStarts of [0, 1] as const) {
       for (const order of ["start-first", "lookup-first"] as const) {
@@ -993,7 +993,7 @@ async function interruptedStart() {
   }
 
   // Overlapping empty read started during a pending start, delivered on either side of settlement: never cached as miss.
-  for (const tc of [badgeCase, takedownCase]) {
+  for (const tc of [badgeCase]) {
     const reg = tc.purpose === "takedown" ? "IDM000999888" : "IDM000123456";
     for (const order of ["empty-first", "start-first"] as const) {
       const label = `F11 R12 ${tc.purpose}, overlapping empty read (${order})`;
@@ -1047,7 +1047,7 @@ async function interruptedStart() {
   }
 
   // Forced retry while unbound with (409) and without (429) start allowance, including identical starting query.
-  for (const tc of [badgeCase, takedownCase]) {
+  for (const tc of [badgeCase]) {
     const reg = tc.purpose === "takedown" ? "IDM000999888" : "IDM000123456";
     const identicalSearch = tc.purpose === "takedown" ? `?tab=summary&takedown=${tc.slug}` : `?tab=summary&listing=fr_1`;
     for (const priorStarts of [0, 1] as const) {
@@ -1097,7 +1097,7 @@ async function interruptedStart() {
   }
 
   // Quota exhausted with NO target revision: refusal with short daily-limit message, zero target rows, no invented binding.
-  for (const tc of [badgeCase, takedownCase]) {
+  for (const tc of [badgeCase]) {
     const reg = tc.purpose === "takedown" ? "IDM000999888" : "IDM000123456";
     const label = `F11 R12 quota exhausted, no target revision (${tc.purpose})`;
     const w = await makeWorld();
@@ -1173,7 +1173,7 @@ async function interruptedStart() {
   }
 
   // F11-A (round 13): accepted upload reply lost/late must not leave stale started binding.
-  for (const tc of [badgeCase, takedownCase]) {
+  for (const tc of [badgeCase]) {
     for (const mode of ["away", "lost", "refused"] as const) {
       const w = await makeWorld();
       w.run("DELETE FROM legacy_declaration_holds");
@@ -1388,16 +1388,6 @@ async function interruptedStart() {
     await settle();
     assert.equal(s.page.form.fields.status.textContent, "", "F11: the other listing shows the failure of the first");
   }
-  // A tab switch instead of a listing change, on the complaint form, which has no listing to choose.
-  {
-    const label = "F11 interrupted complaint, tab switched";
-    const s = await filled(takedownCase);
-    const run = await submitHeldAt(s.page, "start answer");
-    await s.page.tab("listing");
-    assert.equal(resumeId(s.page), startedId(s.w), `${label}: bound on the redrawn form`);
-    await run.finish();
-    assert.deepEqual(uploadsSent(s.page), [], label);
-  }
 }
 
 // A request that fails for a stale form: the old page goes, and nothing is written on a newer one.
@@ -1410,7 +1400,7 @@ async function staleErrors() {
   };
   // Unchanged account: the failure is reported on the form.
   {
-    const s = await filled(takedownCase);
+    const s = await filled(badgeCase);
     const release = failing(s.page, isStart);
     const submitted = s.page.submit();
     await settle();
@@ -1420,7 +1410,7 @@ async function staleErrors() {
   }
   // Silent change: the old page is removed although the request failed.
   {
-    const s = await filled(takedownCase);
+    const s = await filled(badgeCase);
     const release = failing(s.page, isStart);
     const submitted = s.page.submit();
     await settle();
@@ -1432,7 +1422,7 @@ async function staleErrors() {
   }
   // Newer page: no message on it.
   {
-    const s = await filled(takedownCase);
+    const s = await filled(badgeCase);
     const form = s.page.form;
     const release = failing(s.page, isStart);
     const submitted = s.page.submit();
@@ -1448,7 +1438,7 @@ async function staleErrors() {
 
 // Another action has begun a refresh and the page has not been redrawn yet: a held letter is already stale.
 async function refreshUnderWay() {
-  for (const c of [badgeCase, takedownCase]) {
+  for (const c of [badgeCase]) {
     for (const refreshing of [false, true]) {
       const label = `F11 ${c.purpose} letter, ${refreshing ? "a refresh under way" : "nothing else going on"}`;
       const w = await makeWorld();
@@ -1596,7 +1586,7 @@ async function removedControl() {
 }
 
 async function staleControls() {
-  for (const c of [badgeCase, takedownCase]) {
+  for (const c of [badgeCase]) {
     const next: SignIn = { session: "s2", user: c.other };
     // Cancel: nothing is sent from a page its sign-in has left, and nothing is read after an answer that came too late.
     for (const point of ["entry", "authentication", "answer"] as const) {
@@ -1702,10 +1692,12 @@ async function staleControls() {
   // after an answer that came too late.
   for (const point of ["authentication", "upload answer"] as const) {
     const label = `F11 resume, sign-in changed at ${point}`;
-    const s = await filled(takedownCase);
-    const started = await startProof(s.w, takedownCase.first);
+    const s = await filled(badgeCase);
+    const started = await startProof(s.w, badgeCase.first);
     assert.equal(started.status, 201);
     await s.page.refresh();
+    // A redrawn page shows the listing named in the address; the applicant picks the first one again.
+    await s.page.pick("kopi-sintetis");
     const f = s.page.form.fields;
     assert.equal(s.page.form.getAttribute("data-resume-proof-id"), started.json.proof.id, `${label}: bound`);
     f.certificate_pdf.files = [{ name: "cert.pdf", bytes: budiCert() }];
@@ -1720,8 +1712,8 @@ async function staleControls() {
     const submitted = s.page.submit();
     await settle();
     // Another account, so that a profile read after the change would return something.
-    s.page.setUser(takedownCase.other);
-    s.page.changeSignIn({ session: "s2", user: takedownCase.other }, { silent: true });
+    s.page.setUser(badgeCase.other);
+    s.page.changeSignIn({ session: "s2", user: badgeCase.other }, { silent: true });
     const sent = s.page.calls.length;
     release();
     await submitted;

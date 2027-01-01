@@ -72,12 +72,12 @@
     var d = item.disclosure || {};
     var items = Array.isArray(d.items) ? d.items : [];
     if (!items.length) return "";
-    var bp = d.brand_proof || null;
-    var bpHtml = bp
-      ? '<p class="fr-compare-proof"><strong>' + escapeHtml(d.overall_summary || "Terverifikasi sebagian") + '</strong> · ' +
-        escapeHtml(bp.brand_name || "") + ' (' + escapeHtml(bp.registration_number || "") + ', kelas ' + escapeHtml(bp.trademark_class || "") + ')</p>'
+    var match = d.brand_name_match || null;
+    var matchHtml = match
+      ? '<p class="fr-compare-proof"><a href="' + escapeAttr(match.url || "/peraturan-waralaba/#data-merek") + '">' +
+        escapeHtml(match.label || "Nama penanda tangan sesuai dengan nama pemegang merek") + '</a></p>'
       : '';
-    return bpHtml + '<ul class="fr-compare-disclosure">' + items.map(function (entry) {
+    return matchHtml + '<ul class="fr-compare-disclosure">' + items.map(function (entry) {
       var label = String(entry.label || "");
       var status = String(entry.status_label || "");
       var link = String(entry.link || "/peraturan-waralaba/#yang-kami-periksa");

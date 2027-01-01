@@ -1,3 +1,10 @@
+## 2027-01-02 — Brand proof checking released, switched off
+
+- The rebuilt holder name match (database migrations `0064` and `0065`, private storage for the certificate and signed letter, the scheduled checker) is in place. It is not offered to anyone until it passes a real signed letter.
+- The checker can now open the certificate's brand picture (Pillow 13.0.0, JPEG only, size bounded) and both online readers were tried on three public certificates.
+- The privacy and rule pages name the reading services.
+- Fixed: the contact number check failed on Windows line endings.
+
 ## 2027-01-01 — Less work per visit, and limits on the server addresses
 
 - Fixed: automatic publishing had been unable to confirm a finished publication since 31 December. The placeholder of a hidden listing was compared exactly, including the visit counter Cloudflare adds while serving, and one slow page was enough to fail the check. The counter is now set aside and an unanswered request is tried again.

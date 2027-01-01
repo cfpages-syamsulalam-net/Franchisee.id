@@ -1,7 +1,7 @@
 export declare const RULES_PAGE_PATH: string;
 export declare const RULES_SOURCE_URL: string;
 export declare const RULES_ANCHORS: string[];
-export declare const RULES_COPY: Record<string, string>;
+export declare const RULES_COPY: Record<string, string | string[]>;
 export declare const DECLARATION_WORDING: { version: string; authority: string; truth: string };
 export declare const DECLARATION_VERSION: string;
 export declare const DECLARATION_SENTENCES: { declare_authority: string; declare_truth: string };

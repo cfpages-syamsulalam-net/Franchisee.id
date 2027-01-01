@@ -13,12 +13,13 @@ const franchisor = { roles: ["franchisor"] };
 let html = await render(franchisee);
 assert.deepEqual(tabs(html), ["summary", "account", "franchisee", "opportunities"]);
 assert.doesNotMatch(html, PROOF);
-assert.doesNotMatch(html, /Bukti Merek|Riwayat Pengajuan/);
+assert.doesNotMatch(html, /Cocokkan nama pemegang merek|Riwayat Pengajuan/);
 for (const tab of ["account", "franchisee", "opportunities", "listing"]) {
   assert.doesNotMatch(await render(franchisee, { search: "?tab=" + tab }), PROOF, "franchisee " + tab);
 }
-// An objection to a listing is the one case where a franchisee gets the proof form.
-assert.match(await render(franchisee, { search: "?takedown=some-brand" }), PROOF);
+// An old objection link starts nothing: it shows the same page as no link at all.
+assert.doesNotMatch(await render(franchisee, { search: "?takedown=some-brand" }), PROOF);
+assert.doesNotMatch(await render(franchisor, { search: "?tab=listing&takedown=some-brand" }), /name="purpose" value="takedown"|keberatan/i);
 
 // Franchisor: the proof section belongs to the Listing tab and nowhere else.
 html = await render(franchisor);
@@ -34,7 +35,6 @@ assert.match(await render(franchisor, { search: "?tab=summary", hash: "#bukti-me
 const own = { application_history: [{ review_id: "r2", brand_name: "Lama" }] };
 assert.match(await render(franchisee, { data: own }), PROOF);
 assert.doesNotMatch(await render(franchisee, { data: own, search: "?tab=account" }), PROOF);
-assert.doesNotMatch(await render(franchisee, { search: "?takedown=%20" }), PROOF);
 assert.match(await render(franchisor, { search: "?listing=fr_1" }), PROOF, "a listing link lands on the Listing tab");
 assert.match(await render(franchisor, { search: "?tab=summary&listing=fr_1" }), PROOF, "also without the anchor");
 

@@ -1,4 +1,4 @@
-// Shared offline test harness for the Part 2b brand-proof suites: live schema + 0061 in memory with D1-like
+// Shared offline test harness for the brand-proof suites: live schema + additive migrations in memory with D1-like
 // limits, a private R2 double, local RS256 worker identity and the workspace pyHanko interpreter.
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, createSign } from "node:crypto";
@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-import { sha256Bytes } from "./brand-proof-fixtures";
-import { INTEGRATED_SCHEMA, createSchemaDb } from "./db-fixtures";
+import { certificateBrands, sha256Bytes } from "./brand-proof-fixtures";
+import { createSchemaDb } from "./db-fixtures";
 
 const req = createRequire(__filename);
 const { DatabaseSync } = req("node:sqlite") as { DatabaseSync: any };
@@ -16,7 +16,10 @@ const { DatabaseSync } = req("node:sqlite") as { DatabaseSync: any };
 export const ROOT_DIR = path.resolve(__dirname, "..", "..");
 export const PY_BIN = path.join(ROOT_DIR, ".venv-proof", "Scripts", "python.exe");
 export const PY_VERIFIER = path.resolve(__dirname, "..", ".github", "scripts", "brand_proof_verifier.py");
-export const LIVE_SCHEMA = process.env.FRANCHISEE_LIVE_SCHEMA || INTEGRATED_SCHEMA;
+// A complete, successful maintenance answer as Python source, for the scripted servers of the worker tests.
+export const PY_TICK_OK = "dict(success=True, expired_grants=0, timed_out_revisions=0, deleted_files=0, failed_deletes=0, "
+  + "purged_summaries=0, reconciled_settlements=0, accounting_failed=False, has_more=False, reconcile_error=None, "
+  + "run_cutoff='2026-12-31 00:19:00')";
 
 export function runPyVerifier(payload: Record<string, unknown>): any {
   const dir = mkdtempSync(path.join(tmpdir(), "bp-test-py-"));
@@ -39,38 +42,76 @@ export function runPyVerifier(payload: Record<string, unknown>): any {
   }
 }
 
-// Fast single-process batch runner executing the exact same _handle_isolated_request
-// handler in .venv-proof pyHanko 0.38.2 so 25+ document checks avoid 25x Windows cold imports.
-export function runPyVerifierBatch(cases: Record<string, unknown>[]): any[] {
+const PY_OFFLINE = path.resolve(__dirname, "brand-proof-offline-test.py");
+const PY_FIXTURES = path.resolve(__dirname, "brand-proof-vida-fixtures.py");
+const PY_ENV = { ...process.env, PYTHONWARNINGS: "ignore", PYTHONDONTWRITEBYTECODE: "1" };
+
+// The synthetic trust of each letter signed here, keyed by the signed bytes. Trust reaches the verifier only
+// through the offline test entry point, never through the worker or the server.
+const letterTrust = new Map<string, Record<string, unknown>>();
+
+function runPython(script: string, payload: unknown, args: (inPath: string, outPath: string) => string[]): any {
   const dir = mkdtempSync(path.join(tmpdir(), "bp-test-pyb-"));
   const reqPath = path.join(dir, "reqs.json");
   const outPath = path.join(dir, "outs.json");
-  const driver = [
-    "import importlib.util, json, sys",
-    `spec = importlib.util.spec_from_file_location('bpv', r'${PY_VERIFIER}')`,
-    "m = importlib.util.module_from_spec(spec); sys.modules['bpv'] = m; spec.loader.exec_module(m)",
-    `reqs = json.load(open(r'${reqPath}', 'r', encoding='utf-8'))`,
-    "outs = []",
-    "for req in reqs:",
-    "    try:",
-    "        outs.append(m._handle_isolated_request(req))",
-    "    except m.ProofError as err:",
-    "        outs.append({'ok': False, 'error_kind': 'document' if err.code not in m.INFRA_ERROR_CODES else 'infrastructure', 'reason_code': err.code})",
-    "    except Exception:",
-    "        outs.append({'ok': False, 'error_kind': 'infrastructure', 'reason_code': 'verifier_error'})",
-    `json.dump(outs, open(r'${outPath}', 'w', encoding='utf-8'))`,
-  ].join("\n");
   try {
-    writeFileSync(reqPath, JSON.stringify(cases), "utf8");
-    execFileSync(PY_BIN, ["-c", driver], { timeout: 90000, windowsHide: true, stdio: "ignore" });
+    writeFileSync(reqPath, JSON.stringify(payload), "utf8");
+    execFileSync(PY_BIN, [script, ...args(reqPath, outPath)], { timeout: 90000, windowsHide: true, stdio: "ignore", env: PY_ENV });
     return JSON.parse(readFileSync(outPath, "utf8"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
+// The whole v1 version set, stated in full. The verifier assumes none of it.
+export const V1_VERSIONS = {
+  policy_version: "bp-vida-personal-name-v1", verifier_version: "pyhanko-0.38.2-v2", template_version: "bp-letter-2.0",
+  wording_version: "bp-id-name-v2", field_map_version: "djki-jasper-2p-v2", receipt_version: "bp-receipt-v2",
+};
+
+// An offline request that names no policy is a v1 one. One that carries the member, even empty, is sent as it is.
+const withPolicy = (c: Record<string, unknown>): Record<string, unknown> =>
+  ["verify_certificate", "read_certificate", "verify_letter"].includes(String(c.op)) && !("policy" in c)
+    ? { ...c, policy: V1_VERSIONS } : c;
+
+// The two readers' answers for a made-up certificate: what its picture shows. A case that states its own keeps them.
+function withReadings(c: Record<string, unknown>): Record<string, unknown> {
+  if (c.op !== "verify_certificate" || "readings" in c || !c.listing) return c;
+  const brand = certificateBrands.get(Buffer.from(sha256Bytes(Buffer.from(String(c.certificate_b64), "base64"))).toString("hex"));
+  return brand === undefined ? c : { ...c, readings: [brand, brand] };
+}
+
+// Single-process batch runner over the verifier's own _handle_isolated_request, so many document checks do not
+// each pay a cold Windows import.
+export function runPyVerifierBatch(cases: Record<string, unknown>[]): any[] {
+  const requests = cases.map(withPolicy).map((c) => {
+    if (c.test_trust !== undefined) return c;
+    if (c.op === "verify_certificate" || c.op === "read_certificate") {
+      return { ...withReadings(c), test_trust: { holder_category_label: "Kategori Pemilik", test_decoder: true } };
+    }
+    if (c.op !== "verify_letter") return c;
+    const signed = Buffer.from(String(c.signed_letter_b64), "base64");
+    const trust = letterTrust.get(Buffer.from(sha256Bytes(signed)).toString("hex"));
+    return trust ? { ...c, test_trust: trust } : c;
+  });
+  return runPython(PY_OFFLINE, requests, (inPath, outPath) => ["--req", inPath, "--out", outPath]);
+}
+
+/** A letter signed the way a personal VIDA account signs one, with a synthetic certificate in `name`. */
+export function signVidaLetter(base: Uint8Array, name = "Budi Sintetis", options: Record<string, unknown> = {}): Uint8Array {
+  const res = runPython(
+    PY_FIXTURES,
+    // Signed at the test's own time, which a frozen clock may have moved.
+    { base_b64: Buffer.from(base).toString("base64"), now_iso: new Date().toISOString().replace(/\.\d{3}Z$/, "+00:00"), options: { common_name: name, ...options } },
+    (inPath, outPath) => ["--sign", inPath, outPath],
+  );
+  const signed = new Uint8Array(Buffer.from(res.signed_b64, "base64"));
+  letterTrust.set(Buffer.from(sha256Bytes(signed)).toString("hex"), res.test_trust);
+  return signed;
+}
+
 export function createD1LikeDb() {
-  const sqlite = createSchemaDb(LIVE_SCHEMA);
+  const sqlite = createSchemaDb();
 
   const counters = { singleCalls: 0, batches: 0 };
   // One invocation may make 1,000 D1 requests, a whole batch counting once. `resetCounters` starts a new one.
@@ -187,6 +228,10 @@ export function createFakeR2Bucket() {
       store.set(key, { bytes, version });
       return { key, version, etag: version };
     },
+    async head(key: string) {
+      const entry = store.get(key);
+      return entry ? { key, version: entry.version, etag: entry.version } : null;
+    },
     async get(key: string) {
       counters.gets += 1;
       const entry = store.get(key);
@@ -244,7 +289,7 @@ export function buildOidcEnv() {
 export function b64(bytes: Uint8Array): string { return Buffer.from(bytes).toString("base64"); }
 export function hexSha(bytes: Uint8Array): string { return Buffer.from(sha256Bytes(bytes)).toString("hex"); }
 
-export async function seedFixtures(db: ReturnType<typeof createD1LikeDb>, djkiPinHex: string, providerCaDer: Uint8Array) {
+export async function seedFixtures(db: ReturnType<typeof createD1LikeDb>, djkiPinHex: string) {
   const s = db.raw;
   s.prepare(`INSERT OR IGNORE INTO network_sites (id, domain, name, site_type) VALUES ('site_franchisee_id', 'franchisee.id', 'Franchisee.id', 'franchisee')`).run();
   s.prepare(`INSERT OR IGNORE INTO network_sites (id, domain, name, site_type) VALUES ('site_sibling', 'sibling.id', 'Sibling', 'directory')`).run();
@@ -280,30 +325,12 @@ export async function seedFixtures(db: ReturnType<typeof createD1LikeDb>, djkiPi
   s.prepare(`INSERT INTO franchise_site_publications (id, franchise_id, site_id, slug, publication_status) VALUES ('pub_hold', 'fr_hold', 'site_franchisee_id', 'merek-ditahan', 'published')`).run();
   s.prepare(`INSERT INTO legacy_declaration_holds (franchise_id, review_id, site_id) VALUES ('fr_hold', 'rev_hold_1', 'site_franchisee_id')`).run();
 
-  // Production-shaped attested holder link (F06 — no env callback required!)
-  s.prepare(`INSERT INTO brand_proof_holder_attestations (
-    id, site_id, jurisdiction, registration_canonical, holder_display_name,
-    attested_holder_id, attestation_source, attestation_version, valid_from, valid_until
-  ) VALUES (
-    'att_budi_1', 'site_franchisee_id', 'ID', 'IDM000123456', 'Budi Sintetis',
-    'HOLDER-ID-BUDI-001', 'synthetic_registry_adapter', 'v1', '2020-01-01', '2035-12-31'
-  )`).run();
-  s.prepare(`INSERT INTO brand_proof_holder_attestations (
-    id, site_id, jurisdiction, registration_canonical, holder_display_name,
-    attested_holder_id, attestation_source, attestation_version, valid_from, valid_until
-  ) VALUES (
-    'att_asli_1', 'site_franchisee_id', 'ID', 'IDM000999888', 'Pemegang Asli',
-    'HOLDER-ID-ASLI-001', 'synthetic_registry_adapter', 'v1', '2020-01-01', '2035-12-31'
-  )`).run();
-
-  // Qualified pyHanko policy (is_test_policy = 1 so production requires BRAND_PROOF_ALLOW_TEST_PINS=1)
-  s.prepare(`INSERT INTO brand_proof_policies (
-    policy_version, enabled, template_version, wording_version, field_map_version,
-    verifier_route, verifier_version, signer_pins_json, provider_policy_json, is_test_policy
-  ) VALUES (
-    'pol-test-v1', 1, 'bp-letter-1.0', 'bp-id-2026-12-27-v1', 'djki-jasper-2p-v1',
-    'actions_pyhanko', 'pyhanko-0.38.2-v1', ?, ?, 1
-  )`).run(JSON.stringify([djkiPinHex]), JSON.stringify({ trust_anchors_b64: [b64(providerCaDer)] }));
-  s.prepare(`UPDATE brand_proof_control SET active_policy_version = 'pol-test-v1', activation_version = 1, auto_enabled = 1, hides_enabled = 1 WHERE control_key = 'site_franchisee_id'`).run();
+  // The seeded v1 policy made a test policy (it then counts only with BRAND_PROOF_ALLOW_TEST_PINS=1) with the
+  // synthetic signer pinned. No other policy name is ever qualified.
+  s.prepare(`UPDATE brand_proof_policies SET enabled = 1, is_test_policy = 1, signer_pins_json = ? WHERE policy_version = ?`)
+    .run(JSON.stringify([djkiPinHex]), V1_VERSIONS.policy_version);
+  s.prepare(`UPDATE brand_proof_control SET active_policy_version = 'bp-vida-personal-name-v1', activation_version = 1, auto_enabled = 1, hides_enabled = 1 WHERE control_key = 'site_franchisee_id'`).run();
   s.prepare(`UPDATE brand_proof_control SET capacity_confirmed_until = '2099-01-01 00:00:00' WHERE control_key = 'site_franchisee_id'`).run();
+  // The worker has reported itself ready, so intake is open. A case about readiness sets its own value.
+  s.prepare(`UPDATE brand_proof_control SET last_ready_at = '2099-01-01 00:00:00' WHERE control_key = 'site_franchisee_id'`).run();
 }

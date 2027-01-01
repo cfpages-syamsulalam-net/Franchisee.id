@@ -27,6 +27,8 @@ export function liveSchemaCandidates(): string[] {
   return [
     process.env.FRANCHISEE_LIVE_SCHEMA,
     INTEGRATED_SCHEMA,
+    // The snapshot supplied with the name-match job; it predates none of the additive files below.
+    path.resolve(root, "..", "jobs", "part5-letter", "real", "live-schema.sql"),
     path.resolve(root, "fixtures", "live-schema.sql"),
   ].filter((candidate): candidate is string => typeof candidate === "string" && candidate.length > 0);
 }
@@ -51,9 +53,14 @@ export const REQUIRED_MIGRATIONS = [
   "0060_legacy_settlement_short_patterns.sql",
   "0061_brand_proofs.sql",
   "0062_receipt_asset_order_link.sql",
+  "0063_site_page_history.sql",
+  "0064_brand_proof_name_match.sql",
+  "0065_brand_proof_settlement.sql",
 ];
 
 function defaultLiveSchema(): string {
+  // A path given explicitly is the one meant: a missing file fails instead of another snapshot taking its place.
+  if (process.env.FRANCHISEE_LIVE_SCHEMA) return process.env.FRANCHISEE_LIVE_SCHEMA;
   return liveSchemaCandidates().find((candidate) => fs.existsSync(candidate)) || INTEGRATED_SCHEMA;
 }
 
@@ -86,9 +93,15 @@ export function createSchemaDb(liveSchema: string = defaultLiveSchema()) {
   return applySchema(new DatabaseSync(":memory:"), liveSchema);
 }
 
+// For fixtures that hold grants made before migration 0064: it blocks only new incomplete grants, so rows granted
+// earlier stay, and erasure and withdrawal must keep working on them.
+export function allowEarlierGrantRows(db: InstanceType<typeof DatabaseSync>) {
+  db.exec("DROP TRIGGER trg_bp_name_match_grant_insert; DROP TRIGGER trg_bp_name_match_grant_update;");
+}
+
 export function createRealSchemaDb() {
-  const liveSchema = liveSchemaCandidates().find((candidate) => fs.existsSync(candidate));
-  if (!liveSchema) throw new Error("the supplied live schema fixture (live-schema.sql) is required for this test");
+  const liveSchema = defaultLiveSchema();
+  if (!fs.existsSync(liveSchema)) throw new Error(`the supplied live schema fixture (live-schema.sql) is required for this test: ${liveSchema}`);
   const db = createSchemaDb(liveSchema);
   const insertSite = db.prepare("INSERT OR IGNORE INTO network_sites (id, domain, name, site_type) VALUES (?, ?, ?, ?)");
   for (const site of [

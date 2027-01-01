@@ -1476,3 +1476,15 @@ Stateful flows that move rows, jobs, sessions, queues, or integrations between s
 - `functions/_clerk-auth.js`: `upsertD1User()` preserves existing status, `assertActiveD1User()` blocks non-active users in protected auth and sync flows.
 - `functions/_ocr-job-claiming.js`: `claimPendingJobs()` filters D1 batch results by changed rows; `renewOcrJobClaim()` refreshes the timestamp fence; stale release parses ISO and SQLite timestamps. `functions/_ocr-job-runner.js` renews the claim before result batches and conditions terminal updates on that claim. `buildOcrTextKey()` in `_ocr-text-store.js` accepts a revision passed by `_proposal-knowledge.js` for OCR knowledge objects.
 - `functions/_premium-lifecycle.js`: `expirePremiumAfterGrace()` checks for an active replacement inside downgrade and network-publication SQL statements.
+
+## Trademark holder name match (2026-12-30, switched off)
+
+Contract and activation: `CODEBASE.md`, "Part 5 trademark holder name match".
+
+- `.github/scripts/brand_proof_policy.py`: `ProofError`, version constants, `DOCUMENT_REASON_CODES`, `TrustBundle`, `load_production_trust()`, `APPROVED_STAMP_FONT_SHA256`, `QUALIFIED_HOLDER_CATEGORY_LABEL`.
+- `.github/scripts/brand_proof_pdf.py`, `brand_proof_cms.py`, `brand_proof_revocation.py`: bounded PDF reader and letter profile, detached signature and timestamp, DSS revocation.
+- `.github/scripts/brand_proof_verifier.py`: certificate and letter checks, worker loop, `refusal_result()`.
+- `functions/_brand-proof-core.js`: `EVIDENCE_MODE`, `LETTER_PROFILE`, `REASON_USER_MESSAGES`, `canonicalRegistration()`, `commitCertificateStageResult()`, `commitBadgeGrant()`.
+- `src/lib/listing-projection-sql.mjs`: `effectiveBrandProofSelectColsSql()`, `effectiveBrandProofJoinSql()`, `NAME_MATCH_URL`.
+- `src/lib/listing-disclosure.js`: `extractNameMatch()`, `NAME_MATCH_LABEL`.
+- `migrations/0064_brand_proof_name_match.sql`: six `brand_proofs` columns, one index, two grant triggers, one disabled policy row.

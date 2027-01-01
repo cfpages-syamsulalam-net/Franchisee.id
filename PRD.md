@@ -34,17 +34,21 @@ browse.
 | Status | # | Rule |
 |---|---|---|
 | ✅ | 1 | **Publish without waiting for proof.** A complete listing publishes by itself, with no admin approval step, once the franchisor has ticked the declarations. |
-| ✅ | 2 | **Say what was and was not checked.** Each listing shows one line per item: checked, stated by the franchisor, or not verified. No blanket "verified" label; the strongest is "partly verified". Brand ownership without proof reads "not verified". Whether the mark is still active and the investment and profit figures are always not verified. Older and unclaimed listings show "not yet verified". |
-| 🟡 | 3 | **What earns the brand-ownership check.** The signed government trademark certificate and the trademark owner's certified electronic signature authorizing this account. A matching name alone never earns it. The site checks this by itself; what it cannot check stays "not verified". |
-| 🟡 | 4 | **What visitors see.** The certificate's brand, registration number, class, owner name and expiry date, with a tested link to the official DJKI register. Never the certificate file or the owner's address. A number the franchisor only typed in is not shown as theirs. |
+| ✅ | 2 | **Say what was and was not checked.** Each listing shows one line per item: stated by the franchisor, or not verified. No "verified" or "partly verified" label. Brand ownership, whether the mark is still active, and the investment and profit figures are never verified. Older and unclaimed listings show "not yet verified". |
+| 🟡 | 3 | **What earns the name-match line.** The signed government trademark certificate and a letter signed with the holder's own certified e-signature. The signer's certified name must equal the one holder on the certificate, with no company or organisation word in it, and the certificate's brand must equal the listing's brand name. It compares names only and never means ownership; companies stay unverified. The site checks this by itself. Switched off. Not built yet: reading the brand name from the certificate's picture (decided 2026-12-30), with the page saying it was read automatically. Real certificates show the name only there, so none can pass today. |
+| 🟡 | 4 | **What visitors see.** The name-match line with a link to its explanation and, on the listing page, the match date, trademark number and class. Never the owner's name or address, or the certificate file. A number the franchisor only typed in is not shown as theirs. |
 | ✅ | 5 | **Franchisor declarations.** "I own the brand or hold the owner's written authority" and "what I sent is true and I answer for it", saved with date, account and wording version. |
 | ✅ | 6 | **Franchise registration (STPW).** An optional field. With a number, it is shown as stated by the franchisor. Without one, the listing is presented as "kemitraan / peluang usaha", not "waralaba". |
-| 🟡 | 7 | **Report and take down.** Every listing has a report link. A trademark owner who proves ownership hides a listing that uses their mark, without waiting for an admin. |
+| ✅ | 7 | **Report and take down.** Every listing has a report link. The team checks reports and can hide a listing. A name match or uploaded proof does not hide one. |
 | ✅ | 8 | **Buyer tip.** Every listing tells visitors to ask for the STPW and the prospectus at least 14 days before signing. |
 | ✅ | 9 | **Every label and requirement links to its justification** on `/peraturan-waralaba/`, which is brought up to date first. |
 | 🟡 | 10 | **Notices link to their fix.** A notice about something missing names it, links to where it is fixed, and stays until resolved. A notice without a working link does not ship. |
 
-A mark cancelled or transferred after its certificate was issued can keep its check until someone reports it.
+A mark cancelled or transferred after its certificate was issued can keep its name-match line until someone reports it.
+
+**Name match (part 5, built 2026-12-30, switched off).** In place of an ownership check, a listing can earn one narrow
+line: the signer's certified name matches the individual holder on the trademark certificate. Ownership keeps reading
+"not verified", the label "partly verified" is gone, visitors see no holder name, and there is no takedown by proof.
 
 ### Tools for proof checking and e-signature (updated 2026-12-27)
 
@@ -59,8 +63,8 @@ authenticates, stores privately, queues, serves the private base letter, commits
 
 | Status | Job | Tool | Licence |
 |---|---|---|---|
-| 🟡 | Check DJKI certificate & signed letter, generate 1-page Indonesian base authorization letter (scheduled, isolated runner) | [pyHanko](https://github.com/MatthiasValvekens/pyHanko) 0.38.2 | MIT |
-| ❌ | Automatic approval & takedown switches | Off by default. Not ready: the signed-letter check expects certificate details that commercial signing providers do not issue, so a real signed letter cannot pass yet. It needs a change after studying a real signed sample, then **O1–O4** | — |
+| 🟡 | Check the DJKI certificate and the VIDA-signed letter, produce the one-page letter (scheduled, isolated runner). Passes synthetic documents only | [pyHanko](https://github.com/MatthiasValvekens/pyHanko) 0.38.2 | MIT |
+| ❌ | Name match switch | Off. Needs a private run with a real certificate and a real VIDA letter, and a CPU measurement (CODEBASE.md, part 5). There is no takedown switch any more | — |
 
 Full signing platforms (DocuSeal, Documenso, LibreSign, OpenSign) were not chosen: they need their own server and do not
 confirm the signer's identity.
@@ -70,7 +74,7 @@ confirm the signer's identity.
 A full backend review found faults that are being repaired in six parts, released one at a time:
 1. ✅ Publishing and the new-brand review queue
 2. ✅ Automatic publishing with honest labels, declarations, report link and rules page (released)
-3. 🟡 Brand proof upload and automatic check (built, switched off until a real signed letter is tested)
+3. 🟡 Brand proof upload and automatic check (rebuilt as a holder name match; switched off until a real certificate and a real signed letter are tested)
 4. ❌ Private data handling
 5. ❌ Sign-in and roles
 6. ❌ Premium, payments, email, uploads and sync jobs

@@ -7,9 +7,9 @@ import path from "node:path";
 import vm from "node:vm";
 
 import { certificateResult, makeWorld, openProfile, startProof, toCertificateLease } from "./check-brand-proof-round6";
-import { badgeCase, takedownCase } from "./check-brand-proof-round8";
+import { badgeCase } from "./check-brand-proof-round8";
 
-type Case = typeof badgeCase | typeof takedownCase;
+type Case = typeof badgeCase;
 type Page = Awaited<ReturnType<typeof openProfile>>;
 type SignIn = { session: string; user: string } | null;
 
@@ -64,7 +64,7 @@ export const changes = (c: Case): Array<[string, SignIn]> => [
 
 // A refresh whose profile (or complaint target) answer arrives after the sign-in has ended or changed.
 async function lateRefresh() {
-  for (const c of [badgeCase, takedownCase]) {
+  for (const c of [badgeCase]) {
     // Control: with the sign-in unchanged the held answer brings the ready preview and its controls.
     {
       const s = await openBeforeReady(c);
@@ -79,7 +79,7 @@ async function lateRefresh() {
       assert.ok(s.page.history().includes(`data-proof-download="${s.proofId}"`), `${c.purpose} control: download`);
       assert.equal(s.page.reloads, 0);
     }
-    const stages = c.purpose === "takedown" ? ["profile", "complaint target"] : ["profile"];
+    const stages = ["profile"];
     for (const stage of stages) {
       for (const [name, next] of changes(c)) {
         for (const silent of [false, true]) {
@@ -148,7 +148,7 @@ async function noReadAfterSignOut() {
 
 // The same account refreshes twice and the older answer arrives last: the newer page stays.
 async function overtaken() {
-  for (const [c, stage] of [[badgeCase, "profile"], [takedownCase, "complaint target"]] as const) {
+  for (const [c, stage] of [[badgeCase, "profile"]] as const) {
     const label = `F11 ${c.purpose}, older ${stage} answer`;
     const s = await openBeforeReady(c);
     const read = holdFirst(stage === "profile" ? profileRead : targetRead);
@@ -168,7 +168,7 @@ async function overtaken() {
 
 // A page already showing the preview: a tab click after an unannounced sign-out, and a letter download in flight.
 async function alreadyShown() {
-  for (const c of [badgeCase, takedownCase]) {
+  for (const c of [badgeCase]) {
     const open = async () => {
       const s = await openBeforeReady(c);
       await s.page.click("data-proof-cancel", s.secondId);
@@ -202,23 +202,6 @@ async function alreadyShown() {
   }
 }
 
-// The new profile and complaint target reach the page together: until both are read, a re-render shows the old page.
-async function together() {
-  const c = takedownCase;
-  const s = await openBeforeReady(c);
-  const read = holdFirst(targetRead);
-  s.page.gate.hold = read.gate;
-  const clicking = s.page.click("data-proof-cancel", s.secondId);
-  await settle();
-  assert.ok(read.taken, "F11: the complaint target read is pending");
-  await s.page.tab("listing");
-  assert.ok(!s.page.history().includes("data-proof-preview"), "F11: half of the new profile reached the page");
-  assert.ok(s.page.history().includes(`data-proof-cancel="${s.secondId}"`), "F11: the previous page is still whole");
-  read.release();
-  await clicking;
-  assert.ok(s.page.history().includes(`data-proof-preview="${s.proofId}"`), "F11: then the new profile is shown");
-}
-
 // A first load that cannot be tied to a signed-in session and user says so, and reads nothing into the page.
 async function incompleteSignIn() {
   const w = await makeWorld();
@@ -241,7 +224,7 @@ async function lateSave() {
   assert.equal(written.length, 1, "F11: a save after sign-out reached the shared anonymous entry");
 }
 
-const CASES = { lateRefresh, noReadAfterSignOut, overtaken, alreadyShown, together, incompleteSignIn, lateSave };
+const CASES = { lateRefresh, noReadAfterSignOut, overtaken, alreadyShown, incompleteSignIn, lateSave };
 
 export async function runRound9(only: string[] = []) {
   const failed: string[] = [];

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 import { counter, erasureInputs } from "./_review-fixture";
-import { budiCert, certificateResult, makeWorld, signLetter, startProof, takedownOpts, toCertificateLease, type World } from "./check-brand-proof-round6";
+import { budiCert, certificateResult, makeWorld, signLetter, startProof, toCertificateLease, type World } from "./check-brand-proof-round6";
 
 const req = createRequire(__filename);
 const { eraseAccount } = req("../functions/_account-erasure.js");
@@ -100,32 +100,12 @@ async function pausedSignedLetter() {
   check("signed letter records, charges and puts nothing", same(work(w), held), `${JSON.stringify(held)} -> ${JSON.stringify(work(w))}`);
 }
 
-const TARGET = "user_owner2";
-const suspendTarget = (w: World) => void w.run(`UPDATE users SET status = 'suspended' WHERE id = '${TARGET}'`);
-const disown = (w: World) => void w.run("UPDATE franchises SET owner_user_id = NULL WHERE slug = 'merek-impostor'");
-
-async function refusedStart(name: string, prepare: (w: World) => void, change: ((w: World) => void) | null) {
+// The objection (takedown) flow is gone: its start records nothing and keeps no charge.
+async function refusedTakedown() {
   const w = await makeWorld();
-  prepare(w);
-  const hook = change ? before(w, /INSERT INTO brand_proofs \(/, () => change(w)) : null;
-  const res = await startProof(w, takedownOpts());
-  check(`takedown start ${name} is refused`, (!hook || hook.fired) && res.status === 409, `${res.status} ${JSON.stringify(res.json)}`);
-  check(`takedown start ${name} records nothing and keeps no charge`, count(w, "SELECT COUNT(*) n FROM brand_proofs") === 0 && starts(w) === 0, `starts=${starts(w)}`);
-}
-
-async function targetStarts() {
-  await refusedStart("against a suspended owner", suspendTarget, null);
-  await refusedStart("whose owner is suspended after the listing read", () => {}, suspendTarget);
-  await refusedStart("whose ownerless listing gains an owner", disown,
-    (w) => void w.run("UPDATE franchises SET owner_user_id = 'user_owner' WHERE slug = 'merek-impostor'"));
-  for (const [name, prepare] of [["an active owner", () => {}], ["an ownerless listing", disown]] as const) {
-    const w = await makeWorld();
-    prepare(w);
-    const res = await startProof(w, takedownOpts());
-    check(`takedown start against ${name} succeeds`, res.status === 201 && starts(w) > 0, `${res.status} ${JSON.stringify(res.json)}`);
-    const up = res.status === 201 ? await w.upload("user_complainant", "upload_certificate", res.json.proof.id, takedownOpts().cert) : null;
-    check(`its certificate upload against ${name} succeeds`, up?.status === 202, `${up?.status} ${JSON.stringify(up?.json)}`);
-  }
+  const res = await startProof(w, { user: "user_complainant", slug: "merek-impostor", purpose: "takedown", reg: "IDM000999888" });
+  check("takedown start is refused", res.status === 403 && res.json.error === "TAKEDOWN_DISABLED", `${res.status} ${JSON.stringify(res.json)}`);
+  check("takedown start records nothing and keeps no charge", count(w, "SELECT COUNT(*) n FROM brand_proofs") === 0 && starts(w) === 0, `starts=${starts(w)}`);
 }
 
 // The request begins in time and the clock passes the stored limit while its write waits.
@@ -135,14 +115,19 @@ const lapse = (w: World, column: "lease_expires_at" | "upload_deadline_at") => a
   await new Promise((resolve) => setTimeout(resolve, 3100));
   assert.equal(w.one(`SELECT ${column} < datetime('now') AS past FROM brand_proofs`).past, 1);
 };
+// A user's upload with seconds left is refused before anything, because no run could finish it (return_window_closed).
+// It gets hours instead, and the stored deadline moves into the past while its write waits.
+const inHours = { soon: (w: World) => void w.run("UPDATE brand_proofs SET upload_deadline_at = datetime('now', '+3 hours')"),
+  lapse: (w: World) => async () => void w.run("UPDATE brand_proofs SET upload_deadline_at = datetime('now', '-1 second')") };
 const BASE_DIGEST = "b".repeat(64);
 const baseLetters = (w: World) => w.rows("SELECT state FROM brand_proof_files WHERE role = 'base_letter' ORDER BY state").map((row: any) => row.state).join(",");
 
-async function expired(name: string, w: World, column: "lease_expires_at" | "upload_deadline_at", send: () => Promise<any>) {
-  soon(w, column);
+async function expired(name: string, w: World, column: "lease_expires_at" | "upload_deadline_at", send: () => Promise<any>, user?: typeof inHours) {
+  if (user) user.soon(w);
+  else soon(w, column);
   let held: unknown = null;
   const hook = before(w, /INSERT INTO brand_proof_files/, async () => {
-    await lapse(w, column)();
+    await (user ? user.lapse(w) : lapse(w, column))();
     held = work(w);
   });
   const res = await send();
@@ -154,7 +139,7 @@ async function expiredAtWrite() {
   const certificate = await makeWorld();
   const proofId = (await startProof(certificate)).json.proof.id as string;
   await expired("certificate upload past its deadline at the write", certificate, "upload_deadline_at",
-    () => certificate.upload("user_owner", "upload_certificate", proofId, budiCert()));
+    () => certificate.upload("user_owner", "upload_certificate", proofId, budiCert()), inHours);
 
   for (const column of ["lease_expires_at", "upload_deadline_at"] as const) {
     const w = await makeWorld();
@@ -168,7 +153,7 @@ async function expiredAtWrite() {
   assert.equal((await letter.worker(result.body)).status, 200);
   const signed = signLetter(result.base, "budi");
   await expired("signed letter past its deadline at the write", letter, "upload_deadline_at",
-    () => letter.upload("user_owner", "upload_signed_letter", letterId, signed));
+    () => letter.upload("user_owner", "upload_signed_letter", letterId, signed), inHours);
 }
 
 // A new base letter replaces an unattached one only in the batch that admits the replacement.
@@ -293,7 +278,6 @@ async function plans() {
     const statement = prepare(sql);
     return { ...statement, bind: (...args: unknown[]) => { keep(sql, args); return statement.bind(...args); } };
   };
-  assert.equal((await startProof(w, takedownOpts())).status, 201);
   const { proofId, lease } = await toCertificateLease(w);
   assert.equal((await w.workerUploadBase(proofId, lease.lease_token, budiCert(), BASE_DIGEST)).status, 201);
   assert.equal((await w.workerUploadBase(proofId, lease.lease_token, asDifferent(budiCert()), BASE_DIGEST)).status, 201);
@@ -317,7 +301,7 @@ async function plans() {
 }
 
 async function main() {
-  for (const test of [pausedStart, pausedCertificate, pausedBaseLetter, pausedSignedLetter, targetStarts, expiredAtWrite, supersede, replacementScope, plans]) {
+  for (const test of [pausedStart, pausedCertificate, pausedBaseLetter, pausedSignedLetter, refusedTakedown, expiredAtWrite, supersede, replacementScope, plans]) {
     try {
       await test();
     } catch (error: any) {

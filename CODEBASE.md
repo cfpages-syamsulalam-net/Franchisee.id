@@ -1,5 +1,12 @@
 > **Current review (2026-09-28):** [Initial audit](docs/testing/RECENT_CODE_AUDIT_2026-09-28.md) and [latest-diff re-audit](docs/testing/RECENT_CODE_REAUDIT_2026-09-28.md) record the current identity, erasure, cleanup and publication risks. Re-audit F6 (cleanup count missing from the deletion response) is closed: the response reports `media`/`cleanupPending` and `pages`/`pagesPending`.
 
+## 2027-01-02 brand picture reading
+
+- `brand_proof_policy.decode_jpeg` (Pillow, pinned in `brand-proof-verifier.yaml`) is the qualified decoder; test: `.github/scripts/test_brand_proof_decoder.py`.
+- `brand_proof_reader.MODEL_SETTINGS` switches the Cloudflare model's thinking off; with it on, the reply never reaches the text.
+- Private bucket `franchise-brand-proof-private` is bound as `BRAND_PROOF_PRIVATE_BUCKET` in `wrangler.toml`; migrations `0064` and `0065` are applied.
+- Still needed to switch on: the job's two reader keys and account variable, a real signed letter passing end to end, the policy row, and the switches listed in the brand proof section below.
+
 ## 2027-01-01 request limits
 
 - `functions/_request-limits.js`: `REQUEST_LIMITS` (per address: burst per visitor in memory; daily per visitor and in total in D1 table `request_limits`), `limitRequest(request, env, name)` returns a 429 response or null, `accountCapReached` is applied by the shared sign-in check in `functions/_clerk-auth.js`. Only requests carrying Cloudflare's visitor address are counted; a refused call writes nothing; a database error lets the call through.
@@ -949,16 +956,212 @@ scripts/check-profile-boundaries.ts exercises profile GET read model keys with a
 - Pause rollout by disabling the site publish state (`is_enabled=0`) and keeping `build:astro` host hook capture disabled/stopped; restore the last known good application commit and built `dist/`/generated snapshot through the normal release path. Do not delete declaration/report/settlement evidence, do not reopen settled legacy queued rows, and do not re-dispatch an uncertain hook. After rollback keep consent, public-hold and moderation filters enforced or keep affected writes paused until compatible code is restored.
 - Undo application changes by reverting the part 2a commits; additions are additive migrations 0050-0057 so existing data stays readable; do not drop evidence tables or triggers while evidence or holds exist.
 
+### Part 5 trademark holder name match (2026-12-30)
+
+This replaces the part 2b linkage. There is no ownership or licence result, no operator attestation, no objection
+(takedown) flow and no manual inspection. Where the older brand proof sections below or above disagree, this one holds;
+their upload, lease, quota, capacity, budget and cleanup rules still apply. **Switched off.**
+
+**What it does.** The applicant uploads the DJKI certificate, gets a one-page letter (`bp-letter-2.0` or `3.0`),
+signs it with a personal VIDA account and uploads it. The scheduled job accepts it only when the signature is a genuine
+VIDA personal signature over the unchanged letter and the certified name equals the single individual holder on the
+certificate (`certified_name_match`). The only public result is **Nama penanda tangan sesuai dengan nama pemegang merek**,
+linked to `/peraturan-waralaba/#data-merek`. It changes no tier, rank, ownership or licence status, structured data or
+publication.
+
+**Files.**
+- `.github/scripts/brand_proof_policy.py` (versions, limits, trust, refusal codes), `brand_proof_pdf.py` (bounded
+  reader and the four-revision letter profile), `brand_proof_cms.py` (detached signature and timestamp),
+  `brand_proof_revocation.py` (DSS OCSP/CRL), `brand_proof_verifier.py` (certificate, letter, worker), and
+  `brand_proof_trust/` (root and VIDA CA, pinned by SHA-256). Bundle `id-ds-g1-vida-v1`.
+- `functions/_brand-proof-core.js` and `functions/trademark-proof.js`: leases, result validation, grant, withdrawal,
+  expiry, erasure. `REASON_USER_MESSAGES` is the one list of refusal sentences; a code the verifier sends that is not
+  in it is refused, and `check-brand-proof-letter.ts` compares it with `DOCUMENT_REASON_CODES`.
+- `src/lib/listing-projection-sql.mjs` decides once whether a label shows (build and `/get-franchises` share it);
+  `src/lib/listing-disclosure.js` and `js/franchise-compare.js` draw it.
+- `js/profile-applicant.js`, `js/profile-page.js`: applicant screens. Old `?takedown=` links start nothing.
+
+**Versions.** Two complete sets under two exact policy names, both with route `actions_pyhanko`, evidence
+`personal_name_match_v1` and letter profile `vida-personal-v1`. `src/lib/brand-proof-versions.mjs` (route, projection,
+profile) and `brand_proof_policy.py` (verifier) hold the same two-entry registry. Any other name has no set: it is not
+qualified (no intake, no profile invitation, no label in either projection), derives no operation id or receipt, and
+a new result for it is `409 POLICY_CHANGED`; saved results are still replayed, and cleanup and cancellation go on. A
+worker message about new work must state the name and all five members, for the check and for its letter; otherwise
+`verifier_trust_config_invalid` before any document is fetched or reader called. A lease, result or label that mixes
+the sets is refused or hidden.
+
+| | `bp-vida-personal-name-v2` (0065) | `bp-vida-personal-name-v1` (0064) |
+|---|---|---|
+| verifier, template, wording | `pyhanko-0.38.2-v3`, `bp-letter-3.0`, `bp-id-name-v3` | `pyhanko-0.38.2-v2`, `bp-letter-2.0`, `bp-id-name-v2` |
+| field map, receipt | `djki-2023-2p-v1`, `bp-receipt-v3` | `djki-jasper-2p-v2`, `bp-receipt-v2` |
+| holder category on the certificate | not required; the name is a candidate (`unknown`) | must say a person |
+
+A grant of either set stores `holder_kind = 'individual'`, and only after the certified signer name equals the holder.
+
+**Data (migration `0064_brand_proof_name_match.sql`, additive).** `brand_proofs` gains `evidence_mode`, `holder_kind`,
+`name_match_registration`, `linkage_method`, `letter_profile`, `evidence_valid_until`, one partial index and two
+triggers that refuse a new grant without the complete evidence. `registration_canonical` stays NULL, so a name match
+never reserves a registration. The new policy row is disabled and not selected. Apply it **before** deploying this code:
+erasure, the dashboard search, the profile and the public API name the new columns.
+
+**A label shows only when all of these hold:** granted badge of this evidence mode, holder kind, linkage and letter
+profile; current listing owner is the requester; current material generation; the control row's active policy and
+activation version; policy enabled, not suspended, not a test policy; protection started and more than the static
+refresh window left; active account, franchisor role and identity; no account block. Anything missing hides it.
+
+**Retention.** Uploaded files and the letter: private storage, removed after the decision and within 24 hours. Revision
+summaries: 30 days after the revision closes. `name_match_registration` is kept only while the grant stands. Account
+erasure clears all the new columns. No signer or holder name appears in public JSON or pages.
+
+**Before it can be opened** (owner work, none of it in code):
+1. A private run with a real DJKI certificate and a real VIDA letter. It supplies `APPROVED_STAMP_FONT_SHA256` and
+   `QUALIFIED_HOLDER_CATEGORY_LABEL` in `brand_proof_policy.py`, both empty now: every letter stops as "verifier not
+   configured" and every v1 certificate holder is of unknown category (v2 asks for no category). It also confirms the
+   holder heading wording.
+2. Measure the largest upload and decision against the 10 ms Function limit.
+3. Then: `brand_proof_policies.enabled = 1` for the policy; in `brand_proof_control` set `active_policy_version`,
+   raise `activation_version`, `auto_enabled = 1` and `capacity_confirmed_until`; set the Actions variable
+   `BRAND_PROOF_ENABLED=1` and the Pages variable `BRAND_PROOF_AUTO_ENABLED=1`; keep `BRAND_PROOF_ALLOW_TEST_PINS`
+   unset; remove "Pemeriksaan ini belum dibuka." from the rules page and `src/lib/listing-rules.js`.
+
+**Tests (from `app/`, offline, needs `.venv-proof`).** `pnpm exec tsx scripts/check-brand-proof-letter.ts` (documents),
+`check-brand-proof-server.ts` (decisions), `check-brand-proof-public.ts` (label and screens). The documents are
+synthetic (`scripts/brand-proof-vida-fixtures.py`); no real letter has passed.
+
+**Undo.** Revert the code only; the columns stay empty and harmless. To stop a running check: `auto_enabled = 0` and
+unset the two variables.
+
 ### Part 2b brand ownership proof — redesigned pyHanko scheduled verifier (rounds 3–4, 2026-12-27)
 - **Architecture:** Single protected scheduled `pyHanko 0.38.2` verifier (`.github/scripts/brand_proof_verifier.py` + `.github/workflows/brand-proof-verifier.yaml`) with slim Cloudflare Pages Functions edge handlers (`functions/trademark-proof.js`, `functions/_brand-proof-core.js`). The 4 handwritten JS verifier/probe modules remain deleted. Default state stays **disabled** (`brand_proof_control.auto_enabled = 0`, `hides_enabled = 0`, `BRAND_PROOF_AUTO_ENABLED` unset) until **O1–O4** are completed.
 - **Binary streaming & worker runner (F01):** `functions/trademark-proof.js` caps worker JSON envelopes at **64 KiB** (`MAX_JSON_BYTES = 65536`), returns small lease metadata only from `fetch_lease_input`, streams each version-bound PDF separately when `file_role` is supplied (no base64 PDF buffering/conversion on Pages), and accepts raw `application/pdf` binary uploads for `upload_base_letter`. `brand_proof_verifier.py` verifies streamed SHA-256 digests locally, applies POSIX `resource.setrlimit` (`RLIMIT_AS` 512 MiB, `RLIMIT_FSIZE` 8 MiB, `RLIMIT_CPU` 30s, `RLIMIT_NOFILE` 64) plus live poll-loop output-size and monotonic-deadline enforcement with kill/wait cleanup (Windows runs without `resource`), emits aggregate counts only, and exits **`1`** whenever `counts["errors"] > 0` or maintenance/claim fails.
 - **Additive schema & query bounds (F02, F06, F10, F12):** `migrations/0061_brand_proofs.sql` removes the competing `idx_brand_proofs_due_state` index so lease, expiry, timeout, and purge queries use their matching partial indexes both fresh (before `ANALYZE`) and after `ANALYZE` with zero `TEMP B-TREE FOR ORDER BY`. Adds `signing_time_untrusted`, `stage1_operation_id`, `stage1_fingerprint`, `stage2_operation_id`, `stage2_fingerprint` on `brand_proofs`; adds `'put_in_flight'` and `cancel_requested_at` on `brand_proof_files` with partial unique index `uq_brand_proof_files_active_slot` (failed uploads release the slot for retry while staying tracked for cleanup); adds `brand_proof_holder_attestations` (independent holder link / corporate authority source) and `brand_proof_rebuild_receipts` (keyed operation-to-rebuild delivery receipts plus `trg_bp_rebuild_receipt_invalidated`).
 - **Intake, DJKI/letter checks & decision integrity (F03–F07, F09):** `loadListingForProof` / `isFullPublicListing` reuse the full shared `PUBLIC_LISTING_PREDICATE` (including `legacy_declaration_holds` and `listing_moderation_holds`). `handlePdfUpload` binds `actor.identity_id`, runs R2 `put` under a deadline with `'put_in_flight'` tracking, and re-checks live controls, visibility, ownership, role, identity, generation, cancellation, and fresh post-put time inside one committing batch. `brand_proof_verifier.py` enforces exact `/SubFilter /adbe.pkcs7.detached` on DJKI certs, binds signer cert DER to `emb_sig.sig_object`, rejects unrelated spare certs (`cms_spare_certificate`), records `signing_time_untrusted`, decodes FlateDecode streams **once** with a cumulative byte cap (skipping raw stream bodies before structural nesting/token checks), validates font mappings and upright transforms, removes the generic-subcategory override in `FORBIDDEN_SERVICE_CONFLICTS` (both `"Pelatihan sepak bola remaja"` and `"Jasa pelatihan sepak bola remaja"` fail), replaces the incremental-update blacklist with an allowlist comparing base/signed page contents, and runs `pyhanko-certvalidator` with `revocation_mode="hard-fail"` over embedded CRLs. `commitCertificateStageResult`, `commitBadgeGrant`, and `commitTakedownHide` require an active unexpired lease (no unleased `awaiting_signature`), verify all digests (`certificate_sha256`, `base_pdf_sha256`, `signed_letter_sha256`, `statement_digest`), persist `operation_id` + request fingerprint for exact idempotent replay (mismatches return `409`), reconcile uncertain batch failures before scheduling base deletion, and recheck mark expiry in `Asia/Jakarta` at hide time.
 - **Dashboard, takedown resolution, disclosure & retry UI (F08–F11):** `src/components/dashboard/DashboardReviewPanel.astro`, `js/dashboard-admin.js`, `js/dashboard-review.js`, and `functions/dashboard-data.js` mount and wire a paged/searchable admin panel (`list_brand_proofs` returning `total`, `withdraw_brand_proof` with reason selector and confirmation). `handleSuspendBrandProofPolicy` retires active grants (`state = 'withdrawn'`), cancels open revisions, marks files `delete_pending` (or `cancel_requested_at` on `put_in_flight`), records keyed receipts, and preserves explicit registration blocks. `functions/get-franchises.js` (and `_shared-schemas.js`) supports exact `slug` lookup and includes `brand_proof_checked_at` in disclosures. `src/lib/listing-projection-sql.mjs` requires `bpp.enabled = 1`, `bpp.suspended_at IS NULL`, `actions_pyhanko` / `pyhanko-0.38.2-v1`, `bpp.is_test_policy = 0` by default (opt-in `{ allowTestPolicy: true }` for offline test SQL), and non-null active `requester_identity_id`. `functions/_profile-read-model.js` uses the same effective-grant predicate for notices and attaches batched keyed `delivery_status`. `js/profile-applicant.js` and `js/profile-page.js` resolve exact public takedown targets from `data`, select open revisions by purpose/target, resume both `started` (bad upload retry without consuming a second start) and `awaiting_signature`, and use complaint-specific repair links.
-- **Retention, erasure & request budget (F12–F13):** Active `'put_in_flight'` writes remain charged and are never marked `'deleted'` until settlement (or past `PUT_STUCK_SECONDS = 300`); late acknowledgements after cancellation transition to `'delete_pending'` for the next drain. `purgeRetiredProofSummaries` deletes linked `brand_proof_challenges` and scrubs all digests and `signing_time_untrusted`. `expireDueBrandProofs`, `drainBrandProofFileCleanup`, and `purgeRetiredProofSummaries` are set-based and share `createCallBudget({ maxD1: 12, maxR2: 6, maxTotal: 18 })` so full-backlog `maintenance_tick` stays strictly under 20 total calls and reports `has_more`. `refundStartQuota` refunds a start reservation if inserting into `brand_proofs` fails on the unique open-revision slot.
+- **Retention, erasure & request budget (F12–F13):** Active `'put_in_flight'` writes remain charged and are never marked `'deleted'` until settlement (or past `PUT_STUCK_SECONDS = 300`); late acknowledgements after cancellation transition to `'delete_pending'` for the next drain. `purgeRetiredProofSummaries` deletes linked `brand_proof_challenges` and scrubs all digests and `signing_time_untrusted`. `expireDueBrandProofs`, `drainBrandProofFileCleanup`, and `purgeRetiredProofSummaries` are set-based and share `createCallBudget({ maxD1: 12, maxR2: 6, maxTotal: 18 })` so full-backlog `maintenance_tick` stays strictly under 20 total calls and reports `has_more`. (The start refund of that round was replaced by one batch on 2026-12-31.)
 - **Tests (F14):** Run `pnpm exec tsx scripts/check-brand-proof.ts` from `app/` (offline, zero network; `jobs/part2-proof/real/live-schema.sql` + `migrations/0061_brand_proofs.sql` ONLY, D1 50-byte LIKE/GLOB check, trigger-inclusive `meta.changes` via `total_changes()`, real isolated `.venv-proof\Scripts\python.exe` pyHanko 0.38.2 subprocesses, binary streaming, fresh + analyzed `EXPLAIN QUERY PLAN`, full backlog call counting, `vm` UI resume/purpose test, and guard-removal sensitivity). Note: live O1–O4 qualification (real provider-signed letter, live R2/D1/Pages/Actions measurements, full browser viewport/keyboard click-through) remains open and automatic approval/takedowns stay off until completed.
 - **How to disable / undo (corrected round 5):** **Intake shutdown is separate from grant removal.** Setting `BRAND_PROOF_AUTO_ENABLED=0` and `brand_proof_control.auto_enabled=0, hides_enabled=0` (optionally bumping `activation_version`) stops new starts and new commits only; it does **not** remove a badge already present in published HTML. To retire existing grants, run `suspend_brand_proof_policy` (or `withdraw_brand_proof` per grant): grants become `state='withdrawn'`, active files become `delete_pending` (`cancel_requested_at` on `put_in_flight`), and a keyed `brand_proof_rebuild_receipts` row is written. Then let the existing coalesced publisher rebuild; a proof reads `confirmed` only when the **current** decision's receipt matches a deployed build, so the checked label disappears only after the public bytes are confirmed (no visitor request). Existing leases cannot commit; queued `maintenance_tick` keeps expiry, file cleanup (including late put settlement past the 24-hour lifecycle bound), and summary purge operational. Rehearse shutdown with a live lease and a held listing. Do not drop `0061` tables while evidence or holds exist.
 
+
+### Part 5: one claimed check, one final outcome (2026-12-31, local review copy, feature off)
+
+- **Where.** `functions/_brand-proof-attempts.js`: `claimAttempt`, `settleAttempt`, `recoverExpiredAttempts`.
+  `functions/_brand-proof-core.js`: `openAttemptStatement`, `commitAttemptStatements`, `obsoleteAttemptStatement`,
+  `confirmedWriteStatement`. This replaces the earlier `releaseLeaseForInfraRetry` and claim-time sweep.
+- **Table** `brand_proof_settlements` (`migrations/0065`): one row per assignment, keyed by proof, stage and the
+  SHA-256 of the lease token. Open: `leased`, `reconciling` (a base-letter write is not confirmed). Final: `committed`
+  (with the result fingerprint), `retried`, `exhausted`, `obsolete` (no charge). One open row per proof and stage.
+- **Claim** writes the lease and the row in one guarded batch, after a queue lookup that applies the same deadlines,
+  account, role, listing, material and policy rules (`CURRENT_SQL`) by the database clock.
+- **Decisions** (certificate issuance, grant, document refusal) close the row in their own batch. Cancel, replace and
+  revision timeout close it as `obsolete`. Purge and erasure delete the rows.
+- **Failures** are charged only by `settleAttempt` (worker `release_lease_retry`) or recovery in `maintenance_tick`
+  (at most 2 a tick). Attempts 1 and 2 wait 900 s; the third ends the proof `unverified` / `infra_retry_exhausted`
+  and queues its files for deletion. An identical repeat gets the saved answer; anything else is 409.
+- **Prepared letter** (`functions/_brand-proof-preparation.js`, table `brand_proof_preparations`). The worker sends
+  the stage-one result with the PDF (`application/vnd.brand-proof.prepared`: 4-byte length, at most 32 KiB of JSON,
+  PDF). A later lease with the same operation resumes it: same stored file, same challenge, no parsing. A stored letter
+  with nothing to resume from closes the revision as `base_letter_unrecoverable`. It holds the challenge hash, never
+  the raw challenge, PDF, token or address; no projection reads it; every batch that ends the certificate check removes
+  it: trigger `trg_bp_preparation_drop` covers the database's own invalidations, and `trg_bp_erased_drop` removes it
+  and the check history inside the erasure's own update, so the 400-statement erasure batch takes none for them. The plain `application/pdf`
+  upload stays only for requests already on their way; it saves nothing to resume from.
+- **Guarded imports.** Release with a base-letter write still unconfirmed answers 409 `write_pending` and writes
+  nothing. The slot reservation and recovery record that write in one batch that re-checks the proof, lease, original
+  expiry, operation, versions and the slot, so a stale read cannot recreate history after erasure or cancellation.
+- **Decision replies** name the proof, operation, stage, outcome and whether it is a repeat, refusals included. A
+  repeat answers with that stage's saved outcome even after the proof has moved on.
+- **One current assignment** (`functions/_brand-proof-assignment.js`). Recovery, the base-letter reservation and the
+  prepared letter use one predicate, judged by the database clock: the captured revision, lease and original expiry,
+  stage, operation, versions, identity, permission to work, and this assignment's open history row (or none, for a
+  lease made before 0065). The lease input rereads it after storage answers, with the exact stored file and saved
+  result, and returns only what it then reads; a change answers 409 `ASSIGNMENT_CHANGED` with no saved field. A
+  missing or unusable letter is retired only while that exact file is still the one read, together with its own
+  prepared row. The close of a letter without a saved result is guarded the same way.
+- **Issuance** (`commitCertificateStageResult`) commits only while the lease and upload are still open by the database
+  clock, the stored letter is the same version and not past its removal date, and the saved result is unchanged. A
+  submission that differs from the result saved with the letter answers 409 `PREPARED_RESULT_MISMATCH`; a change
+  during the batch answers 409 `CERT_STAGE_CONFLICT`. Nothing is written in either case.
+- **Worker deadlines** (`brand_proof_verifier.py`): 210 s for the run and 110 s for an assignment, fixed before the
+  claim, with 10 s kept for settlement; no claim with under 10 s of work time, or with less than the previous
+  assignment took. Every HTTP call, identity lookup included, runs in its own short process
+  (`.github/scripts/brand_proof_transport.py`, standard library only) and the parser in its own isolated one, both
+  under `_supervise`. Each has two fixed instants: the end of useful work, and the hard end that includes cleanup. A
+  call's hard end is the earlier of its caller's end and its own limit; up to 1 s (a quarter of a short call) of it is
+  kept for stopping the process; the parser has 30 s of work and 5 s set aside. The time is checked again after the
+  process starts, before anything is written, in the transport child before it opens the exchange, and after the
+  reply is decoded. Nothing is started, written or accepted at or after its end. Request data and tokens go through a
+  private pipe, never arguments, environment or logs. A failed pipe read, write or thread start fails the call. If the
+  process or a pipe thread has not ended by the hard end, `ShutdownUnconfirmed` passes every error handler, the run
+  counts one error, exits nonzero and claims, sends and releases nothing more. A process launch that itself returns
+  late cannot be interrupted; it is stopped when it returns. A call is at most 30 s (identity lookup 15 s). Starting a
+  process added about 0.4 s to a call on the Windows test machine; two assignments with a trivial document took about
+  8 s.
+- **Worker answers.** A lost reply to a write is sent once more unchanged. The run claims nothing more, and leaves the
+  lease to recovery, after: a maintenance answer that is incomplete, wrongly typed, failed or has `has_more` (a full
+  page waits for the next run and is not an error); a refused (4xx) or unconfirmed release; an upload reply that does
+  not name this proof, the digest sent, a file and a version; or an unconfirmed result. Except for `has_more` it exits
+  nonzero.
+- **Tests.** `pnpm exec tsx scripts/check-brand-proof-settlement.ts [case ...]`.
+- **Built since:** the measured DJKI reader with two picture readings (review 16) and the second holder policy
+  (review 17), described further down.
+
+### Brand proof: return checks reserved before intake, one pair of times (2026-12-31, redesigned in round 14)
+- **Where.** `functions/_brand-proof-schedule.js` (pure planner and `OPEN_CHECKS_SQL`), used by
+  `functions/trademark-proof.js` (start, late upload, readiness) and `functions/_profile-read-model.js`.
+- **Times.** `returnWindow`: hard end = the earlier of `upload_deadline_at` (start + 24 h) and `challenge_expires_at`;
+  target = hard end - 6 h; both UTC. They are in the letter facts (and so in `statement_digest`), the generated PDF
+  and the applicant page as WIB, and in status, history and the profile payload as `hard_deadline_at`, `target_at`.
+  A download is refused after the hard end. The six hours cover a missed run; nothing promises 24 hours after signing.
+  The OCSP evidence cutoff is unchanged and may be earlier.
+- **Plan.** Runs at :19 and :49, two checks each, five minutes; maintenance comes first and returns at most two expired
+  leases, and a full recovery page takes no claim. Due letters go first by hard end, due time and ID, then
+  certificates, as the claim query does. A certificate reserves a later return run; an unsigned letter returns no
+  earlier than its target; a released or leased check waits its 900 s. Every run of the plan starts 35 minutes before
+  the hard end (one run in hand), and the plan is made again with each used run taken away in turn: work that any of
+  those passes cannot finish is a miss. The half hour alone did not hold, because a lost run can push a letter behind
+  others that fall due meanwhile. A check that has sent nothing and cannot finish even alone is left out of the plan.
+- **What the plan does not show.** It covers one lost run with the other runs on time. It does not promise that
+  accepted work finishes: two lost or late runs, or longer retries, can still end a check.
+- **Start.** `503 QUEUE_PAUSED` without quota when the worker has not reported ready since the latest run that is more
+  than five minutes overdue, when the open rows plus the new one exceed 40, or when the plan has a miss. The quota
+  statements, a guard on the captured `queue_generation`, `last_ready_at`, policy and plan validity, and the proof
+  insert are one batch; one recompute on conflict, then paused. `refundStartQuota` is gone.
+- **Readiness.** `last_ready_at` is written only by `claim_lease` while the switches and the policy are on, which the
+  worker calls after a complete maintenance page and its isolation check. Otherwise nothing is written. Intake
+  therefore starts paused and pauses while scheduled runs are late.
+- **Generation.** `trg_bp_queue_insert` and `trg_bp_queue_update` (0065) raise `queue_generation` on every change of
+  an open check's state, eligibility, lease or deadlines. They add to D1 changed-row counts, so those checks test
+  `>= 1` or use `RETURNING`.
+- **Plan guard.** Start and upload read `queue_generation` first, then the open rows, and commit only while the
+  generation is unchanged and the database clock is inside the plan's time (`planGuard`). In the upload batch it runs
+  before the proof update, which moves the generation on.
+- **Late upload.** After the target the plan is made before the storage write (a cheap refusal) and again after the
+  acknowledged write, with the revision, time and queue read again; it must fit without displacing a check that fits
+  now. An upload that was early is committed only while still early, else it is planned as late. A plan that moves is
+  made once more with the same stored object; a second time gives `503 QUEUE_BUSY`, the revision stays open and the
+  object goes to cleanup. There is never a second put.
+- **Early signed letter (due time).** Every signed letter is planned after the put (`planUpload`), because an unsigned
+  letter is planned as due at its target and sending it sooner can push another check out. It is due now when it fits
+  and adds no miss. Otherwise, before the target, it is due at the target (`next_eligible_at`; `updated_at` is the
+  real receipt time), which leaves the plan as it was; it is claimed then. When it did not fit even that place, the
+  answer is `503 QUEUE_BUSY` and nothing is retired. Early certificates need no plan and are due at once. A deferred
+  letter still shows "Surat sedang diperiksa." and all evidence freshness checks run when it is claimed.
+  Test: `pnpm exec tsx scripts/check-brand-proof-settlement.ts early_return return_plan`. Undo: revert
+  `_brand-proof-schedule.js` and `trademark-proof.js` together; a letter already deferred keeps its due time and is
+  claimed then by either version.
+- **Refusal.** One guarded batch (revision stage and generation, queue generation, plan time) ends the revision
+  (`unverified`, `return_window_closed`), expires its challenge and queues its files, the new object by its version,
+  for deletion. Only then is the answer `409 RETURN_WINDOW_CLOSED` with `proof_id`, `state`, `reason_code` and the
+  sentence. If another request won, the answer says what the row now is.
+- **Page.** A closed reply that names the sent revision ends that send: the row shows its reason, the chosen files are
+  cleared and a new start needs no reload. Any other shape of it stays unresolved until a read. A file accepted after
+  the target (`late: true`) keeps "Batas target sudah lewat." on the redrawn page.
+- **Target and messages.** The verifier refuses a letter payload whose `target_at` is present and is not
+  `deadline_at` less six hours. A stale evidence result (`letter_revocation_stale`) shows the return-window sentence.
+- **Cost.** A start, a signed letter upload or a late upload reads at most 41 open rows by
+  `idx_brand_proofs_due_timeout`; an early signed letter once after storage (twice after a conflict), a late upload up
+  to four times. A signed letter that would push a check out is simulated twice in that request. Planning 40 rows took about 1 ms of processor time warm and 7 to 11 ms on a first, cold call
+  on the Windows test machine; not measured on Cloudflare, whose limit is 10 ms. No visitor request or build changes.
 ### Part 2b brand ownership proof - round 5 fixes (2026-12-27)
 - **F01 - infrastructure failures separated from document refusals:** `brand_proof_verifier.py` marks timeout / subprocess failure / oversized output / malformed output / `verifier_rlimit_failed` / `verifier_error` as `error_kind="infrastructure"` (`_infra_failure`), returns them from the worker as counted `errors` (never an applicant `unverified`), releases the lease through `release_lease_for_infra_retry`, and exits nonzero. POSIX rlimits now fail closed (`verifier_rlimit_failed`) when they cannot be installed. The workflow probes `unshare -r -n true` and exports `BRAND_PROOF_NET_ISOLATE=1` when the runner supports an OS network namespace. `releaseLeaseForInfraRetry` (core) bounds retries at `INFRA_MAX_RETRIES = 3` with 900 s backoff before turning the proof `unverified`.
 - **F02 - keyed receipts, split cleanup, identity index:** `siteRebuildStatements` accepts `exactCoalesce` (exact `IS ?` predicate, no `COALESCE()` wrapping) and a pre-generated `rebuildId`; `idx_site_rebuild_requests_bp_pending` serves exact keyed receipt lookup with no JSON scan or temp B-tree. `drainBrandProofFileCleanup` splits due deletions (`idx_brand_proof_files_due_cleanup` on `purge_due_at`) and stalled writes (`idx_brand_proof_files_stuck_put` on `updated_at`) into two bounded queries sharing one limit. `idx_brand_proofs_live_identity` serves live requester-identity lookups. Fresh and analyzed plans assert keyed lookups and no scan/temp B-tree with many unrelated rows.
@@ -990,7 +1193,7 @@ Behaviour now:
 - **Limits (F13; the reserve split, date rule and recheck points are replaced by round 7 below):** reservations assert capacity inside their transaction before any charge. Every proof request is counted once, refused ones included: 900 per UTC day for ordinary traffic, 100 more reserved for `maintenance_tick`, `release_lease_retry` and signed-in cancellation, 1,000 total. New starts and applicant uploads also need `brand_proof_control.capacity_confirmed_until` in the future; empty, past or unreadable means unknown capacity and they return `503 CAPACITY_UNCONFIRMED`. Cleanup, cancellation, withdrawal and publication are unaffected. Publication still only queues a rebuild.
 - **Limit that code cannot enforce:** a request refused by these counters has already reached Pages and used D1. A cap before the Function needs a Cloudflare rule; that is part of O4.
 
-Activation (after O1-O4): remove the “belum dibuka” sentence from the `data-merek` rules text (`src/lib/listing-rules.js` and `peraturan-waralaba/index.html`), restore the owner-objection shortcut on `/laporkan/` (commit `d6367e14`); set the repository variable `BRAND_PROOF_ENABLED` to `1` so the scheduled checker runs; check the shared Cloudflare headroom, then record until when it holds, in UTC: `UPDATE brand_proof_control SET capacity_confirmed_until = 'YYYY-MM-DD HH:MM:SS' WHERE control_key = 'site_franchisee_id';`
+Activation: see the part 5 section above, which replaces this list.
 
 Run (from `app/`, offline): `pnpm exec tsx scripts/check-brand-proof.ts` runs the whole suite including `scripts/check-brand-proof-round6.ts`; the latter also runs alone with finding names (`... check-brand-proof-round6.ts f07 f13`). Shared fixtures are in `scripts/brand-proof-harness.ts`. Migration `0061` is edited in place because it has not been applied to production.
 
@@ -1092,3 +1295,97 @@ Undo: revert the application change and redeploy. The table is additive and can 
 ## Layout guard
 
 - `scripts/check-layout.mjs`: serves the repository locally, opens public pages and the signed-in `/profil` views (drawn by `scripts/lib/render-profile.mjs`) in headless Chrome with page scripts and outside requests off, and compares block spacing, background, width and centring with `tests/layout-baseline.json`. `--update` accepts, `--shots <dir>` writes screenshots. Workflow: `.github/workflows/layout-check.yaml`.
+
+## 2026-12-30 Brand proof round 2 repair (partial)
+
+- .github/scripts/brand_proof_pdf.py: stamp appearance parser accepts VIDA observed text-color sequence (/DeviceRGB cs + sc inside BT/ET, and 
+g/g/k set fill space); removed unnecessary CS allowance. Stamp glyph overflow guard tightened to terminal final-glyph-only case (single ordinary Tj, start at form left edge, no TJ adjustments, no drawing after clipped glyph, <=3pt over right edge). Signature widget path now receives udget (fixes round-2 NameError regression) and shared by stamp/no-stamp signature revisions; direct-signing (base->signature->DSS) and stamp-signing (base->stamp->signature->DSS) both validated with revision-indexed DSS/byte-range checks.
+- .github/scripts/brand_proof_policy.py: BER-indefinite CMS handling narrowed to outer indefinite SEQUENCE only (nested indefinite rejected) and converted to DER bytes for typed verification; zero-padding still required after object end.
+- .github/scripts/brand_proof_revocation.py: OCSP 
+extUpdate treated as optional for authenticated OCSP responses (
+equire_next=False); authority/root CRL interval capped at 190 days and uses 
+extUpdate deadline for that long-lived list case.
+- .github/scripts/brand_proof_verifier.py: D3 owner decision applied in 
+equire_individual_holder (no certificate individual-field required; rejects company words PT/CV/UD/Yayasan/Koperasi/Perkumpulan/Ltd/Inc/LLC/Co/Corp/Persero/Tbk; requires holder name == certified signer name when signer name provided).
+- scripts/brand-proof-vida-fixtures.py: BER fixture builds real outer-indefinite CMS (content octets preserved, EOC appended) and applies ad_padding after BER wrapping; holder cases updated for D3.
+- js/profile-applicant.js: signature guidance tightened (sign only in empty middle area; do not add name/date; do not alter letter).
+
+### Brand proof: one run cutoff, and the measured DJKI reader (2027-01-01, review 16)
+
+**One notion of a run** (`functions/_brand-proof-schedule.js`). `runCutoff(now)` is the last scheduled UTC tick
+(:19 or :49) at or before the server clock. Both claims of a run and lease recovery take only what was due at that
+tick; readiness, authorization, deadlines, lease times and history keep the actual clock. `maintenance_tick` returns it
+as `run_cutoff`, the worker echoes it on `claim_lease`, and any other value than this run's tick or the one before it
+is `409 RUN_CUTOFF_REJECTED` with nothing changed (`acceptedCutoff`); without an echo the server's own tick applies.
+Work queued for immediately is stored as due now, one second later when that falls on a tick (`immediateDue`), so a
+file sent during a run belongs to the next one. Adds no run, visitor request or database call.
+
+**Measured certificate reader.** `.github/scripts/brand_proof_djki.py` reads only the measured two-page PDF 1.5
+layout: WinAnsi fonts and the embedded Identity-H ArialUnicodeMS through its ToUnicode map, position by position;
+anything else is a refusal before anything leaves the machine. It returns number, class, goods, holder, protection
+dates and the Contoh Etiket picture, which must be one equal DCTDecode RGB picture on both pages.
+`brand_proof_reader.py` sends only that picture, re-encoded as PNG, with the fixed prompt to Cloudflare
+(`@cf/google/gemma-4-26b-a4b-it`) and Z.ai (`glm-4.6v-flash`); nothing is sent unless both are configured.
+The verifier runs in three steps: isolated `read_certificate` (all local checks, cleaned picture), the two readings in
+separate transport processes, isolated `verify_certificate` (both readings must equal the listing's brand name).
+A reader that does not answer defers the check: `release_lease_retry` with `brand_reader_unavailable` records
+settlement outcome `deferred` (0065), charges no retry, and the revision's hard end still closes it.
+
+**Not usable yet, by design.** `QUALIFIED_PICTURE_DECODER` in `brand_proof_policy.py` is `None`: no bounded JPEG
+decoder is installed, so production sends nothing and the certificate check ends as `verifier_trust_config_invalid`.
+The workflow passes `vars.BRAND_OCR_CF_ACCOUNT_ID`, `secrets.BRAND_OCR_CF_TOKEN` and `secrets.BRAND_OCR_ZAI_KEY`.
+The picture's destination is stated on the rules page, the upload form and `/privacy-policy`.
+
+**Tests** (from `app/`, offline): `scripts/check-brand-proof-djki.ts` (layout, readers as local doubles, deferral),
+`check-brand-proof-settlement.ts early_return run_cutoff worker_cutoff`, `check-brand-proof-costs.ts` (a day of
+requests, then full cleanup pages, recovery and repeated replies: database calls, rows changed and storage operations
+measured, route charges listed apart, every plan step that walks anything listed, and two estimates, not bounds; each
+daily reserve used up on its own). Synthetic certificates come from `brand-proof-fixtures.ts`, their embedded font from
+`brand-proof-font.ts` (a valid TrueType with the CID font's glyph numbers and widths, padded to the real size); tests
+pass a test-only picture decoder. No real certificate and no real reader has been run through this code.
+
+**Undo:** revert the code and worker scripts together. 0065 is unapplied; its `deferred` outcome goes with it.
+
+### Brand proof: whole holder field, strict readings and a second policy (2027-01-01, review 17)
+
+- **Holder** (rule of reviews 19 and 20). `brand_proof_djki.split_holder` separates each page's block at its first address
+  mark (Jl, Jalan, Alamat, an RT or RW number, a number after No or Nomor). `is_address_boundary` must read that whole
+  line, at most 300 characters:
+  - no company, representative or joint word, `&`, `+`, `;` or list entry such as "2." before a name;
+  - first a street (Jl, Jln or Jalan, one to five words, optional Blok and house number), a named place (listed head,
+    at most five words, optional Blok, then No or Nomor), an RT or RW number, or "Alamat:" followed by one of these or
+    a place name of one to five words;
+  - then only Kelurahan, Kecamatan, Desa, Kota, Kabupaten or Provinsi with one to five words, Indonesia, a five-digit
+    postal code or an RT/RW pair, separated by commas (the comma may be left out before an RT or RW number, and after
+    any number), and an optional final comma.
+
+  Then everything from that line to the end of the page's block is read as one text, joined with single spaces, and
+  may not hold a joint, company or representative word, `&`, `+`, `;` or a list entry. A list number or initials
+  broken over two lines therefore still count. An address that names a company as a location leaves the listing
+  unverified. Only such visible signs are found: a second person's bare name inside a street or place name is not.
+  Anything else, no mark, or nothing above it is `djki_holder_ambiguous`. A number that begins a printed line, anywhere
+  in the block, stays `djki_multiple_holders`. `holder_name` then screens
+  both pages' complete names (numbered lists, several people, representatives, company words; runs of initials such as
+  "P.T." read as one word also beside other initials), requires them equal after NFC and spacing and at most 300
+  characters, and explains each internal break: the other page prints both words on one line, or the next word does not
+  fit the measured column (282 and 194 points). Nothing is ever shortened. An address written in an unlisted form is
+  refused, not guessed.
+- **Readings.** `brand_proof_reader.reading_of` takes only a strict JSON completion: no repeated keys, one choice,
+  `finish_reason` `stop`, no error, failure, refusal or tool call. `confirmed_brand_name` needs exactly one position
+  per reader. A definite different reading is `brand_name_mismatch` even when the other reader did not answer;
+  otherwise a missing one is `brand_reader_unavailable`, which defers.
+- **Versions** travel with the lease: the route sends the whole set, the worker hands it to both isolated parser
+  steps and the letter step, and each refuses a set that is not exactly one of the two. The receipt digest, the
+  result checks, the grant, the projection and the profile read model use the same set.
+- **Deferred release** stores the unchanged count of charges (0 to 2) and answers a repeat with it.
+- **Public side.** The match date and the protection start are Jakarta days; the end stays a UTC instant. The
+  applicant invitation names only the DJKI certificate and a personal VIDA signature, and is not shown while the
+  check is closed.
+- **Admin list.** A whole `IDM` number is looked up by key in `registration_canonical`
+  (`idx_brand_proofs_site_registration`, 0065) and `name_match_registration`; a part of one is still searched.
+- **Release order:** 0064, then 0065, then the code and the worker scripts together. 0065 adds the disabled v2 policy
+  row and one more index. **Undo:** the earlier code first, then 0065's drops as its header lists them; the disabled
+  policy row stays. A grant made under v2 is hidden by the earlier code.
+- **Tests:** `check-brand-proof-djki.ts` (measured geometries, holder refusals, strict readings, real JPEG pixels
+  opened by the already installed `sharp`, as a test decoder only), `check-brand-proof-costs.ts` (one day on one
+  frozen clock over 48 runs), `check-brand-proof-public.ts` (146 to 149). Synthetic data only.

@@ -21,7 +21,7 @@ The owner's rule (30 December 2026): each role sees only what helps that role, i
 | 2. Submits the brand or a claim | `/daftar/?role=franchisor` | Tick the two statements if still missing |
 | 3. Improves the public page | `/profil` → Listing | Answer leads |
 | 4. Answers interested people | `/profil` → Leads | Consider Premium |
-| 5. Optional: Premium, brand proof | `/profil` → Membership; Listing (bottom) | — |
+| 5. Optional: Premium, matching the trademark holder name | `/profil` → Membership; Listing (bottom) | — |
 
 ## Tabs
 
@@ -32,7 +32,7 @@ The owner's rule (30 December 2026): each role sees only what helps that role, i
 | Franchisee | ✅ | ❌ 🔒 | Contact, interest, budget, location plan | Brand data |
 | Peluang Saya | ✅ | ❌ 🔒 | Recommendations, saved brands, inquiries sent | Listing tools |
 | Franchisor | ❌ | ✅ | The franchisor's own contact data | |
-| Listing | ❌ | ✅ | Public page content, media, cities, then **brand proof and submission history** | |
+| Listing | ❌ | ✅ | Public page content, media, cities, then **trademark name match and submission history** | |
 | Leads | ❌ | ✅ | People who asked about the brand | |
 | Analytics | ❌ | ✅ | Views and interest in the brand | |
 | Membership | ❌ | ✅ | Premium orders and payment | |
@@ -48,10 +48,10 @@ Only the account name, role badges and **one** next-step card. Nothing else is p
 - Franchisor otherwise: complete the brand → watch interest (Premium) or finish payment → try Premium.
 - Franchisee: complete interest and budget → open Peluang Saya.
 
-## Brand proof (`#bukti-merek`)
+## Trademark name match (`#bukti-merek`)
 
 - 🔒 It lives at the bottom of the **Listing** tab. A franchisee never sees it.
-- 🔒 Exception: `?takedown=<brand>` is an objection to somebody else's page, so any signed-in account gets the form for it.
+- 🔒 Old objection links (`?takedown=<brand>`) start nothing. Somebody who objects to a page uses the report link on that page.
 - 🔒 An account with no franchisor role but with its own proof or submission records finds them under Ringkasan.
 - 🔒 Old links ending in `#bukti-merek` open the Listing tab.
 

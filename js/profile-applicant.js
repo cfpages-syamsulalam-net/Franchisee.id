@@ -7,31 +7,38 @@
       return { items: (state.data && state.data.brand_proofs) || [], row: null, action: "start" };
     };
 
-    var REASON_EXPLANATIONS = {
-      pdf_unsigned: "Tanda tangan digital tidak ditemukan. Unduh PDF asli dari akun DJKI Anda tanpa mengompres atau menggabungkannya.",
-      pdf_incremental_update: "File sudah diubah atau disimpan ulang setelah ditandatangani. Unggah PDF asli dari akun DJKI.",
-      pdf_too_large: "Ukuran file melebihi batas 5 MiB.",
-      djki_signer_not_pinned: "Penanda tangan sertifikat belum dikenali. Ajukan pemeriksaan format manual.",
-      djki_unknown_heading: "Format sertifikat baru belum didukung otomatis. Ajukan pemeriksaan format manual.",
-      djki_figurative_mark: "Merek figuratif atau logo memerlukan pemeriksaan manual.",
-      djki_multiple_holders: "Merek dengan lebih dari satu pemegang memerlukan pemeriksaan manual.",
-      djki_pending_application: "Nomor permohonan merek belum merupakan sertifikat terdaftar.",
-      trademark_expired: "Masa perlindungan merek pada sertifikat sudah berakhir.",
-      class_activity_mismatch: "Kelas atau barang/jasa pada sertifikat tidak cocok dengan aktivitas usaha pada listing.",
-      brand_name_mismatch: "Nama merek pada sertifikat tidak cocok persis dengan nama merek pada listing.",
-      declaration_conflict: "Nomor registrasi pada sertifikat berbeda dengan nomor HAKI yang tercatat pada listing.",
-      letter_holder_link_missing: "Tanda tangan belum memuat tautan identitas pemegang merek yang dapat diverifikasi.",
-      letter_company_authority_missing: "Sertifikat pribadi karyawan belum membuktikan kewenangan atas badan usaha pemegang merek.",
-      letter_holder_name_mismatch: "Nama penanda tangan tersertifikasi tidak cocok persis dengan pemegang merek.",
-      letter_revocation_unknown: "Status pencabutan sertifikat penanda tangan belum tersedia.",
-      letter_cert_revoked: "Sertifikat penanda tangan telah dicabut.",
-      letter_base_modified: "Isi surat otorisasi berubah sebelum atau saat ditandatangani.",
-      letter_expired: "Batas waktu unggah surat bertanda tangan sudah berakhir.",
-      quota_exceeded: "Batas harian pemeriksaan bukti merek tercapai. Silakan coba lagi besok.",
-      registration_blocked: "Nomor registrasi ini sedang ditahan karena sengketa atau pencabutan sebelumnya.",
-      timeout: "Pemeriksaan melebihi batas waktu. Mulai ulang revisi baru.",
-      disabled: "Pemeriksaan otomatis bukti merek sedang dinonaktifkan.",
+    // What a revision is waiting for, in the reader's words. Stored state names and reason codes are never shown;
+    // the server sends the sentence for a refusal.
+    var STATE_TEXT = {
+      started: "Unggah sertifikat merek asli dari DJKI.",
+      certificate_check: "Sertifikat sedang diperiksa.",
+      awaiting_signature: "Tanda tangani dengan akun pribadi VIDA dan langsung unggah berkas asli.",
+      letter_check: "Surat sedang diperiksa.",
+      granted: "Nama penanda tangan sesuai dengan nama pemegang merek.",
+      unverified: "Belum berhasil.",
+      cancelled: "Dibatalkan.",
+      superseded: "Diganti dengan pemeriksaan yang lebih baru.",
+      expired: "Masa perlindungan merek pada sertifikat sudah berakhir."
     };
+
+    var MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
+    // A stored UTC time in the reader's words, on the Jakarta clock.
+    function wib(at) {
+      var local = new Date(at + 7 * 3600000);
+      var two = function (n) { return (n < 10 ? "0" : "") + n; };
+      return local.getUTCDate() + " " + MONTHS[local.getUTCMonth()] + " pukul " + two(local.getUTCHours()) + "." + two(local.getUTCMinutes()) + " WIB";
+    }
+
+    // The target and the hard end of a letter waiting for its signature, as the server computed them.
+    function signingText(p) {
+      var at = function (stored) { return Date.parse(String(stored || "").replace(" ", "T") + "Z"); };
+      var hard = at(p.hard_deadline_at || p.upload_deadline_at);
+      if (!isFinite(hard)) return "";
+      var target = p.target_at ? at(p.target_at) : hard - 6 * 3600000;
+      return "Tanda tangani dengan akun pribadi VIDA dan langsung unggah berkas asli. Usahakan sebelum " + wib(target)
+        + ". Batas akhir " + wib(hard) + "." + (Date.now() > target ? " Batas target sudah lewat, unggah sekarang." : "");
+    }
 
     function noticeCard(notice) {
       var link = notice.link && notice.link.href ? notice.link : { href: "/peraturan-waralaba/#data-merek", label: "Mengapa bukti diperlukan?" };
@@ -168,73 +175,78 @@
       var isOpen = ["started", "certificate_check", "awaiting_signature", "letter_check"].indexOf(p.state) !== -1;
       var previewHtml = isAwaiting
         ? `<div class="fr-profile-muted" data-proof-preview="${attr(p.id || "")}">
-             Merek: <strong>${escapeHtml(p.cert_brand_name || "-")}</strong> · Reg: ${escapeHtml(p.registration_number || "-")} · Kelas: ${escapeHtml(p.cert_class || "-")} · Pemegang: ${escapeHtml(p.holder_display_name || "-")} · Berlaku s/d: ${escapeHtml(p.protection_end || "-")}
-           </div>`
+             Merek: <strong>${escapeHtml(p.cert_brand_name || "-")}</strong> &middot; Reg: ${escapeHtml(p.registration_number || "-")} &middot; Kelas: ${escapeHtml(p.cert_class || "-")} &middot; Pemegang: ${escapeHtml(p.holder_display_name || "-")} &middot; Berlaku s/d: ${escapeHtml(p.protection_end || "-")}
+           </div>
+           <div class="fr-proof-diagram" aria-label="Area tanda tangan">
+             <svg viewBox="0 0 595 842" role="img" aria-label="Diagram halaman: tanda tangan hanya di kotak kosong tengah" width="180" height="255" style="border:1px solid #cbd5e1;background:#fff;max-width:100%;height:auto">
+               <rect x="0" y="0" width="595" height="842" fill="#fff" stroke="#94a3b8"/>
+               <rect x="20" y="40" width="300" height="10" fill="#cbd5e1"/>
+               <rect x="20" y="60" width="420" height="6" fill="#e2e8f0"/>
+               <rect x="20" y="74" width="420" height="6" fill="#e2e8f0"/>
+               <rect x="20" y="88" width="360" height="6" fill="#e2e8f0"/>
+               <rect x="40" y="227" width="515" height="135" fill="#f8fafc" stroke="#0f766e" stroke-width="2"/>
+               <text x="297" y="290" text-anchor="middle" font-size="18" fill="#0f766e" font-family="sans-serif">Tanda tangan saja</text>
+               <text x="297" y="315" text-anchor="middle" font-size="12" fill="#475569" font-family="sans-serif">di ruang kosong tengah halaman</text>
+               <rect x="20" y="430" width="420" height="6" fill="#e2e8f0"/>
+               <rect x="20" y="446" width="420" height="6" fill="#e2e8f0"/>
+               <rect x="20" y="462" width="260" height="6" fill="#e2e8f0"/>
+             </svg>
+           </div>
+           <div class="fr-profile-muted">Letakkan tanda tangan saja di ruang kosong tengah halaman. Jangan tambah nama atau tanggal. Jangan ubah isi surat.</div>`
         : "";
-      var repairHref = p.purpose === "takedown"
-        ? `/profil/?tab=summary&amp;takedown=${encodeURIComponent(p.target_slug || "")}#bukti-merek`
-        : `/profil/?tab=summary&amp;listing=${encodeURIComponent(p.franchise_id || "")}#bukti-merek`;
-      var repairLabel = p.purpose === "takedown" ? "Perbaiki keberatan" : "Unggah PDF asli";
+      // A revision made before name matching is history only.
+      var oldRevision = p.purpose === "takedown" || (p.state === "granted" && p.evidence_mode !== "personal_name_match_v1");
+      var stateText = unconfirmed ? "Menunggu konfirmasi."
+        : (oldRevision && !isOpen ? "Tidak berlaku lagi." : (isAwaiting && signingText(p) || STATE_TEXT[p.state] || "Tidak berlaku lagi."));
+      var repairHref = `/profil/?tab=summary&amp;listing=${encodeURIComponent(p.franchise_id || "")}#bukti-merek`;
+      var repairHtml = oldRevision ? "" : ` · <a href="${repairHref}">Mulai lagi</a>`;
       var reasonText = p.state === "unverified" && p.reason_code
-        ? `<div class="fr-profile-muted" data-proof-reason="${attr(p.reason_code)}">${escapeHtml(REASON_EXPLANATIONS[p.reason_code] || "Tidak dapat diperiksa otomatis.")} <a href="/peraturan-waralaba/#data-merek">Aturan data merek</a> · <a href="${repairHref}">${repairLabel}</a></div>`
+        ? `<div class="fr-profile-muted" data-proof-reason="${attr(p.reason_code)}">${escapeHtml(p.reason_message || "Belum dapat diperiksa.")} <a href="/peraturan-waralaba/#data-merek">Aturan data merek</a>${repairHtml}</div>`
         : "";
-      var dl = isAwaiting
-        ? ` <button type="button" class="fr-profile-inline-cta" data-proof-download="${attr(p.id || "")}">Unduh surat otorisasi</button>`
+      var dl = isAwaiting && !oldRevision
+        ? ` <button type="button" class="fr-profile-inline-cta" data-proof-download="${attr(p.id || "")}">Unduh surat</button>`
         : "";
       var cancelBtn = isOpen
         ? ` <button type="button" class="fr-profile-secondary" data-proof-cancel="${attr(p.id || "")}">Batalkan</button>`
         : "";
-      var replaceBtn = isOpen
-        ? ` <button type="button" class="fr-profile-secondary" data-proof-replace="${attr(p.id || "")}">Ganti revisi</button>`
-        : "";
-      var inspBtn = p.state === "unverified"
-        ? ` <button type="button" class="fr-profile-secondary" data-proof-inspect="${attr(p.id || "")}">Ajukan pemeriksaan format</button>`
+      var replaceBtn = isOpen && !oldRevision
+        ? ` <button type="button" class="fr-profile-secondary" data-proof-replace="${attr(p.id || "")}">Mulai lagi</button>`
         : "";
       var deliveryLabel = p.delivery_status === "confirmed"
         ? " · Sudah tayang"
         : (p.delivery_status === "pending" ? " · Menunggu penerbitan" : "");
-      return `<div class="fr-profile-list-item" data-proof-row="${attr(p.id || "")}">
+      return `<div class="fr-profile-list-item" data-proof-row="${attr(p.id || "")}" data-proof-state="${attr(unconfirmed ? "unconfirmed" : (p.state || ""))}">
         <strong>${escapeHtml(p.target_slug || p.franchise_id || "")}</strong>
-        <div class="fr-profile-muted">${escapeHtml(p.purpose === "takedown" ? "Keberatan pemilik merek" : "Bukti merek")} · Status: ${escapeHtml(unconfirmed ? "menunggu konfirmasi" : (p.state || ""))}${escapeHtml(deliveryLabel)}${p.reason_code ? " (" + escapeHtml(p.reason_code) + ")" : ""}</div>
-        ${previewHtml}${reasonText}${dl}${cancelBtn}${replaceBtn}${inspBtn}
+        <div class="fr-profile-muted">${escapeHtml(stateText)}${escapeHtml(deliveryLabel)}</div>
+        ${previewHtml}${reasonText}${dl}${cancelBtn}${replaceBtn}
       </div>`;
     }
 
     function noticesPanel() {
       var data = state.data || {};
-      var notices = data.applicant_notices || [];
+      // Every applicant notice invites the name check, so none is shown while the check is closed.
+      var notices = data.brand_proof_auto_enabled === true ? data.applicant_notices || [] : [];
       var history = data.application_history || [];
       var noticeHtml = notices.length
         ? notices.map(noticeCard).join("")
-        : `<p class="fr-profile-muted">Belum ada penawaran yang menunggu bukti merek.</p>`;
+        : data.brand_proof_auto_enabled === true ? `<p class="fr-profile-muted">Belum ada penawaran yang menunggu bukti merek.</p>` : "";
       var owned = Array.isArray(data.owned_franchises) ? data.owned_franchises : [];
       var selectedListingId = "";
-      var takedownSlug = "";
       try {
-        var sp = new URLSearchParams(window.location.search || "");
-        selectedListingId = sp.get("listing") || "";
-        takedownSlug = (sp.get("takedown") || "").trim();
+        selectedListingId = new URLSearchParams(window.location.search || "").get("listing") || "";
       } catch (_err) {
         selectedListingId = "";
-        takedownSlug = "";
       }
-      var isTakedown = Boolean(takedownSlug);
-      var autoEnabled = data.brand_proof_auto_enabled === true;
-      var hidesEnabled = data.brand_proof_hides_enabled === true;
-      var formEnabled = isTakedown ? hidesEnabled : autoEnabled;
-      var takedownTarget = state.takedownTarget && state.takedownTarget.slug === takedownSlug ? state.takedownTarget : null;
+      var formEnabled = data.brand_proof_auto_enabled === true;
       var matchedOwned = selectedListingId
         ? owned.find(function (item) { return item.id === selectedListingId || item.slug === selectedListingId; })
         : (owned.length === 1 ? owned[0] : null);
-      var selectedSlug = isTakedown
-        ? (takedownTarget ? takedownTarget.slug : "")
-        : (matchedOwned ? (matchedOwned.slug || matchedOwned.id || "") : "");
+      var selectedSlug = matchedOwned ? (matchedOwned.slug || matchedOwned.id || "") : "";
       var listingOptions = owned.map(function (item) {
         var isSel = matchedOwned && item === matchedOwned ? " selected" : "";
         return `<option value="${attr(item.slug || item.id || "")}" data-pub-id="${attr(item.publication_id || "")}" data-franchise-id="${attr(item.id || "")}"${isSel}>${escapeHtml(item.brand_name || item.slug || item.id || "")}</option>`;
       }).join("");
-      var targetPurpose = isTakedown ? "takedown" : "badge";
-      var view = proofView(targetPurpose, selectedSlug);
+      var view = proofView("badge", selectedSlug);
       var awaitingProof = view.action === "letter" ? view.row : null;
       var startedProof = view.action === "certificate" ? view.row : null;
       var resumeProof = awaitingProof || startedProof;
@@ -242,61 +254,35 @@
 
       var proofHistoryHtml = `<div class="fr-profile-list" data-proof-history>${view.items.map(proofRow).join("")}</div>`;
 
-      var takedownResolved = !isTakedown || Boolean(takedownTarget);
-      var targetFieldHtml = isTakedown
-        ? (takedownTarget
-          ? `<p class="fr-profile-muted" data-takedown-target><strong>Target keberatan pemilik merek:</strong> ${escapeHtml(takedownTarget.brand_name + " (" + takedownTarget.slug + ")")}${takedownTarget.company_name ? " · " + escapeHtml(takedownTarget.company_name) : ""}${takedownTarget.category ? " · " + escapeHtml(takedownTarget.category) : ""} (tidak memerlukan listing milik Anda; penawaran akan disembunyikan jika bukti lulus).</p>
-             <input type="hidden" name="purpose" value="takedown">
-             <input type="hidden" name="slug" value="${attr(takedownTarget.slug)}">`
-          : `<p class="fr-profile-muted" data-takedown-target-missing>Target publik dengan slug <strong>${escapeHtml(takedownSlug)}</strong> tidak ditemukan atau sedang tidak tayang. Periksa tautan laporan.</p>
-             <input type="hidden" name="purpose" value="takedown">
-             <input type="hidden" name="slug" value="">`)
-        : `<input type="hidden" name="purpose" value="badge">
+      var targetFieldHtml = `<input type="hidden" name="purpose" value="badge">
            <label for="bp-listing">Pilih penawaran</label>
            <select id="bp-listing" name="slug" ${resumeProof ? "" : "required"}>
              <option value="">Pilih penawaran...</option>
              ${listingOptions}
-           </select>
-           <fieldset>
-             <legend>Hubungan dengan pemegang merek</legend>
-             <label><input type="radio" name="grant_type" value="owner" checked> Pemilik merek terdaftar</label>
-             <label><input type="radio" name="grant_type" value="licensee"> Penerima lisensi (dengan tanda tangan pemilik merek terdaftar)</label>
-           </fieldset>
-           <div data-licensee-fields>
-             <label for="bp-licensee-name">Nama penerima lisensi (wajib bila penerima lisensi)</label>
-             <input id="bp-licensee-name" name="licensee_name" type="text" autocomplete="off" />
-             <label for="bp-permitted-op">Ruang lingkup operasi yang diizinkan</label>
-             <select id="bp-permitted-op" name="permitted_operation">
-               <option value="Operasional waralaba">Operasional waralaba</option>
-               <option value="Pengoperasian gerai waralaba">Pengoperasian gerai waralaba</option>
-             </select>
-             <label for="bp-territory">Wilayah lisensi</label>
-             <input id="bp-territory" name="territory" type="text" value="Indonesia" autocomplete="off" />
-             <label for="bp-perm-end">Tanggal berakhir izin (YYYY-MM-DD)</label>
-             <input id="bp-perm-end" name="permission_end" type="date" />
-           </div>`;
+           </select>`;
 
       var proofForm = `
         <div class="fr-profile-notice" data-proof-instructions>
           <i class="fas fa-circle-info" aria-hidden="true"></i>
           <div>
             ${formEnabled
-              ? `<p>Unggah PDF asli sertifikat merek DJKI (maks. 5 MiB). Setelah diperiksa oleh verifier terjadwal, unduh surat otorisasi, tanda tangani di penyedia tersertifikasi, lalu unggah kembali pada revisi yang sama. File disimpan sementara secara privat (maks. 24 jam).</p>`
-              : `<p>Pemeriksaan otomatis bukti merek masih dinonaktifkan hingga verifikasi sampel nyata selesai. Penawaran Anda tetap tayang tanpa bukti merek. Untuk bantuan, hubungi email@franchisee.id. Jangan kirim sertifikat lewat kolom foto atau brosur.</p>`}
+              ? `<p>Unggah sertifikat merek asli dari DJKI. Berkas disimpan sementara secara privat, paling lama 24 jam.</p>`
+              : `<p>Pemeriksaan nama pemegang merek belum dibuka. Penawaran Anda tetap tayang tanpa pemeriksaan ini. Jangan kirim sertifikat lewat kolom foto atau brosur. Untuk bantuan, hubungi email@franchisee.id.</p>`}
           </div>
         </div>
-        <form class="fr-profile-declare-form" id="brand-proof-form" data-brand-proof-form data-purpose="${attr(targetPurpose)}" data-selected-slug="${attr(selectedSlug)}" data-resume-proof-id="${attr(resumeProof ? resumeProof.id : "")}" data-resume-state="${attr(resumeProof ? resumeProof.state : "")}" method="post" action="/trademark-proof">
+        <form class="fr-profile-declare-form" id="brand-proof-form" data-brand-proof-form data-purpose="badge" data-selected-slug="${attr(selectedSlug)}" data-resume-proof-id="${attr(resumeProof ? resumeProof.id : "")}" data-resume-state="${attr(resumeProof ? resumeProof.state : "")}" method="post" action="/trademark-proof">
           ${targetFieldHtml}
           <label for="bp-reg">Nomor registrasi DJKI (sertakan angka nol di depan)</label>
           <input id="bp-reg" name="claimed_registration_number" type="text" placeholder="IDM000123456" pattern="IDM[0-9]{6,12}" ${resumeProof ? "" : "required"} autocomplete="off" />
           <label for="bp-class">Kelas merek (Nice 1-45)</label>
           <input id="bp-class" name="claimed_class" type="text" placeholder="43" pattern="[0-9]{1,2}" ${resumeProof ? "" : "required"} autocomplete="off" />
-          <label for="bp-cert">Unggah PDF asli sertifikat DJKI (maks. 5 MiB)</label>
-          <input id="bp-cert" name="certificate_pdf" type="file" accept="application/pdf,.pdf" ${formEnabled && takedownResolved ? "" : "disabled"} />
-          <label for="bp-letter">Unggah surat otorisasi bertanda tangan tersertifikasi (maks. 5 MiB)</label>
-          <input id="bp-letter" name="signed_letter_pdf" type="file" accept="application/pdf,.pdf" ${formEnabled && takedownResolved ? "" : "disabled"} />
-          <p class="fr-profile-muted">Yang akan tampil ke publik bila lulus: merek, nomor registrasi, kelas, nama pemegang, tanggal berakhir, dan tautan pencarian resmi DJKI. Alamat pemilik dan berkas PDF tidak pernah ditampilkan. <a href="/peraturan-waralaba/#data-merek">Aturan data merek</a>.</p>
-          <button type="submit" class="fr-profile-button" ${formEnabled && takedownResolved && !waiting ? "" : "disabled"}>${awaitingProof ? "Unggah surat bertanda tangan" : (startedProof ? "Unggah ulang sertifikat DJKI" : (isTakedown ? "Ajukan penyembunyian penawaran" : "Mulai pemeriksaan bukti merek"))}</button>
+          <label for="bp-cert">Unggah sertifikat merek asli dari DJKI (maks. 5 MiB)</label>
+          <input id="bp-cert" name="certificate_pdf" type="file" accept="application/pdf,.pdf" ${formEnabled ? "" : "disabled"} />
+          <p class="fr-profile-muted">Nama merek dibaca otomatis dari gambar pada sertifikat. Gambar merek dikirim ke Cloudflare dan Z.ai untuk dibaca.</p>
+          <label for="bp-letter">Unggah surat yang sudah ditandatangani (maks. 5 MiB)</label>
+          <input id="bp-letter" name="signed_letter_pdf" type="file" accept="application/pdf,.pdf" ${formEnabled ? "" : "disabled"} />
+          <p class="fr-profile-muted">Yang tampil ke publik bila cocok: tanda “Nama penanda tangan sesuai dengan nama pemegang merek”, tanggal pemeriksaan, nomor merek dan kelas. Nama Anda, alamat pemegang merek dan berkas tidak ditampilkan. <a href="/peraturan-waralaba/#data-merek">Aturan data merek</a>.</p>
+          <button type="submit" class="fr-profile-button" ${formEnabled && !waiting ? "" : "disabled"}>${awaitingProof ? "Unggah surat yang sudah ditandatangani" : (startedProof ? "Unggah ulang sertifikat DJKI" : "Mulai pemeriksaan nama")}</button>
           <p class="fr-profile-muted" data-proof-status role="status" aria-live="polite"></p>
           <div class="fr-profile-muted" data-proof-refusal hidden>
             <a data-proof-retry href="/profil/?tab=summary#bukti-merek">Coba lagi</a> · <a href="/peraturan-waralaba/#data-merek">Aturan data merek</a>
@@ -342,9 +328,9 @@
         }).join("")}</div>`
         : `<p class="fr-profile-muted">Belum ada pengajuan brand.</p>`;
       return `
-        <section class="fr-profile-applicant" id="bukti-merek" aria-label="Bukti hubungan dengan pemilik merek dan status pengajuan" tabindex="-1">
-          <h2 class="fr-profile-section-title"><i class="fas fa-file-signature" aria-hidden="true"></i> Bukti Merek dan Status Pengajuan</h2>
-          <p class="fr-profile-copy">Penawaran bisa tayang tanpa bukti merek. Bukti dipakai untuk mendapatkan tanda bahwa kepemilikan merek sudah diperiksa.</p>
+        <section class="fr-profile-applicant" id="bukti-merek" aria-label="Cocokkan nama pemegang merek dan status pengajuan" tabindex="-1">
+          <h2 class="fr-profile-section-title"><i class="fas fa-file-signature" aria-hidden="true"></i> Cocokkan nama pemegang merek</h2>
+          <p class="fr-profile-copy">Kami mencocokkan nama penanda tangan dengan nama pada sertifikat merek. Penawaran bisa tayang tanpa pemeriksaan ini.</p>
           ${proofForm}
           ${noticeHtml}
           <h3 class="fr-profile-section-title"><i class="fas fa-clock-rotate-left" aria-hidden="true"></i> Riwayat Pengajuan</h3>

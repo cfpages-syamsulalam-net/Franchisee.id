@@ -4,7 +4,7 @@ const item = (href, icon, label) =>
   `<li class="menu-item menu-item-type-custom menu-item-object-custom parent hfe-creative-menu fr-phone-account"><a href="${href}" class="hfe-menu-item"><i class="fas ${icon}" aria-hidden="true" style="margin-right: 5px;"></i>${label}</a></li>`;
 
 // Browsers keep a stylesheet for hours, so its address changes with its content (check-layout enforces it).
-export const LEGACY_SHELL_HREF = "/css/legacy-shell.css?v=32f5361a";
+export const LEGACY_SHELL_HREF = "/css/legacy-shell.css?v=2310ec24";
 
 // Every page gets the same input cleaning, on-page windows and phone behaviour, whichever way it is built.
 export const SHARED_ASSETS_VERSION = "20261230b";

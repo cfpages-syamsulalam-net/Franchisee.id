@@ -17,11 +17,20 @@ export const RULES_COPY = {
   prospektus:
     "Pemberi waralaba harus memberikan prospektus tertulis dalam bahasa Indonesia paling lambat 14 hari kalender sebelum penandatanganan. Periksa legalitas, laporan keuangan dua tahun, jumlah gerai dan sertifikat kekayaan intelektual. (Pasal 5.)",
   "yang-kami-periksa":
-    "“Sudah diperiksa” hanya berlaku untuk hal yang disebutkan. “Dinyatakan oleh franchisor” berarti informasi berasal dari pengelola usaha. “Belum diverifikasi” berarti kami belum memastikannya. Kepemilikan merek hanya bertanda “Sudah diperiksa” bila sertifikat DJKI asli dan surat otorisasi bertanda tangan elektronik tersertifikasi dari pemilik merek lulus pemeriksaan. Masa berlaku merek terkini, modal, omzet dan laba selalu belum diverifikasi. Label tertinggi adalah “Terverifikasi sebagian”. Premium menunjukkan penempatan berbayar. Franchisee.id menyediakan direktori dan tidak menangani pembayaran atau perjanjian Anda.",
+    "“Dinyatakan oleh franchisor” berarti informasi berasal dari pengelola usaha. “Belum diverifikasi” berarti kami belum memastikannya. Kepemilikan merek, masa berlaku merek terkini, modal, omzet dan laba selalu belum diverifikasi. Tanda “Nama penanda tangan sesuai dengan nama pemegang merek” hanya membandingkan nama. Premium menunjukkan penempatan berbayar. Franchisee.id menyediakan direktori dan tidak menangani pembayaran atau perjanjian Anda.",
   "pernyataan-franchisor":
     "Untuk menayangkan usaha, lengkapi identitas usaha, kebutuhan modal, deskripsi, logo dan kontak. “Saya pemilik merek ini atau memegang izin tertulis dari pemilik merek.” “Informasi yang saya kirim benar dan saya bertanggung jawab atas informasi tersebut.” Kami menyimpan kedua pernyataan, akun, waktu dan versi teksnya. Pernyataan ini tidak membuktikan kepemilikan merek.",
-  "data-merek":
-    "Nomor yang diketik sendiri belum membuktikan siapa pemilik merek. Pemeriksaan memakai dua tahap: sertifikat merek DJKI asli bertanda tangan digital dan surat otorisasi bertanda tangan tersertifikasi dari pemilik merek untuk akun dan penawaran ini (atau izin lisensi dari pemilik merek). Sertifikat dapat dibatalkan atau dialihkan setelah diterbitkan tanpa terdeteksi otomatis; laporkan bila ada ketidaksesuaian. Bila lulus, hanya merek, nomor registrasi, kelas, nama pemegang, tanggal berakhir dan tautan pencarian resmi DJKI yang ditampilkan. Berkas sertifikat dan alamat pemilik tidak pernah ditampilkan. Pemeriksaan ini belum dibuka, jadi kepemilikan merek masih tampil belum diverifikasi. Pemilik merek terdaftar yang keberatan dapat melapor melalui halaman laporan.",
+  "data-merek": [
+    "Kami memeriksa sertifikat merek dari DJKI dan tanda tangan pada surat untuk penawaran ini.",
+    "Nama merek dibaca otomatis dari gambar pada sertifikat. Gambar merek dikirim ke Cloudflare dan Z.ai untuk dibaca.",
+    "Tanda “Nama penanda tangan sesuai dengan nama pemegang merek” berarti nama yang telah diperiksa oleh penyedia tanda tangan sama dengan nama pada sertifikat merek.",
+    "Dua orang bisa memiliki nama yang sama. Kecocokan nama belum membuktikan bahwa keduanya orang yang sama atau bahwa pengelola usaha berhak menggunakan merek tersebut.",
+    "Kami belum memastikan kepemilikan merek saat ini, izin penggunaan merek, maupun kebenaran informasi usaha.",
+    "Pemeriksaan ini hanya tersedia untuk merek atas nama satu orang. Merek atas nama perusahaan atau badan lain belum dapat diperiksa.",
+    "Kepemilikan merek dapat berubah setelah sertifikat diterbitkan. Anda dapat memeriksa nomor merek di daftar resmi DJKI.",
+    "Kami tidak menampilkan surat, sertifikat, atau alamat pemegang merek.",
+    "Pemeriksaan ini belum dibuka.",
+  ],
   lapor:
     "Pilih “Laporkan penawaran ini” pada halaman usaha, pilih alasan, lalu jelaskan masalahnya. Tim kami memeriksa laporan dan dapat menyembunyikan penawaran.",
 };

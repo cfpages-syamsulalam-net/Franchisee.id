@@ -167,9 +167,6 @@
   // Which role sees what, and where: docs/product/PROFILE_ROLES.md
   function applicantSlot(place) {
     const data = state.data || {};
-    // An objection to somebody else's listing is an explicit request from any signed-in account.
-    const objection = (new URLSearchParams(window.location.search || "").get("takedown") || "").trim();
-    if (objection) return place === "top" ? applicantNoticesPanel() : "";
     if (canSeeFranchisor()) return place === "tab" && state.activeTab === "listing" ? applicantNoticesPanel() : "";
     const hasOwnRecords = [data.applicant_notices, data.application_history, data.brand_proofs]
       .some((items) => items && items.length);
@@ -224,7 +221,6 @@
     if (!profileOwner || currentSignIn() === profileOwner) return;
     profileOwner = "";
     state.data = null;
-    state.takedownTarget = null;
     state.selectedFranchiseId = "";
     state.savedOpportunities = [];
     proofRecords = new Map();
@@ -265,34 +261,12 @@
     if (!isCurrentProfile(generation, asker)) return;
     if (!payload.success) throw new Error(payload.message || "Profil gagal dimuat.");
     // Nothing reaches the page state until every read is done.
-    let takedownTarget = null;
-    const takedownSlug = (new URLSearchParams(window.location.search || "").get("takedown") || "").trim();
-    if (takedownSlug) {
-      try {
-        const tdRes = await fetch(`/get-franchises?slug=${encodeURIComponent(takedownSlug)}&limit=1`);
-        if (tdRes.ok) {
-          const tdJson = await tdRes.json();
-          const rows = Array.isArray(tdJson?.data) ? tdJson.data : [];
-          const row = rows.find((item) => item && item.slug === takedownSlug) || null;
-          takedownTarget = row ? {
-            slug: row.slug,
-            brand_name: row.brand_name || row.slug,
-            company_name: row.company_name || null,
-            category: row.category || null,
-          } : null;
-        }
-      } catch {
-        takedownTarget = null;
-      }
-      if (!isCurrentProfile(generation, asker)) return;
-    }
     state.data = payload;
     profileOwner = asker;
     proofRecords = new Map();
     if (!state.selectedFranchiseId && payload.owned_franchises?.length) {
       state.selectedFranchiseId = payload.owned_franchises[0].id;
     }
-    state.takedownTarget = takedownTarget;
     const localSaved = loadSavedOpportunities(payload.user?.id);
     state.savedOpportunities = mergeSavedOpportunities(payload.saved_opportunities || [], localSaved);
     render();
@@ -305,7 +279,7 @@
 
   function bindRootEvents() {
     root.addEventListener("click", async function (event) {
-      const bpBtn = event.target.closest("[data-proof-download], [data-proof-cancel], [data-proof-replace], [data-proof-inspect]");
+      const bpBtn = event.target.closest("[data-proof-download], [data-proof-cancel], [data-proof-replace]");
       if (bpBtn) {
         await handleBrandProofActionClick(event);
         return;
@@ -479,10 +453,10 @@
     const btn = form.querySelector('button[type="submit"]');
     if (btn) {
       btn.textContent = resumeState === "awaiting_signature"
-        ? "Unggah surat bertanda tangan"
+        ? "Unggah surat yang sudah ditandatangani"
         : (resumeState === "started"
           ? "Unggah ulang sertifikat DJKI"
-          : (purpose === "takedown" ? "Ajukan penyembunyian penawaran" : "Mulai pemeriksaan bukti merek"));
+          : "Mulai pemeriksaan nama");
     }
   }
 
@@ -507,6 +481,12 @@
   ]);
   const isFileRefusal = (response, json) => Boolean(response) && FILE_REFUSALS.get(json?.error) === response.status
     && json.success === false && Object.keys(json).every((key) => ["success", "error", "message"].includes(key));
+
+  // The server's confirmed end of this revision without taking the file. Every part must be there and name this
+  // revision; anything else leaves the send to be read again.
+  const isReturnClosed = (response, json, id) => response?.status === 409 && json?.success === false
+    && json.error === "RETURN_WINDOW_CLOSED" && json.proof_id === id && json.state === "unverified"
+    && json.reason_code === "return_window_closed" && typeof json.message === "string" && json.message !== "";
 
   // How long each exchange may take, answer body included. An upload allows 5 MiB over a slow phone line.
   const LOOKUP_DEADLINE_MS = 20000;
@@ -533,7 +513,7 @@
 
   const UNCONFIRMED_MESSAGE = 'Status unggahan belum pasti. Tekan "Coba lagi" untuk memeriksa.';
   const START_UNCONFIRMED_MESSAGE = 'Status permintaan belum pasti. Tekan "Coba lagi" untuk memeriksa.';
-  const CERTIFICATE_FIRST_MESSAGE = "Unggah sertifikat DJKI terlebih dahulu dan tunggu surat otorisasi tersedia sebelum mengunggah surat bertanda tangan.";
+  const CERTIFICATE_FIRST_MESSAGE = "Unggah sertifikat DJKI terlebih dahulu dan tunggu surat tersedia sebelum mengunggah surat yang sudah ditandatangani.";
 
   // What this page knows about one target beyond the profile snapshot. Revision details only, never files.
   function newProofRecord(previous) {
@@ -571,13 +551,7 @@
   }
 
   function isProofFormEligible(form, data) {
-    const purpose = String(form?.getAttribute("data-purpose") || "badge");
-    const slug = String(form?.getAttribute("data-selected-slug") || "").trim();
-    const enabled = purpose === "takedown"
-      ? data?.brand_proof_hides_enabled === true
-      : data?.brand_proof_auto_enabled === true;
-    const targetReady = purpose !== "takedown" || Boolean(slug);
-    return Boolean(enabled && targetReady);
+    return data?.brand_proof_auto_enabled === true;
   }
 
   function isProofFormBusy(form) {
@@ -709,9 +683,7 @@
     if (!box || !retry) return;
     const owned = Array.isArray(state.data?.owned_franchises) ? state.data.owned_franchises : [];
     const listing = owned.find((item) => item && (item.slug === slug || item.id === slug));
-    const target = purpose === "takedown"
-      ? `takedown=${encodeURIComponent(slug)}`
-      : `listing=${encodeURIComponent(listing?.id || slug)}`;
+    const target = `listing=${encodeURIComponent(listing?.id || slug)}`;
     // The same address with an anchor only scrolls, so a link to the current page gets one more parameter.
     let query = `?tab=summary&${target}`;
     if (query === window.location.search) query += "&muat=1";
@@ -761,7 +733,7 @@
     // The profile carries a bounded history, so ask for this target's own revisions when none is in it (F11), and
     // again while a send is unconfirmed (F11-A). A disabled form has nothing to resume unless the history is too long
     // to hold every revision (F13).
-    const enabled = target.purpose === "takedown" ? data.brand_proof_hides_enabled === true : data.brand_proof_auto_enabled === true;
+    const enabled = data.brand_proof_auto_enabled === true;
     const actionable = enabled || (Array.isArray(data.brand_proofs) && data.brand_proofs.length >= HISTORY_LIMIT);
     const existing = records.get(target.key) || null;
     const resumable = view.action === "certificate" || view.action === "letter";
@@ -841,14 +813,25 @@
             record.op = null;
           } else if (isFileRefusal(response, json)) {
             record.op = null;
+          } else if (isReturnClosed(response, json, op.id)) {
+            record.rows.set(op.id, { ...prior, state: "unverified", reason_code: json.reason_code, reason_message: json.message });
+            record.op = null;
+          }
+        }
+        if (isReturnClosed(response, json, op.id) && !record.op) {
+          for (const name of ["certificate_pdf", "signed_letter_pdf"]) {
+            const input = form.querySelector(`input[name="${name}"]`);
+            if (input) input.value = "";
           }
         }
         paintProofForm(form, target);
       }
     }
-    // A later stage than the one sent from means the file arrived, whether this answer or a read said so.
+    // A later stage than the one sent from means the file arrived, whether this answer or a read said so. A confirmed
+    // closed reply means it did not.
     const now = record.rows.get(prior.id);
-    return { response, json, mine, row: !record.op && now.state !== prior.state ? now : null };
+    const closed = isReturnClosed(response, json, prior.id) && !record.op;
+    return { response, json, mine, closed, row: !closed && !record.op && now.state !== prior.state ? now : null };
   }
 
   async function submitBrandProofForm(form) {
@@ -899,15 +882,11 @@
           return;
         }
         setStatus(msg);
-        if (json?.error === "CAPACITY_UNCONFIRMED" || (opts.isStart && opts.status === 429 && json?.error === "QUOTA_EXCEEDED")) {
+        if (json?.error === "CAPACITY_UNCONFIRMED" || json?.error === "QUEUE_PAUSED" || (opts.isStart && opts.status === 429 && json?.error === "QUOTA_EXCEEDED")) {
           showProofRefusal(form, purpose, slug);
         }
       };
 
-      if (purpose === "takedown" && !slug) {
-        setStatus("Target keberatan publik tidak ditemukan.");
-        return;
-      }
       if (purpose === "badge" && !slug) {
         setStatus("Pilih penawaran terlebih dahulu.");
         return;
@@ -920,7 +899,7 @@
         return;
       }
       if (view.action === "checking") {
-        setStatus("Dokumen sedang diperiksa.");
+        setStatus(view.row?.state === "letter_check" ? "Surat sedang diperiksa." : "Sertifikat sedang diperiksa.");
         return;
       }
       if (view.action === "unresolved") {
@@ -929,7 +908,7 @@
         return;
       }
       if (view.action === "letter" && !letterFile) {
-        setStatus("Pilih surat otorisasi bertanda tangan.");
+        setStatus("Pilih surat yang sudah ditandatangani.");
         return;
       }
       if (view.action !== "letter" && letterFile && !certFile) {
@@ -937,28 +916,21 @@
         return;
       }
       if (view.action === "certificate" && !certFile) {
-        setStatus("Pilih PDF asli sertifikat DJKI.");
+        setStatus("Pilih sertifikat merek asli dari DJKI.");
         return;
       }
 
       let row = view.row;
       if (view.action === "start") {
-        const grantType = purpose === "takedown" ? "takedown_owner" : String(fd.get("grant_type") || "owner");
         const payload = {
           action: "start",
           purpose,
-          grant_type: grantType,
+          grant_type: "owner",
           slug,
           claimed_registration_number: String(fd.get("claimed_registration_number") || "").trim(),
           claimed_class: String(fd.get("claimed_class") || "").trim(),
         };
-        if (grantType === "licensee") {
-          payload.licensee_name = String(fd.get("licensee_name") || "").trim();
-          payload.permitted_operation = String(fd.get("permitted_operation") || "").trim();
-          payload.territory = String(fd.get("territory") || "Indonesia").trim();
-          payload.permission_end = String(fd.get("permission_end") || "").trim();
-        }
-        setStatus("Memulai pemeriksaan bukti merek...");
+        setStatus("Memulai pemeriksaan nama...");
         // Immediately before POST, replace only this target's record with a fresh pending one. Earlier reads holding
         // the older reference are obsolete even if they finish after the POST. Finishing this start only clears its
         // own pending flag and never replaces the record or erases a row.
@@ -1007,25 +979,44 @@
         // Bind at once, so a failed upload preserves the ID (F11).
         paintProofForm(form, target);
         if (!certFile) {
-          setStatus("Revisi bukti merek dibuat. Silakan unggah PDF asli sertifikat DJKI.");
+          setStatus("Pemeriksaan dimulai. Unggah sertifikat merek asli dari DJKI.");
           await loadProfile();
           return;
         }
         row = accepted;
       }
 
+      // A file accepted after the target is said again on the redrawn page, for the same sign-in and listing.
+      let lateWarning = "";
+      const reloadProfile = async () => {
+        const signIn = profileOwner;
+        await loadProfile();
+        const redrawn = root.querySelector("[data-brand-proof-form]");
+        const line = redrawn?.querySelector("[data-proof-status]");
+        if (lateWarning && line && profileOwner === signIn && redrawn.getAttribute("data-target-slug") === slug) {
+          line.textContent = lateWarning;
+        }
+      };
       // Sends the file the revision's stage asks for. A row back means the server has it.
       const send = async (prior) => {
         const letter = prior.state === "awaiting_signature";
-        setStatus(letter ? "Mengunggah surat otorisasi bertanda tangan..."
+        setStatus(letter ? "Mengunggah surat yang sudah ditandatangani..."
           : (view.action === "certificate" ? "Mengunggah ulang sertifikat DJKI..." : "Mengunggah sertifikat DJKI..."));
         const sent = await sendProofFile({
           form, records, target, prior, headers, file: letter ? letterFile : certFile, current: submissionCurrent,
         });
         if (!sent.mine()) return null;
+        // The server ended this revision without taking the file.
+        if (sent.closed) {
+          refuse(sent.json, "Waktu pemeriksaan habis.");
+          return null;
+        }
         if (!sent.row) {
-          if (sent.response.ok) setStatus(UNCONFIRMED_MESSAGE);
-          else refuse(sent.json, letter ? "Surat bertanda tangan belum bisa diterima." : "Sertifikat belum bisa diterima.");
+          // An incomplete or mismatched closed reply proves nothing, so its sentence is not shown.
+          if (sent.response.ok || sent.json?.error === "RETURN_WINDOW_CLOSED") setStatus(UNCONFIRMED_MESSAGE);
+          else refuse(sent.json, letter ? "Surat belum bisa diterima." : "Sertifikat belum bisa diterima.");
+        } else if (sent.response.status === 202 && sent.json?.late === true) {
+          lateWarning = sent.json.message;
         }
         return sent.row;
       };
@@ -1033,18 +1024,18 @@
       if (!arrived) return;
       if (row.state === "started" && letterFile) {
         if (arrived.state !== "awaiting_signature") {
-          setStatus("Sertifikat sudah diterima dan antre diperiksa. Surat bertanda tangan hanya dapat diunggah setelah surat otorisasi terbit.");
-          await loadProfile();
+          setStatus("Sertifikat sedang diperiksa. Surat yang sudah ditandatangani baru dapat diunggah setelah surat tersedia.");
+          await reloadProfile();
           return;
         }
         if (!(await send(arrived))) return;
       }
       setStatus(row.state === "awaiting_signature"
-        ? "Surat bertanda tangan diterima dan antre diperiksa."
-        : "Dokumen diterima dan antre diperiksa oleh verifier terjadwal.");
-      await loadProfile();
+        ? "Surat sedang diperiksa."
+        : "Sertifikat sedang diperiksa.");
+      await reloadProfile();
     } catch (err) {
-      setStatus(err?.message || "Terjadi kendala saat mengirim bukti merek.");
+      setStatus(err?.message || "Terjadi kendala saat mengirim berkas.");
     } finally {
       if (activeProofSubmits.get(form) === submitToken) activeProofSubmits.delete(form);
       if (root.querySelector("[data-brand-proof-form]") === form) {
@@ -1057,12 +1048,11 @@
     const dlBtn = event.target.closest("[data-proof-download]");
     const cancelBtn = event.target.closest("[data-proof-cancel]");
     const replaceBtn = event.target.closest("[data-proof-replace]");
-    const inspectBtn = event.target.closest("[data-proof-inspect]");
-    if (!dlBtn && !cancelBtn && !replaceBtn && !inspectBtn) return;
+    if (!dlBtn && !cancelBtn && !replaceBtn) return;
     const stillBound = bindProofAction(null);
     if (!stillBound()) return;
     // A history redrawn under the same page removes the control that was clicked.
-    const control = dlBtn || cancelBtn || replaceBtn || inspectBtn;
+    const control = dlBtn || cancelBtn || replaceBtn;
     const form = root.querySelector("[data-brand-proof-form]");
     const capturedPicker = form ? form.getAttribute("data-picker-seq") : "";
     const sameSelection = () => {
@@ -1088,7 +1078,7 @@
           headers,
         });
         if (!res.ok) {
-          setStatus("Surat otorisasi belum bisa diunduh.");
+          setStatus("Surat belum bisa diunduh.");
           return;
         }
         const blob = await res.blob();
@@ -1098,39 +1088,37 @@
         try {
           const a = document.createElement("a");
           a.href = url;
-          a.download = `surat-otorisasi-${id}.pdf`;
+          a.download = `surat-pernyataan-merek-${id}.pdf`;
           document.body.appendChild(a);
           a.click();
           a.remove();
         } finally {
           window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
-        setStatus("Surat otorisasi berhasil diunduh.");
+        setStatus("Surat diunduh. Tanda tangani melalui akun pribadi VIDA.");
         return;
       }
-      const action = cancelBtn ? "cancel" : (replaceBtn ? "replace" : "request_inspection");
-      const proofId = (cancelBtn || replaceBtn || inspectBtn).getAttribute(
-        cancelBtn ? "data-proof-cancel" : (replaceBtn ? "data-proof-replace" : "data-proof-inspect"),
-      );
+      const action = cancelBtn ? "cancel" : "replace";
+      const proofId = control.getAttribute(cancelBtn ? "data-proof-cancel" : "data-proof-replace");
       const res = await fetch("/trademark-proof", {
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify({ action, proof_id: proofId }),
       });
-      const json = await readProfileJson(res, "Aksi bukti merek gagal.");
+      const json = await readProfileJson(res, "Permintaan gagal.");
       if (!stillBound()) return;
       if (!res.ok || !json.success) {
-        setStatus(json.message || "Aksi bukti merek gagal.");
+        setStatus(json.message || "Permintaan gagal.");
         return;
       }
       const offered = stillOffered();
-      setStatus(json.message || "Status bukti merek diperbarui.");
+      setStatus(json.message || "Status diperbarui.");
       // A confirmed cancellation (including replace, which is a cancellation) refreshes authoritative history
       // on the same profile/render even if a redraw detached its button; other accepted actions need the
       // original picker and control.
       if (stillBound() && (offered || action === "cancel" || action === "replace")) await loadProfile();
     } catch (err) {
-      setStatus(err?.message || "Aksi bukti merek gagal.");
+      setStatus(err?.message || "Permintaan gagal.");
     }
   }
 

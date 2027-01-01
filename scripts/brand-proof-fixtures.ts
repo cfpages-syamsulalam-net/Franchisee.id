@@ -5,6 +5,7 @@
 
 import { generateKeyPairSync, createSign, createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
+import { buildSyntheticTrueType } from "./brand-proof-font";
 
 export const OID = {
   DATA: "1.2.840.113549.1.7.1",
@@ -263,25 +264,113 @@ export function buildDetachedCms(opts: {
   return derSeq(encodeOid(OID.SIGNED_DATA), derElement(0xa0, derSeq(...sdParts)));
 }
 
+// ── The measured DJKI certificate layout, with made-up facts ───────────────────
+// Positions, fonts and the order of the parts follow jobs/part5-letter/djki-real-runs.md (two pages, PDF 1.5,
+// WinAnsi TrueType fonts, an embedded Type0 ArialUnicodeMS with ToUnicode, the word mark only as a picture).
+
+const HELVETICA_ASCII = ("278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 "
+  + "556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 "
+  + "1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 "
+  + "667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 "
+  + "333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 "
+  + "556 556 333 500 278 556 500 722 500 500 500 334 260 334 584").split(" ").map(Number);
+
+// The Type0 font's codes are not the characters themselves: code = character - 29, as in a real subset.
+const CID_SHIFT = 29;
+
 function pdfEscape(text: string): string {
   return String(text ?? "").replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
 }
 
-export function buildSyntheticDjkiCertPdf(opts: {
+const MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
+/** "2033-04-05" as the certificate prints it, "5 April 2033". An impossible day is printed as it stands. */
+export function indonesianDate(iso: string): string {
+  const [year, month, day] = iso.split("-").map(Number);
+  return `${day} ${MONTHS[month - 1]} ${year}`;
+}
+
+const hex4 = (value: number) => value.toString(16).padStart(4, "0").toUpperCase();
+
+function toUnicodeMap(broken?: "conflict" | "huge" | "missing" | "usecmap"): string {
+  const range = (low: number, high: number) => `<${hex4(low - CID_SHIFT)}> <${hex4(high - CID_SHIFT)}> <${hex4(low)}>`;
+  // One sequential range, one array range, one single character: the three forms a map may use.
+  const listed = [..."0123456789"].map((c) => `<${hex4(c.charCodeAt(0))}>`).join(" ");
+  const ranges = [range(32, 47), `<${hex4(48 - CID_SHIFT)}> <${hex4(57 - CID_SHIFT)}> [${listed}]`, range(58, 64)];
+  // The letters in pairs: 34 ranges in all, as many as the real files carry. "missing" leaves out "A" and "B".
+  for (let low = broken === "missing" ? 67 : 65; low < 126; low += 2) ranges.push(range(low, low + 1));
+  if (broken === "conflict") ranges.push(`<${hex4(65 - CID_SHIFT)}> <${hex4(65 - CID_SHIFT)}> <005A>`);
+  if (broken === "huge") ranges.push("<1000> <FFFF> <0041>", "<0100> <0FFF> <0041>", "<0062> <00FF> <0041>");
+  return [
+    "/CIDInit /ProcSet findresource begin", "12 dict begin", "begincmap",
+    ...(broken === "usecmap" ? ["/Adobe-Identity-UCS usecmap"] : []),
+    "/CIDSystemInfo << /Registry (TTX+0) /Ordering (T42UV) /Supplement 0 >> def", "/CMapName /TTX+0 def", "/CMapType 2 def",
+    "1 begincodespacerange", "<0000> <FFFF>", "endcodespacerange",
+    `${ranges.length} beginbfrange`, ...ranges, "endbfrange",
+    "1 beginbfchar", "<0200> <00E9>", "endbfchar",
+    "endcmap", "CMapName currentdict /CMap defineresource pop", "end", "end",
+  ].join("\n") + "\n";
+}
+
+/**
+ * A stand-in for the certificate's JPEG: a real frame header with the size, a metadata segment that must not survive,
+ * and the brand's text in a comment. Only the test decoder (brand-proof-offline-test.py) opens it, turning that text
+ * into the first pixels, so that a test reader can "read" the picture and nothing else.
+ */
+export function syntheticPicture(brand: string, width = 120, height = 60): Uint8Array {
+  const segment = (marker: number, body: Uint8Array) => concatBytes(
+    new Uint8Array([0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 0xff]), body);
+  return concatBytes(
+    new Uint8Array([0xff, 0xd8]),
+    segment(0xe1, enc.encode("Exif SECRET_PICTURE_METADATA")),
+    segment(0xc0, new Uint8Array([8, height >> 8, height & 0xff, width >> 8, width & 0xff, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1])),
+    segment(0xfe, enc.encode(brand)),
+    new Uint8Array([0xff, 0xd9]),
+  );
+}
+
+// The brand each made-up certificate shows, by the digest of the file: what a test reader is expected to answer.
+export const certificateBrands = new Map<string, string>();
+
+export type CertificateOptions = {
   signerKey: any;
   signerCert: SyntheticKeyCert;
   extraCerts?: Uint8Array[];
+  /** One of the three measured samples: their row positions and line counts. */
+  geometry?: 1 | 2 | 3;
+  /** The bytes of the two picture objects, in place of the made-up ones. */
+  pictureBytes?: { page1: Uint8Array; page2: Uint8Array };
   heading?: string;
+  title?: string;
   registrationNumber?: string;
+  headerNumber?: string;
+  footerNumber?: string;
+  /** Shown only as the picture. */
   brandName?: string;
-  markType?: string;
   trademarkClass?: string;
+  goodsClass?: string;
   goodsServices?: string;
+  /** The holder's name, one entry per printed line; numbered entries are several holders. */
   holderLines?: string[];
+  holderLinesPage2?: string[];
   addressLines?: string[];
+  addressLinesPage2?: string[];
+  /** The test-only holder-category line; null leaves it out. */
+  holderCategory?: string | null;
+  /** Tanggal Penerimaan and the printed last day of protection. */
   startDate?: string;
   endDate?: string;
-  status?: string;
+  receivedPage2?: string;
+  filingDate?: string;
+  endText?: string;
+  pictureBrandPage1?: string;
+  extraPicture?: 1 | 2;
+  separatePictureObjects?: boolean;
+  /** Extra string shown on page 2, for layout faults: [x, y, text]. */
+  strayText?: [number, number, string];
+  toUnicode?: "conflict" | "huge" | "missing" | "usecmap";
+  cidToGid?: string;
+  fontFile?: boolean;
   hashAlg?: "sha1" | "sha256";
   subFilter?: string;
   compressStreams?: boolean;
@@ -292,61 +381,279 @@ export function buildSyntheticDjkiCertPdf(opts: {
   tamperDigest?: boolean;
   /** Extra bytes left out of the signed range around the /Contents token (the signature stays valid). */
   gapPadding?: { before: number; after: number };
-}): Uint8Array {
+};
+
+type Row = { x: number; y: number; font: "F1" | "F2" | "F3" | "F4" | "F5"; size: number; text: string };
+
+// A code of the Type0 font: its own number, not the character's.
+const cidCode = (c: string) => (c === "é" ? 0x200 : c.charCodeAt(0) - CID_SHIFT);
+const octal = (byte: number) => `\\${byte.toString(8).padStart(3, "0")}`;
+
+function showRow({ x, y, font, size, text }: Row, index: number): string {
+  const literal = (part: string) => `(${pdfEscape(part)})`;
+  const cid = (part: string) => `<${[...part].map((c) => hex4(cidCode(c))).join("")}>`;
+  // The real files write the two-byte font as literal strings; hex appears too.
+  const cidLiteral = (part: string) => `(${[...part].map((c) => octal(cidCode(c) >> 8) + octal(cidCode(c) & 0xff)).join("")})`;
+  const show = font !== "F4" ? literal : index % 4 === 3 ? cid : cidLiteral;
+  const middle = Math.ceil(text.length / 2);
+  // Plain Tj and TJ with a negative or a positive adjustment take turns, under Tm or Td, as real files mix them.
+  const operator = index % 3 && text.length > 1
+    ? `[${show(text.slice(0, middle))} ${index % 3 === 1 ? -8 : 6.5} ${show(text.slice(middle))}] TJ` : `${show(text)} Tj`;
+  const place = index % 2 ? `${x} ${y} Td` : `1 0 0 1 ${x} ${y} Tm`;
+  return `BT /${font} ${size} Tf 0 Tc 0 Tw ${place} ${operator} ET`;
+}
+
+function wrapWords(text: string, width: number): string[] {
+  const lines: string[] = [];
+  for (const word of text.split(" ")) {
+    if (lines.length && lines[lines.length - 1].length + 1 + word.length <= width) lines[lines.length - 1] += ` ${word}`;
+    else lines.push(word);
+  }
+  return lines;
+}
+
+// The three measured samples (djki-real-runs.md): the printed lines of the holder block on each page, and the baselines
+// below it. A case with more lines than its sample moves the rows below them down.
+const SAMPLES = {
+  1: { lines: [3, 4], received: 625.7, classY: 683.6, colour: 650.6, etiket: 594.6, goods: 424.3 },
+  2: { lines: [8, 8], received: 545.7, classY: 629.6, colour: 596.6, etiket: 540.6, goods: 368.3 },
+  3: { lines: [10, 13], received: 513.7, classY: 562.6, colour: 491.6, etiket: 435.6, goods: 265.3 },
+} as const;
+// Made-up addresses with the line counts of the samples, page one and page two.
+const ADDRESSES: Record<1 | 2 | 3, [string[], string[]]> = {
+  1: [["Jl. Contoh 7, Kelurahan Sintetis,", "Indonesia"], ["Jl. Contoh 7,", "Kelurahan Sintetis,", "Indonesia"]],
+  2: [0, 1].map(() => ["Jl. Contoh 7", "RT 01 RW 02", "Kelurahan Sintetis", "Kecamatan Contoh", "Kota Rekaan",
+    "Provinsi Rekaan 12345", "Indonesia"]) as [string[], string[]],
+  3: [["Jl. Contoh 7,", "Kelurahan Sintetis,", "Kecamatan Contoh,", "Kota Rekaan,", "Indonesia, 12345",
+    "Alamat Surat Menyurat:", "Jalan Rekaan Raya 9,", "Provinsi Rekaan,", "Indonesia, 12345"],
+  ["Jl. Contoh 7,", "Kelurahan Sintetis,", "Kecamatan", "Contoh,", "Kota Rekaan,", "Indonesia, 12345",
+    "Alamat Surat Menyurat:", "Jalan Rekaan", "Raya 9,", "Provinsi", "Rekaan,", "Indonesia, 12345"]],
+};
+
+// Holder text mixed into the address (reviews 18 and 19). Each entry is the printed lines from the address mark on:
+// text in front of or after a street, or on the line below it, is never cut off with the address.
+const IN_FRONT = ["Ltd,", "PT Rekaan,", "qq Andi,", "dan Andi,", "Andi Rekaan,"];
+export const MIXED_ADDRESS_LINES: string[][] = [
+  ...IN_FRONT.flatMap((text) => ["No.", "Nomor"].map((word) => `${text} Jalan Mawar ${word} 7`)),
+  "Ltd, Taman Rekaan Nomor 9", "Widodo No. 7", "No. 7", "Taman PT Rekaan No. 7", "Taman Andi dan Sari No. 7",
+  "Jalan Mawar No. 7, Ltd", "Jalan Mawar Nomor 7 qq Andi", "Jl. Mawar 7, P.T. A.",
+  "Jl. Mawar 7; dan Andi Rekaan", "Taman Asri No. 7 dan Andi", "RT 01 RW 02 dan Andi", "Alamat: Jl. A 7 dan Andi",
+  "Jl. Mawar 7; 2. Andi Rekaan",
+].map((line) => [line]).concat([
+  ["Jl. Mawar 7", "dan Andi Rekaan"],
+  ["Jl. Mawar 7", "Kota Rekaan, 2. Andi Rekaan"],
+  ["Jl. Mawar 7,", "Kota Rekaan & Andi Rekaan"],
+]).concat([
+  // Review 20: a list marker, initials or a word printed on one line, and broken at each space between lines.
+  ["Kota Rekaan, 2) Andi Rekaan"], ["Kota Rekaan, 2 . Andi Rekaan"], ["Kota Rekaan, 2 ) Andi Rekaan"],
+  ["Kota Rekaan, 2.", "Andi Rekaan"], ["Kota Rekaan, 2)", "Andi Rekaan"],
+  ["Kota Rekaan, 2", ". Andi Rekaan"], ["Kota Rekaan, 2", ") Andi Rekaan"],
+  ["Kota Rekaan, 2. PT Contoh"], ["Kota Rekaan, 2.", "PT Contoh"], ["Kota Rekaan, 2)", "PT Contoh"],
+  ["Kota Rekaan, 2", ". PT Contoh"],
+  ["Kota Rekaan, D. A. N. Andi"], ["Kota Rekaan, D.", "A. N. Andi"], ["Kota Rekaan, D. A.", "N. Andi"],
+  ["Kota Rekaan, D.", "A.", "N. Andi"],
+  ["Kota Rekaan, qq Andi"], ["Kota Rekaan, PT Rekaan"],
+].map((lines) => ["Jl. Mawar 7", ...lines]), [
+  // Initials that start on the line of the address mark and end below it.
+  ["Jl. Mawar Blok D", "A. N. Andi Rekaan"],
+]);
+
+/** A sample as the real files are: no holder-category line. */
+export const measured = (geometry: 1 | 2 | 3) => ({ geometry, holderCategory: null });
+
+/** The text of both pages and where the two pictures of the word mark go. */
+function certificatePages(opts: CertificateOptions) {
+  const geometry = opts.geometry ?? 1;
+  const registration = opts.registrationNumber ?? "IDM000123456";
+  const start = opts.startDate ?? "2023-04-05";
+  const end = opts.endDate ?? "2033-04-05";
+  const trademarkClass = opts.trademarkClass ?? "43";
+  const holder = opts.holderLines ?? ["Budi Sintetis"];
+  const sample = SAMPLES[geometry];
+  const address = opts.addressLines ?? ADDRESSES[geometry][0];
+  const addressTwo = opts.addressLinesPage2 ?? opts.addressLines ?? ADDRESSES[geometry][1];
+  const page1: Row[] = [];
+  const add = (rows: Row[], x: number, y: number, font: Row["font"], size: number, text: string) =>
+    rows.push({ x, y: Math.round(y * 10) / 10, font, size, text });
+
+  add(page1, 233.9, 812.9, "F2", 12, "REPUBLIK INDONESIA");
+  add(page1, 144.6, 798.4, "F2", 12, opts.heading ?? "KEMENTERIAN HUKUM DAN HAK ASASI MANUSIA");
+  add(page1, 201.7, 769.1, "F2", 20, opts.title ?? "SERTIFIKAT MEREK");
+  add(page1, 58, 726.7, "F3", 11, "Menteri Hukum dan Hak Asasi Manusia atas nama Negara Republik Indonesia berdasarkan");
+  add(page1, 58, 714, "F3", 11, "Undang-Undang Nomor 20 Tahun 2016 Tentang Merek, memberikan hak Merek kepada:");
+  if (opts.holderCategory !== null) add(page1, 58, 698, "F3", 10, `Kategori Pemilik: ${opts.holderCategory ?? "Perorangan"}`);
+  add(page1, 58, 682.7, "F3", 12, "Nama dan alamat");
+  add(page1, 58, 669, "F3", 12, "Pemegang Merek");
+  add(page1, 236.3, 682.7, "F3", 12, ":");
+  const block = [...holder, ...address];
+  block.forEach((line, i) => add(page1, 248, 681.2 - 16.1 * i, "F4", 12, line));
+  const received = sample.received - 16.1 * Math.max(0, block.length - sample.lines[0]);
+  const numberRow = received - 28;
+  const etiket = received - 56;
+  const protection = etiket - 131;
+  for (const [y, label] of [[received, "Tanggal Penerimaan"], [numberRow, "Nomor Pendaftaran"], [etiket, "Etiket Merek"]] as const) {
+    add(page1, 58, y, "F3", 12, label);
+    add(page1, 236.3, y, "F3", 12, ":");
+  }
+  add(page1, 248, received, "F3", 12, indonesianDate(start));
+  add(page1, 248, numberRow, "F3", 12, registration);
+  add(page1, 58, protection, "F3", 11, "Perlindungan hak atas Merek tersebut diberikan untuk jangka waktu 10 (sepuluh) tahun terhitung");
+  add(page1, 58, protection - 12.7, "F3", 11,
+    `sejak tanggal penerimaan sampai dengan tanggal ${opts.endText ?? indonesianDate(end)}, dan jangka waktu perlindungan itu`);
+  add(page1, 58, protection - 25.3, "F3", 11, "dapat diperpanjang. (Pasal 35)");
+  add(page1, 259.1, protection - 97, "F3", 12, "a.n. MENTERI HUKUM DAN HAK ASASI MANUSIA");
+  add(page1, 298.1, protection - 224, "F5", 12, "Pejabat Sintetis, S.H.");
+  add(page1, 334.6, protection - 238, "F1", 12, "NIP: 000000000000000000");
+
+  const page2: Row[] = [];
+  for (const [x, y] of [[63, 861.5], [63, 835.5], [328, 861.5], [328, 835.5]]) add(page2, x, y, "F3", 11, "(999)");
+  add(page2, 98, 861.5, "F3", 11, "MEREK INDONESIA");
+  add(page2, 98, 835.5, "F3", 11, "DIREKTORAT JENDERAL");
+  add(page2, 98, 818.5, "F3", 11, "KEKAYAAN INTELEKTUAL");
+  add(page2, 368, 861.5, "F3", 11, opts.headerNumber ?? registration);
+  add(page2, 368, 835.5, "F3", 11, "5 Mei 2024");
+  const left: [number, string, string, number][] = [
+    [779.6, "Nomor Permohonan", "D002023000001", 223],
+    [755.6, "Tanggal Pengajuan", indonesianDate(opts.filingDate ?? "2023-03-20"), 221],
+    [733.6, "Tanggal Penerimaan", indonesianDate(opts.receivedPage2 ?? start), 223],
+  ];
+  for (const [y, label, value, x] of left) {
+    add(page2, 63, y, "F3", 10, "(999)");
+    add(page2, 103, y, "F3", 10, label);
+    add(page2, 212, y, "F3", 10, ":");
+    add(page2, x, y, "F3", 10, value);
+  }
+  add(page2, 370, 779.6, "F3", 10, "Nama dan Alamat Pemilik Merek:");
+  const blockTwo = [...(opts.holderLinesPage2 ?? holder), ...addressTwo];
+  blockTwo.forEach((line, i) => add(page2, 370, 763.3 - 13.4 * i, "F4", 10, line));
+  const down = 13.4 * Math.max(0, blockTwo.length - sample.lines[1]);
+  const classY = sample.classY - down;
+  add(page2, 104, classY, "F3", 10, "Kelas Barang/Jasa");
+  add(page2, 211, classY, "F3", 10, ":");
+  add(page2, 223, classY, "F3", 10, trademarkClass);
+  add(page2, 369, classY, "F3", 10, "Nama dan Alamat Konsultan HKI:");
+  // Only the third sample names a consultant, below that heading.
+  if (geometry === 3) {
+    add(page2, 370, classY - 17.3, "F4", 10, "Konsultan Rekaan, S.H.");
+    ["Jl. Konsultan 99,", "Gedung Rekaan Lantai 2,", "Kota Rekaan, Provinsi Rekaan,", "Indonesia, 99999."]
+      .forEach((line, i) => add(page2, 370, classY - 44.3 - 13.4 * i, "F4", 10, line));
+  }
+  const colour = sample.colour - down;
+  add(page2, 103, classY - 14, "F3", 10, "(NCL 12)");
+  add(page2, 103, colour, "F3", 10, "Uraian warna");
+  add(page2, 212, colour, "F3", 10, ":");
+  add(page2, 103, colour - 15, "F3", 10, "merah dan putih");
+  const etiketTwo = sample.etiket - down;
+  add(page2, 370, etiketTwo, "F3", 10, "Contoh Etiket:");
+  const goods = sample.goods - down;
+  add(page2, 103, goods, "F4", 10, "Uraian Barang/Jasa");
+  add(page2, 103, goods - 24.9, "F3", 10, `Kelas ${opts.goodsClass ?? trademarkClass} :`);
+  const described = opts.goodsServices ?? "kafe dan restoran";
+  const wrapped = wrapWords(`=== ${described} ===`, geometry === 3 ? 30 : 90);
+  wrapped.forEach((line, i) => add(page2, 103, goods - 36.4 - 11.5 * i, "F3", 10, line));
+  add(page2, 463.8, 32.5, "F3", 11, opts.footerNumber ?? registration);
+  add(page2, 294.9, 32.5, "F3", 11, "[ 9 ]");
+  if (opts.strayText) add(page2, opts.strayText[0], opts.strayText[1], "F3", 10, opts.strayText[2]);
+
+  // Pictures: [x, y, width, height]. Page one's sits under "Etiket Merek", page two's under "Contoh Etiket". Page one
+  // also carries three decorations outside every measured region, so that it draws six pictures and page two two.
+  const picture1: number[] = [248, etiket - 70, 120, 60];
+  const picture2: number[] = [370, etiketTwo - 70, 120, 60];
+  const decorations = [[40, 870, 30, 30], [420, protection - 210, 50, 40], [40, 40, 40, 40]];
+  return { page1, page2, picture1, picture2, decorations };
+}
+
+// Printable ASCII and é, at the glyph numbers `cidCode` writes (the CID font maps a CID to the same glyph number).
+let cidFont: Uint8Array | null = null;
+function syntheticCidFont() {
+  cidFont ??= buildSyntheticTrueType([
+    ...Array.from({ length: 95 }, (_, i) => ({ gid: 32 + i - CID_SHIFT, char: String.fromCharCode(32 + i), width: Number(HELVETICA_ASCII[i]) })),
+    { gid: cidCode("é"), char: "é", width: 556 },
+  ], { padTo: 425 * 1024 });
+  return cidFont;
+}
+
+export function buildSyntheticDjkiCertPdf(opts: CertificateOptions): Uint8Array {
   const hashAlg = opts.hashAlg || "sha1";
   const subFilter = opts.subFilter || "adbe.pkcs7.detached";
-  const page1Ops = [
-    ...(opts.page1PrefixOps ? [opts.page1PrefixOps] : []),
-    "BT", "/F1 11 Tf",
-    `1 0 0 1 60 790 Tm (${pdfEscape(opts.heading ?? "KEMENTERIAN HUKUM DAN HAK ASASI MANUSIA")}) Tj`,
-    "1 0 0 1 60 770 Tm (DIREKTORAT JENDERAL KEKAYAAN INTELEKTUAL) Tj",
-    `1 0 0 1 40 720 Tm (Nomor Registrasi: ${pdfEscape(opts.registrationNumber ?? "IDM000123456")}) Tj`,
-    `1 0 0 1 40 700 Tm (Merek: ${pdfEscape(opts.brandName ?? "Kopi Sintetis")}) Tj`,
-    `1 0 0 1 40 680 Tm (Jenis Merek: ${pdfEscape(opts.markType ?? "Merek Kata")}) Tj`,
-    `1 0 0 1 40 660 Tm (Status: ${pdfEscape(opts.status ?? "Terdaftar")}) Tj`,
-    `1 0 0 1 40 640 Tm (Tanggal Dimulai: ${pdfEscape(opts.startDate ?? "2020-01-01")}) Tj`,
-    `1 0 0 1 40 620 Tm (Tanggal Berakhir: ${pdfEscape(opts.endDate ?? "2030-01-01")}) Tj`,
-    "1 0 0 1 40 530 Tm (Pemegang:) Tj",
-    ...(opts.holderLines ?? ["1. Budi", "Sintetis"]).map((line, i) => `1 0 0 1 220 ${530 - i * 14} Tm (${pdfEscape(line)}) Tj`),
-    ...(opts.addressLines ?? ["Jl. Rahasia Privat No. 99", "SECRET_ADDR_MARKER Jakarta"]).map((line, i) => `1 0 0 1 410 ${530 - i * 14} Tm (${pdfEscape(line)}) Tj`),
-    "ET",
+  const { page1, page2, picture1, picture2, decorations } = certificatePages(opts);
+  const draw = (name: string, [x, y, w, h]: number[]) => `q ${w} 0 0 ${h} ${x} ${y} cm /${name} Do Q`;
+  // A border picture behind everything and an emblem above the title, as real certificates carry several pictures.
+  const content = (rows: Row[], pictures: string[], emblems: number[][] = []) => [
+    "q 612 0 0 936 0 0 cm /Bg Do Q", "0 g 0.5 w [3 2] 0 d 1 J 40 850 m 40 860 l S", ...emblems.map((place) => draw("Emb", place)),
+    ...rows.map(showRow), ...pictures,
   ].join("\n") + "\n";
+  const extra = (page: 1 | 2, [x, y]: number[]) => (opts.extraPicture === page ? [draw("Emb", [x + 125, y, 40, 40])] : []);
+  const page1Ops = (opts.page1PrefixOps ? `${opts.page1PrefixOps}\n` : "")
+    + content(page1, [draw("Etk", picture1), ...extra(1, picture1)], [[280, 840, 50, 40], ...decorations]);
+  const page2Ops = content(page2, [draw("Etk2", picture2), ...extra(2, picture2)]);
 
-  const page2Ops = [
-    "BT", "/F1 10 Tf",
-    `1 0 0 1 40 760 Tm (Kelas: ${pdfEscape(opts.trademarkClass ?? "43")}) Tj`,
-    `1 0 0 1 40 740 Tm (Barang/Jasa: ${pdfEscape(opts.goodsServices ?? "Jasa penyediaan makanan dan minuman, kafe dan restoran")}) Tj`,
-    "ET",
-  ].join("\n") + "\n";
-
-  const p1Raw = enc.encode(page1Ops);
-  const p2Raw = enc.encode(page2Ops);
-  const p1Bytes = opts.compressStreams ? new Uint8Array(deflateSync(p1Raw)) : p1Raw;
-  const p2Bytes = opts.compressStreams ? new Uint8Array(deflateSync(p2Raw)) : p2Raw;
-  const flateAttr = opts.compressStreams ? " /Filter /FlateDecode" : "";
   const reserveHexLen = 8192;
   const dummyBr = `[0000000000 0000000000 0000000000 0000000000]`;
   const sigDict = `<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /${subFilter} /ByteRange ${dummyBr} /Contents <${"0".repeat(reserveHexLen)}> >>`;
+
+  const brand = opts.brandName ?? "Kopi Sintetis";
+  const widths = HELVETICA_ASCII.join(" ");
+  const simple = (base: string) => `<< /Type /Font /Subtype /TrueType /BaseFont /${base} /Encoding /WinAnsiEncoding `
+    + `/FirstChar 32 /LastChar 126 /Widths [${widths}] >>`;
+  const cidWidths = `[${32 - CID_SHIFT} [${HELVETICA_ASCII.slice(0, 16).join(" ")}] ${48 - CID_SHIFT} ${57 - CID_SHIFT} 556 `
+    + `${58 - CID_SHIFT} [${HELVETICA_ASCII.slice(26).join(" ")}] 512 [556]]`;
+
+  // Objects by number: 1 catalog, 2 pages, 3-4 the pages, 5-6 their contents, 7 signature, 8 widget, then the rest.
+  const objects: (string | { dict: string; data: Uint8Array })[] = [];
+  const stream = (dict: string, data: Uint8Array | string, compress = false) => {
+    const raw = typeof data === "string" ? enc.encode(data) : data;
+    return compress ? { dict: `${dict} /Filter /FlateDecode`, data: new Uint8Array(deflateSync(raw)) } : { dict, data: raw };
+  };
+  const image = (jpeg: Uint8Array) => stream(
+    "/Type /XObject /Subtype /Image /Width 120 /Height 60 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+    jpeg);
+  const fonts = "/Font << /F1 9 0 R /F2 10 0 R /F3 11 0 R /F4 12 0 R /F5 13 0 R >>";
+  const differs = opts.pictureBrandPage1 !== undefined || opts.separatePictureObjects || opts.pictureBytes !== undefined;
+  const resources = (etiketObject: string) => `<< ${fonts} /XObject << /Bg 18 0 R /Emb 19 0 R ${etiketObject} >> >>`;
+  const annots = opts.unsigned ? "" : " /Annots [8 0 R]";
+  objects[1] = `<< /Type /Catalog /Pages 2 0 R${opts.unsigned ? "" : " /AcroForm << /Fields [8 0 R] /SigFlags 3 >>"} >>`;
+  objects[2] = "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>";
+  objects[3] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 936] /Resources ${resources("/Etk 20 0 R")} /Contents 5 0 R${annots} >>`;
+  objects[4] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 936] /Resources ${resources(`/Etk2 ${differs ? 21 : 20} 0 R`)} /Contents 6 0 R >>`;
+  objects[5] = stream("", page1Ops, opts.compressStreams);
+  objects[6] = stream("", page2Ops, opts.compressStreams);
+  objects[7] = opts.unsigned ? "<< >>" : sigDict;
+  objects[8] = opts.unsigned ? "<< >>" : "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Signature1) /V 7 0 R /Rect [0 0 0 0] /P 3 0 R >>";
+  objects[9] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+  objects[10] = simple("BookAntiqua-Bold");
+  objects[11] = simple("ArialMT");
+  objects[12] = "<< /Type /Font /Subtype /Type0 /BaseFont /ArialUnicodeMS /Encoding /Identity-H /DescendantFonts [14 0 R] /ToUnicode 16 0 R >>";
+  objects[13] = simple("Arial-BoldMT");
+  objects[14] = "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ArialUnicodeMS /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> "
+    + `/CIDToGIDMap ${opts.cidToGid ?? "/Identity"} /DW 1000 /W ${cidWidths} /FontDescriptor 15 0 R >>`;
+  objects[15] = "<< /Type /FontDescriptor /FontName /ArialUnicodeMS /Flags 4 /FontBBox [0 -200 1000 800] /ItalicAngle 0 /Ascent 800 /Descent -200 "
+    + `/CapHeight 700 /StemV 80${opts.fontFile === false ? "" : " /FontFile2 17 0 R"} >>`;
+  objects[16] = stream("", toUnicodeMap(opts.toUnicode), true);
+  // A usable TrueType program with the CID font's own glyph IDs and widths, padded to the size the real files embed
+  // (about 425 KB decoded) so that the reading budget is still measured at that size.
+  objects[17] = stream("", syntheticCidFont(), true);
+  objects[18] = stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", new Uint8Array([0xff]), true);
+  objects[19] = stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", new Uint8Array([0]), true);
+  objects[20] = opts.pictureBytes ? image(opts.pictureBytes.page1) : image(syntheticPicture(opts.pictureBrandPage1 ?? brand));
+  if (differs) objects[21] = image(opts.pictureBytes ? opts.pictureBytes.page2 : syntheticPicture(brand));
 
   const chunks: Uint8Array[] = [];
   const offsets: number[] = [0];
   let off = 0;
   const push = (s: string | Uint8Array) => { const b = typeof s === "string" ? enc.encode(s) : s; chunks.push(b); off += b.length; };
-  const obj = (n: number, body: string) => { offsets[n] = off; push(`${n} 0 obj\n${body}\nendobj\n`); };
-
   push("%PDF-1.5\n");
-  obj(1, `<< /Type /Catalog /Pages 2 0 R${opts.unsigned ? "" : " /AcroForm << /Fields [8 0 R] /SigFlags 3 >>"} >>`);
-  obj(2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>");
-  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R${opts.unsigned ? "" : " /Annots [8 0 R]"} >>`);
-  obj(4, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>");
-  obj(5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
-  offsets[6] = off; push(`6 0 obj\n<< /Length ${p1Bytes.length}${flateAttr} >>\nstream\n`); push(p1Bytes); push("\nendstream\nendobj\n");
-  offsets[7] = off; push(`7 0 obj\n<< /Length ${p2Bytes.length}${flateAttr} >>\nstream\n`); push(p2Bytes); push("\nendstream\nendobj\n");
-  if (!opts.unsigned) {
-    obj(8, `<< /Type /Annot /Subtype /Widget /FT /Sig /T (Signature1) /V 9 0 R /Rect [0 0 0 0] /P 3 0 R >>`);
-    obj(9, sigDict);
+  for (let n = 1; n < objects.length; n += 1) {
+    const object = objects[n];
+    offsets[n] = off;
+    if (typeof object === "string") push(`${n} 0 obj\n${object}\nendobj\n`);
+    else {
+      push(`${n} 0 obj\n<< ${object.dict} /Length ${object.data.length} >>\nstream\n`);
+      push(object.data);
+      push("\nendstream\nendobj\n");
+    }
   }
-  const objCount = opts.unsigned ? 8 : 10;
+  const objCount = objects.length;
   const xrefOff = off;
   let xref = `xref\n0 ${objCount}\n0000000000 65535 f \n`;
   for (let i = 1; i < objCount; i += 1) xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
@@ -354,7 +661,11 @@ export function buildSyntheticDjkiCertPdf(opts: {
   push(xref);
 
   let pdf = concatBytes(...chunks);
-  if (opts.unsigned) return opts.appendedBytes ? concatBytes(pdf, opts.appendedBytes) : pdf;
+  const finish = (bytes: Uint8Array) => {
+    certificateBrands.set(createHash("sha256").update(bytes).digest("hex"), brand);
+    return bytes;
+  };
+  if (opts.unsigned) return finish(opts.appendedBytes ? concatBytes(pdf, opts.appendedBytes) : pdf);
 
   const text = new TextDecoder("latin1").decode(pdf);
   const cIdx = text.indexOf("/Contents <") + "/Contents <".length - 1;
@@ -379,7 +690,7 @@ export function buildSyntheticDjkiCertPdf(opts: {
   pdf.set(enc.encode(cmsHex.padEnd(reserveHexLen, "0")), cIdx + 1);
   if (opts.corruptByteAfterSign !== undefined) pdf[opts.corruptByteAfterSign] ^= 0x01;
   if (opts.appendedBytes) pdf = concatBytes(pdf, opts.appendedBytes);
-  return pdf;
+  return finish(pdf);
 }
 
 export function signAuthorizationLetterIncremental(

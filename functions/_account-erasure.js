@@ -292,7 +292,7 @@ const PROOF_COLUMNS = columns(
   "id purpose site_id publication_id franchise_id requester_user_id requester_identity_id target_owner_user_id target_slug state reason_code grant_type material_generation snapshot_digest policy_version activation_version operation_token lease_token lease_owner lease_expires_at next_eligible_at upload_deadline_at challenge_expires_at effective_end_at decision_at withdrawn_at withdrawal_reason created_at updated_at summary_purge_due_at"
 );
 const PROOF_PRIVATE_COLUMNS = columns(
-  "id private_summary_json signing_time_untrusted attestation_id attestation_version holder_display_name grantee_account_ref permitted_operation territory claimed_registration_number claimed_class challenge_hash statement_digest base_pdf_sha256 certificate_sha256 signed_letter_sha256 stage1_operation_id stage1_fingerprint stage2_operation_id stage2_fingerprint cert_brand_name registration_canonical"
+  "id private_summary_json signing_time_untrusted attestation_id attestation_version holder_display_name grantee_account_ref permitted_operation territory claimed_registration_number claimed_class challenge_hash statement_digest base_pdf_sha256 certificate_sha256 signed_letter_sha256 stage1_operation_id stage1_fingerprint stage2_operation_id stage2_fingerprint cert_brand_name registration_canonical holder_kind name_match_registration linkage_method letter_profile evidence_valid_until"
 );
 const PROOF_FILE_COLUMNS = columns(
   "id proof_id role object_key object_version size_bytes sha256 receipt_sha256 state cancel_requested_at purge_due_at deleted_at attempts last_error created_at updated_at"
@@ -302,7 +302,7 @@ const PROOF_CHALLENGE_COLUMNS = columns(
 );
 /** What the scrub clears on every captured proof, whatever its state. */
 const PROOF_CLEARED = columns(
-  "requester_identity_id private_summary_json signing_time_untrusted attestation_id attestation_version summary_purge_due_at holder_display_name grantee_account_ref permitted_operation territory claimed_registration_number claimed_class challenge_hash statement_digest base_pdf_sha256 certificate_sha256 signed_letter_sha256 stage1_operation_id stage1_fingerprint stage2_operation_id stage2_fingerprint lease_token lease_owner lease_expires_at next_eligible_at"
+  "requester_identity_id private_summary_json signing_time_untrusted attestation_id attestation_version summary_purge_due_at holder_display_name grantee_account_ref permitted_operation territory claimed_registration_number claimed_class challenge_hash statement_digest base_pdf_sha256 certificate_sha256 signed_letter_sha256 stage1_operation_id stage1_fingerprint stage2_operation_id stage2_fingerprint lease_token lease_owner lease_expires_at next_eligible_at holder_kind name_match_registration linkage_method letter_profile evidence_valid_until"
 );
 const PROOF_OPEN_STATES = new Set(["started", "certificate_check", "awaiting_signature", "letter_check", "granted"]);
 

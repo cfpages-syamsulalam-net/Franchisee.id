@@ -1,12 +1,12 @@
 import { ruleLink } from "../src/lib/listing-rules.js";
 
 export const DEFAULT_TRADEMARK_NOTICE =
-  "Penawaran Anda bisa tayang tanpa bukti merek. Unggah bukti untuk mendapatkan tanda bahwa kepemilikan merek sudah diperiksa.";
+  "Penawaran Anda bisa tayang tanpa bukti merek. Bila Anda sendiri pemegang mereknya, unggah sertifikat merek dari DJKI lalu surat yang ditandatangani dengan VIDA atas nama pribadi untuk mendapatkan tanda bahwa nama penanda tangan sesuai dengan nama pemegang merek.";
 
 export const TRADEMARK_NOTICE_SECTION_ID = "bukti-merek";
 export const TRADEMARK_NOTICE_LINK = `/profil/#${TRADEMARK_NOTICE_SECTION_ID}`;
 export const TRADEMARK_NOTICE_MISSING =
-  "Bukti hubungan dengan pemilik merek (surat lisensi, surat kuasa, atau sertifikat merek)";
+  "Sertifikat merek dari DJKI atas nama Anda dan surat yang ditandatangani dengan VIDA atas nama pribadi";
 export const TRADEMARK_NOTICE_CONTACT_CHANNEL = "email@franchisee.id";
 export const TRADEMARK_NOTICE_MAX_LENGTH = 2000;
 

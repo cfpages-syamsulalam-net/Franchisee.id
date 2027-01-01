@@ -2,6 +2,7 @@
 // Real schema in memory, real handlers, fake private storage. Test data only. No network access.
 // Run from app/:  pnpm exec tsx scripts/check-part4-erasure-proofs.ts
 import { createRequire } from "node:module";
+import { allowEarlierGrantRows } from "./db-fixtures";
 
 import { counter, d1, erasureInputs, makeDb, snapshot } from "./_review-fixture";
 import { createFakeR2Bucket } from "./brand-proof-harness";
@@ -23,6 +24,7 @@ const FILE_STATES = ["put_in_flight", "reserved", "stored", "superseded", "delet
 
 function seed() {
   const db = makeDb();
+  allowEarlierGrantRows(db);
   for (const id of ["u", "v", "w", "x"]) {
     db.exec(`INSERT INTO users(id, clerk_user_id, primary_email, status) VALUES ('${id}','${id}1','${id}@example.invalid','active')`);
     db.exec(`INSERT INTO user_identities(id, user_id, provider, app_key, clerk_user_id, link_basis, email_at_link)

@@ -10,7 +10,7 @@ export declare function effectiveContactSqlExpr(
   column: string,
   options?: { useListingContact?: boolean; profileGuardExpr?: string | null },
 ): string;
-export declare function buildListingSql(siteId?: string): string;
+export declare function buildListingSql(siteId?: string, options?: { allowTestPolicy?: boolean }): string;
 export declare const BUILD_LISTING_SQL: string;
 export declare function jsonObjectSql(pairs: ReadonlyArray<readonly [string, string]>): string;
 export declare function pendingSnapshotJsonSql(options?: {

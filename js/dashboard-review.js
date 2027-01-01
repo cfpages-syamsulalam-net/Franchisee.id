@@ -362,7 +362,7 @@
         return;
       }
       if (typeof window !== "undefined" && typeof window.confirm === "function") {
-        var ok = window.confirm("Cabut tanda kepemilikan merek ini? Listing tetap tayang tanpa tanda.");
+        var ok = window.confirm("Cabut tanda kecocokan nama ini? Listing tetap tayang tanpa tanda.");
         if (!ok) return;
       }
       // The answer may only change the dashboard it was sent from, for the same sign-in.
@@ -1499,7 +1499,7 @@
           expected_version: button.getAttribute("data-review-version") || ""
         };
         if (action === "request") {
-          var confirmed = window.confirm("Tandai pengajuan ini dengan pengingat bukti merek? Pemohon melihat teks panduan tetap: \"Penawaran Anda bisa tayang tanpa bukti merek. Unggah bukti untuk mendapatkan tanda bahwa kepemilikan merek sudah diperiksa.\"");
+          var confirmed = window.confirm("Tandai pengajuan ini dengan pengingat bukti merek? Pemohon melihat teks panduan tetap: \"Penawaran Anda bisa tayang tanpa bukti merek. Bila Anda sendiri pemegang mereknya, unggah sertifikat merek dari DJKI lalu surat yang ditandatangani dengan VIDA atas nama pribadi untuk mendapatkan tanda bahwa nama penanda tangan sesuai dengan nama pemegang merek.\"");
           if (!confirmed) { button.disabled = false; return; }
         }
         await options.postDashboardAction(payload);

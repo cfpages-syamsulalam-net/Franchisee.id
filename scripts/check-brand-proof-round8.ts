@@ -8,11 +8,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-import { PY_BIN, PY_VERIFIER } from "./brand-proof-harness";
+import { PY_BIN, PY_TICK_OK, PY_VERIFIER } from "./brand-proof-harness";
 import { createUpstreamDouble, LANE_HEADER } from "./brand-proof-upstream-double";
 import {
   ORIGIN, budiCert, certificateResult, makeWorld, oidc, openProfile, pki, route, startProof, stateOf,
-  takedownOpts, toCertificateLease, toLetterLease, type ProfileGate, type World,
+  toCertificateLease, toLetterLease, type ProfileGate, type World,
 } from "./check-brand-proof-round6";
 
 const req = createRequire(__filename);
@@ -34,15 +34,7 @@ export const badgeCase = {
   // The badge form selects another listing; the applicant picks the first one, which starts the lookup.
   ask: async (page: Page) => { await page.pick("kopi-sintetis"); },
 };
-export const takedownCase = {
-  purpose: "takedown", owner: "user_complainant", other: "user_owner2", otherName: "Pemilik Dua",
-  search: "?takedown=merek-impostor", slug: "merek-impostor",
-  matches: (url: URL) => url.searchParams.get("slug") === "merek-impostor",
-  first: takedownOpts(), second: { user: "user_complainant", slug: "kopi-sintetis-dua", purpose: "takedown" as const, reg: "IDM000999888" },
-  // The complaint page has its target from the address, so the lookup starts on load.
-  ask: async (_page: Page) => {},
-};
-type Case = typeof badgeCase | typeof takedownCase;
+type Case = typeof badgeCase;
 type Page = Awaited<ReturnType<typeof openProfile>>;
 
 const isLookup = (url: URL) => url.pathname === "/trademark-proof" && url.searchParams.has("limit");
@@ -93,7 +85,7 @@ const cancelByOwner = async (w: World, c: Case, proofId: string) => {
 };
 
 async function f11() {
-  for (const c of [badgeCase, takedownCase]) {
+  for (const c of [badgeCase]) {
     // Control: with nothing changed the delayed answer is shown, so the negatives below are not vacuous.
     {
       const s = await pendingLookup(c, { truncated: true });
@@ -185,7 +177,7 @@ async function f11() {
     }
   }
   // An older refresh that finishes last never replaces the newer account's page.
-  for (const [c, slow] of [[badgeCase, "/profile-data"], [takedownCase, "/get-franchises"]] as const) {
+  for (const [c, slow] of [[badgeCase, "/profile-data"]] as const) {
     const label = `F11 ${c.purpose}, older refresh held at ${slow}`;
     const s = await pendingLookup(c);
     s.release();
@@ -240,6 +232,7 @@ function observeWorker(kinds: Array<"valid" | "unset" | "malformed">) {
 import importlib.util, json, os, sys, base64, hashlib, secrets
 spec = importlib.util.spec_from_file_location('bpv', sys.argv[1])
 m = importlib.util.module_from_spec(spec); sys.modules['bpv'] = m; spec.loader.exec_module(m)
+V1 = {name: getattr(m.policy.V1, name) for name in ('policy_version', *m.policy.VERSION_MEMBERS)}
 m._fetch_github_oidc_token = lambda a: 'synthetic-oidc'
 m._parser_isolation_problem = lambda **k: None
 runs = []
@@ -260,18 +253,24 @@ for kind in json.loads(sys.argv[2]):
         lane = headers.get('x-brand-proof-lane')
         calls.append({'action': action, 'lane': None if lane is None else ('marker' if lane == marker else 'other'), 'forwarded_on_redirect': any(k.lower() == 'x-brand-proof-lane' for k in r.headers)})
         if payload.get('file_role'): return Reply(b'%PDF-synthetic')
-        answer = {'success': True}
+        answer = ${PY_TICK_OK} if action == 'maintenance_tick' else {'success': True}
+        if action == 'release_lease_retry': answer.update(proof_id=payload['proof_id'], retry_count=1, exhausted=False)
         if action == 'claim_lease':
             state['claims'] += 1
             answer.update(leased=True, lease={'proof_id': 'p%d' % state['claims'], 'lease_token': 'l', 'stage': 'certificate_check'})
-        if action == 'upload_base_letter': answer['base_file_id'] = 'f1'
+        if action == 'upload_base_letter':
+            answer.update(proof_id=headers['x-proof-id'], base_file_id='f1', base_pdf_sha256=headers['x-proof-sha256'], object_version='v1')
+        if action == 'fetch_lease_input': answer.update(operation_id='op', **V1, letter_template=V1)
+        if action == 'submit_lease_result':
+            answer.update(proof_id=payload['proof_id'], operation_id='op', stage=payload['stage'], outcome='awaiting_signature', replayed=False)
         return Reply(json.dumps(answer).encode())
     def verify(req, *a, **k):
+        if req['op'] == 'read_certificate': return {'ok': True, 'picture_png_b64': 'cG5n'}
         state['checks'] += 1
         if state['checks'] > 1: return {'ok': False, 'error_kind': 'infrastructure', 'reason_code': 'verifier_error'}
         return {'ok': True, 'base_pdf_b64': base64.b64encode(b'%PDF-base').decode(), 'receipt_sha256': 'a' * 64,
                 'certificate_sha256': 'b' * 64, 'fields': {}, 'base_pdf_sha256': 'c' * 64, 'statement_digest': 'd' * 64}
-    m.urllib.request.urlopen = send
+    m._exchange = lambda r, timeout_s, cap: (send(r).read(), {})
     m.run_isolated_verification = verify
     os.environ.pop('BRAND_PROOF_CLEANUP_KEY', None)
     if key is not None: os.environ['BRAND_PROOF_CLEANUP_KEY'] = key
@@ -366,14 +365,17 @@ async function f13() {
     const w = await makeWorld();
     const queued = await toLetterLease(w, {
       user: "user_owner2", slug: "kopi-sintetis-dua",
-      cert: pki().certPdf({ brand: "Kopi Sintetis Dua", reg: "IDM000123456", goods: "kafe", holderLines: ["1. Budi", "Sintetis"] }),
+      cert: pki().certPdf({ brand: "Kopi Sintetis Dua", reg: "IDM000123456", goods: "kafe", holderLines: ["Budi Sintetis"] }),
     });
     const fresh = await startProof(w);
     const proofId = fresh.json.proof.id as string;
     assert.equal((await w.upload("user_owner", "upload_certificate", proofId, budiCert())).status, 202);
     const requeue = "UPDATE brand_proofs SET lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL, next_eligible_at = ? WHERE id = ?";
     w.run(requeue, "2000-01-01 00:00:00", proofId);
-    w.run(requeue, "2000-01-02 00:00:00", queued.proofId);
+    // Due letters are claimed before certificates, so the letter falls due only after the lapse was seen.
+    w.run(requeue, "2099-01-01 00:00:00", queued.proofId);
+    // Put back in the queue by hand: a queued proof has no open attempt.
+    w.run("DELETE FROM brand_proof_settlements WHERE proof_id = ? AND outcome IN ('leased','reconciling')", queued.proofId);
     const realPrepare = w.db.prepare;
     let lapsed = false;
     w.db.prepare = (sql: string) => {
@@ -386,6 +388,7 @@ async function f13() {
     assert.equal(claim.status, 200);
     assert.equal(claim.json.leased, false, `F13 claim: ${JSON.stringify(claim.json)}`);
     assert.equal(w.one("SELECT lease_token AS t FROM brand_proofs WHERE id = ?", proofId).t, null, "F13 claim: nothing written");
+    w.run("UPDATE brand_proofs SET next_eligible_at = ? WHERE id = ?", "2000-01-02 00:00:00", queued.proofId);
     const next = await w.worker({ action: "claim_lease", worker_id: "round8" });
     assert.equal(next.json.lease?.proof_id, queued.proofId, `F13 claim: the queued letter goes on (${JSON.stringify(next.json)})`);
     assert.equal(next.json.lease.stage, "letter_check");
@@ -395,7 +398,7 @@ async function f13() {
     assert.equal((await certificateResult(w, renewed.json.lease)).base.length > 0, true);
   }
   // Capacity lapses between the quota reservation and the revision insert.
-  for (const c of [badgeCase, takedownCase]) {
+  for (const c of [badgeCase]) {
     const w = await makeWorld();
     w.run("DELETE FROM legacy_declaration_holds");
     // One earlier start, so a second refund of the refused one would be visible.

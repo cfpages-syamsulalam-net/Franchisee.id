@@ -2,6 +2,7 @@
 // with only sign-in stubbed (review finding P1-04). Real schema in memory. Test data only. No network access.
 // Run from app/:  pnpm exec tsx scripts/check-part4-proof-admin.ts
 import { createRequire } from "node:module";
+import { allowEarlierGrantRows } from "./db-fixtures";
 
 import { counter, d1, makeDb, snapshot, type Hooks } from "./_review-fixture";
 
@@ -56,6 +57,7 @@ const DENIED: Record<string, Grant[]> = {
 
 function seed() {
   const db = makeDb();
+  allowEarlierGrantRows(db);
   db.exec(`INSERT OR IGNORE INTO network_sites(id,domain,name,site_type) VALUES ('${SIBLING}','sibling.invalid','sibling','franchisor')`);
   const user = (id: string) => db.exec(`INSERT INTO users(id, clerk_user_id, primary_email, status) VALUES ('${id}','${id}1','${id}@example.invalid','active')`);
   for (const id of ["owner", "other"]) user(id);
