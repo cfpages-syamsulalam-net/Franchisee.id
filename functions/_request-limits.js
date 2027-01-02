@@ -13,7 +13,6 @@ export const REQUEST_LIMITS = {
   "premium-event": { burst: 10, visitor: 20, total: 500 },
   "premium-promo": { burst: 10 },
   "product-event": { burst: 10, visitor: 50, total: 2000 },
-  "proposal-download": { burst: 3 },
   "signed-in": { visitor: 1000, total: 20000 },
   // Files stay stored and storage beyond the free 10 GB is billed, so uploads have their own, smaller cap.
   "upload": { visitor: 20, total: 100 },

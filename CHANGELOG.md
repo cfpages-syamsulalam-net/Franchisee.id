@@ -1,3 +1,9 @@
+## 2027-01-02 — Brochure PDF built in the visitor's browser
+
+- Download PDF on a listing now builds the file in the visitor's browser (`js/proposal-pdf.js`), so long brochures no longer depend on the server's processing time per request. The `/proposal-download` address and `functions/_proposal-pdf.js` are removed.
+- The picture storage lets `franchisee.id` pages read its public files (read-only CORS rule, owner approved). The live check fails if that rule is removed.
+- Fixed: a brochure saved in print colours (CMYK) was written into the PDF as screen colours; such pages are now redrawn first. Brochures over 40 pages are no longer cut short.
+
 ## 2027-01-02 — Upload size limits and lighter file handling
 
 - Every upload now has a size limit, shown next to the picker, refused in the page before sending and by the server before reading: logo 2 MB, cover photo 5 MB, brochure PDF 10 MB, trademark certificate and signed letter 2 MB each, payment receipt 3 MB, QRIS picture 2 MB.

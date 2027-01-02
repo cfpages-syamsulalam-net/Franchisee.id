@@ -74,29 +74,10 @@ async function downloadProposalPdf(button) {
   button.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i><span>Menyiapkan PDF</span><span class="fr-proposal-download-progress" aria-hidden="true"></span>';
   setProposalStatus(status, "Menyiapkan PDF brosur...");
   try {
-    button.style.setProperty("--proposal-progress", "45%");
-    var response = await fetch("/proposal-download", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/pdf, application/json" },
-      body: JSON.stringify({
-        images: images,
-        brand: button.getAttribute("data-proposal-brand") || "proposal",
-        franchise_id: button.getAttribute("data-franchise-id") || ""
-      })
+    var builder = await loadProposalPdf();
+    var pdfBlob = await builder.build(images, function (done, total) {
+      button.style.setProperty("--proposal-progress", Math.round(18 + 78 * done / total) + "%");
     });
-    button.style.setProperty("--proposal-progress", "76%");
-    if (!response.ok) {
-      var message = "PDF belum bisa dibuat. Coba ulangi beberapa saat lagi.";
-      try {
-        var payload = window.FranchiseFetch && typeof window.FranchiseFetch.readJson === "function"
-          ? await window.FranchiseFetch.readJson(response, message)
-          : null;
-        if (payload && payload.message) message = payload.message;
-      } catch (_jsonError) {}
-      throw new Error(message);
-    }
-    var pdfBlob = await response.blob();
-    button.style.setProperty("--proposal-progress", "96%");
     var filename = (button.getAttribute("data-proposal-brand") || "proposal") + ".pdf";
     triggerDownload(pdfBlob, filename);
     setProposalStatus(status, "PDF proposal mulai diunduh.");
@@ -112,6 +93,23 @@ async function downloadProposalPdf(button) {
     button.style.removeProperty("--proposal-progress");
     button.innerHTML = original;
   }
+}
+function loadProposalPdf() {
+  if (window.FranchiseProposalPdf) return Promise.resolve(window.FranchiseProposalPdf);
+  return new Promise(function (resolve, reject) {
+    var script = document.createElement("script");
+    var failed = function () {
+      script.remove();
+      reject(new Error("PDF belum bisa dibuat. Periksa koneksi internet lalu coba lagi."));
+    };
+    script.src = "/js/proposal-pdf.js";
+    script.onload = function () {
+      if (window.FranchiseProposalPdf) resolve(window.FranchiseProposalPdf);
+      else failed();
+    };
+    script.onerror = failed;
+    document.head.appendChild(script);
+  });
 }
 function setProposalStatus(node, text, isError) {
   if (!node) return;

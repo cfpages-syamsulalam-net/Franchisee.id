@@ -15,7 +15,7 @@ const fixture = `<!doctype html>
         <div class="fr-proposal-frame">
           <img class="fr-proposal-image" src="https://assets.franchisee.id/franchises/demo/proposal/01.jpg" alt="Brosur Demo halaman 1">
           <div class="fr-proposal-overlaybar">
-            <button class="fr-proposal-download" type="button" data-proposal-pdf="/proposal-download" data-proposal-slug="demo">Download PDF</button>
+            <button class="fr-proposal-download" type="button" data-proposal-pdf data-proposal-slug="demo">Download PDF</button>
           </div>
           <button class="fr-proposal-hit fr-proposal-hit-prev" type="button">Sebelumnya</button>
           <button class="fr-proposal-hit fr-proposal-hit-next" type="button">Berikutnya</button>
@@ -40,7 +40,7 @@ assert.match(injected, /\.fr-proposal-hit/, "proposal half-image navigation styl
 assert.match(injected, /is-pointer-prev/, "proposal navigation should track the active hovered side");
 assert.match(injected, /is-pointer-next/, "proposal navigation should track the active hovered side");
 assert.match(injected, /initProposalReaders\(\)/, "proposal reader bootstrap should exist");
-assert.match(injected, /\/proposal-download/, "proposal PDF download endpoint should be wired");
+assert.match(injected, /\/js\/proposal-pdf\.js/, "the brochure PDF builder should be wired");
 assert.match(injected, /initCompareButtons\(\)/, "compare action bootstrap should exist");
 assert.match(injected, /data-open-contact-tab/, "contact tab shortcut handling should exist");
 assert.match(injected, /\.fr-brand-contact-floats/, "dynamic brand contact float styles should exist");

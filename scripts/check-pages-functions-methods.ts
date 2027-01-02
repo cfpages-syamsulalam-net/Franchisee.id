@@ -19,7 +19,6 @@ import * as profileData from "../functions/profile-data.js";
 // @ts-ignore Pages Functions are JavaScript modules without generated declarations.
 import * as profileUpload from "../functions/profile-upload.js";
 // @ts-ignore Pages Functions are JavaScript modules without generated declarations.
-import * as proposalDownload from "../functions/proposal-download.js";
 
 type Handler = (context?: any) => Promise<Response> | Response;
 
@@ -38,7 +37,6 @@ const checks: Array<{ route: string; handler: Handler; request?: Request; allow:
   { route: "/premium-receipt-upload", handler: premiumReceiptUpload.onRequestPatch, allow: "GET, POST" },
   { route: "/profile-data", handler: profileData.onRequestPut, allow: "GET, POST" },
   { route: "/profile-upload", handler: profileUpload.onRequestGet, allow: "POST" },
-  { route: "/proposal-download", handler: proposalDownload.onRequestGet, allow: "" },
 ];
 
 async function main() {

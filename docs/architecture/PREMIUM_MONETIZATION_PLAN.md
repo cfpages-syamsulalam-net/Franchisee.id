@@ -94,9 +94,9 @@ Implementation note:
 Server-side PDF method:
 - Proposal images are stored once in R2 as page images.
 - The detail page embeds those image URLs in the Proposal tab button metadata.
-- When a visitor clicks Download PDF, browser JavaScript posts the image URLs to `/proposal-download`; the Function fetches the allowlisted images, builds the PDF with the Franchisee.id watermark, and returns it as a download.
+- When a visitor clicks Download PDF, their browser fetches the pictures and builds the PDF with the Franchisee.id watermark (`js/proposal-pdf.js`, since 2027-01-02).
 - The generated PDF is returned to the visitor and is not uploaded to R2 or stored as a second file; R2 originals stay unchanged.
-- This saves storage while keeping the user-facing download behavior. If a very large proposal causes slow mobile downloads later, the fallback decision can be revisited.
+- This saves storage and server processing time while keeping the user-facing download behavior.
 
 Brochure knowledge plan (2026-07-06):
 - Owner-uploaded digital PDFs are parsed after upload with a Worker-compatible PDF text extractor.
@@ -209,7 +209,7 @@ Current implementation:
 - [x] Public detail build now includes `gallery_urls`, `video_url`, and `proposal_url` in the D1 snapshot query.
 - [x] Premium Galeri tab displays cover/logo/gallery images and a video link when available.
 - [x] Add first-party proposal image ingestion from legacy Blogspot assets into the owned media bucket.
-- [x] Keep proposal PDF generation on the server through `/proposal-download` from first-party R2 images, adding the watermark only to the returned PDF and avoiding duplicate PDF storage.
+- [x] Build the proposal PDF in the visitor's browser from first-party R2 images (moved from the server on 2027-01-02: long brochures did not fit the processing time of one request), adding the watermark only to the downloaded file.
 
 Migration note: on 2026-07-04, `scripts/migrate-blogspot-proposals-to-r2.mjs` migrated 491 legacy proposal images for 34 franchises into R2, wrote `franchise_assets` rows with the original source URLs, replaced `franchises.proposal_url` with first-party public image arrays, and queued static rebuild requests.
 

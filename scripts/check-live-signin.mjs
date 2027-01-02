@@ -31,12 +31,16 @@ export async function checkSignin(fetchImpl = fetch, site = SITE) {
     const response = await get(`${site}${api}`);
     if (response.status !== 401) problems.push(`${api} answers ${response.status} to a signed-out visitor, expected 401`);
   }
+  // The brochure PDF is built in the visitor's browser, which needs the picture storage to let site pages read it.
+  const picture = await get("https://assets.franchisee.id/live-check?pdf", { Origin: site });
+  if (picture.headers.get("access-control-allow-origin") !== site) problems.push("the picture storage no longer lets site pages read brochure pictures");
   return problems;
 }
 
 async function selfTest() {
   const fake = (key) => async (url) => ({
     ok: true,
+    headers: new Headers({ "access-control-allow-origin": "https://example.test" }),
     status: String(url).includes("-data") ? 401 : 200,
     json: async () => ({ publishableKey: key }),
     text: async () => "",

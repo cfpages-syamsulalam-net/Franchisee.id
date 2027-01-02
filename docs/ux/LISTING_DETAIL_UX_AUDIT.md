@@ -114,7 +114,7 @@ Official references:
 
 | Workstream | Implementation decision | Acceptance check |
 | --- | --- | --- |
-| Brochure PDF download failure | Move image-to-PDF generation from browser canvas to `/proposal-download`, a Pages Function that fetches allowlisted proposal image hosts server-side and adds the Franchisee.id watermark only to the returned PDF. | R2 image CORS no longer blocks PDF download, originals remain unchanged, and the route cannot fetch arbitrary hosts. |
+| Brochure PDF download failure | The visitor's browser builds the PDF (`js/proposal-pdf.js`) from first-party pictures, which the storage lets site pages read. | Download works for long brochures, originals remain unchanged, and no server time is used. |
 | Download progress | Convert the download button into an in-button status/progress state while the PDF Function prepares the file. | Users see “Menyiapkan PDF” and a progress fill instead of a silent wait. |
 | Brochure controls | Put previous/next hit areas over the left/right 50% of the image, and show the download/top bar inside the image on hover/focus. | Page controls do not consume extra vertical space and remain keyboard/click accessible. |
 | Proposal status layout | Keep `fr-proposal-status` hidden when empty and show it inside the image top bar next to the download control when there is a message. | Empty status text does not create blank spacing. |

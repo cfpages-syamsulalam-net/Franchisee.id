@@ -777,8 +777,8 @@ Stateful flows that move rows, jobs, sessions, queues, or integrations between s
 ### File: `src/lib/franchise-detail-scripts.ts`
 *Generated detail-page browser script module for D1-backed Astro pages.*
 - `FRANCHISE_DETAIL_SCRIPT_ID`: Stable DOM id used by the injected browser script.
-- `renderFranchiseDetailScripts()`: Returns the generated detail `<script>` block for tab activation, `initProposalReaders()`, `setProposalPage(reader, requestedPage)`, side-specific pointer state for proposal previous/next overlays, pointer-motion auto-hide with pinned hover/focus behavior on the actual controls, keyboard page navigation, contact-tab shortcuts, compare button behavior, and `/proposal-download` PDF requests with in-button progress/status.
-- The actual proposal image fetch/PDF/watermark work remains in `functions/_proposal-pdf.js`; the browser script only sends first-party proposal image URLs and downloads the returned Blob.
+- `renderFranchiseDetailScripts()`: Returns the generated detail `<script>` block for tab activation, `initProposalReaders()`, `setProposalPage(reader, requestedPage)`, side-specific pointer state for proposal previous/next overlays, pointer-motion auto-hide with pinned hover/focus behavior on the actual controls, keyboard page navigation, contact-tab shortcuts, compare button behavior, and brochure PDF downloads with in-button progress/status (`loadProposalPdf()` loads `js/proposal-pdf.js`).
+- The picture fetch, PDF assembly and watermark are in `js/proposal-pdf.js`, which runs in the visitor's browser.
 
 ### File: `scripts/check-franchise-detail-assets.ts`
 *Focused generated-detail asset regression check.*
@@ -1353,15 +1353,9 @@ Stateful flows that move rows, jobs, sessions, queues, or integrations between s
 *Public product-event endpoint.*
 - `onRequestPost()`: Accepts coarse listing interaction events from public pages and returns success even when analytics storage is unavailable.
 
-### File: `functions/_proposal-pdf.js`
-*Server-side proposal PDF builder.*
-- `buildProposalPdfResponse(input, env)`: Validates an allowlisted proposal image URL list, fetches JPEG pages server-side, builds a PDF, applies the bottom-right Franchisee.id watermark to the returned PDF only, and returns an attachment response.
-- `buildPdfFromJpegs(pages, options)`: Pure PDF assembly helper used by the Pages Function and regression check.
-
-### File: `functions/proposal-download.js`
-*Public proposal PDF download endpoint.*
-- `onRequestPost()`: Creates a watermarked proposal PDF from posted image URLs through `_proposal-pdf.js`.
-- `onRequestGet()`: Returns a 405 JSON message so the route is only used by the brochure download button.
+### File: `js/proposal-pdf.js`
+*Brochure PDF builder that runs in the visitor's browser.*
+- `window.FranchiseProposalPdf.build(images, onProgress)`: Fetches the pictures four at a time, redraws those a PDF cannot hold as they are, and returns the watermarked PDF as a Blob.
 
 ### File: `functions/_ocr-credential-crypto.js`
 *OCR credential envelope encryption helper.*

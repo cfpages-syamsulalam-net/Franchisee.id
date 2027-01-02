@@ -106,7 +106,7 @@ A part counts as done when its acceptance tests pass, including one on real data
 - ✅ Unclaimed brands keep public contact data, are labelled as public/unclaimed and show a claim call to action.
 - ✅ Buyer tabs: Profil, Detail, Investasi, optional Support, optional Premium/Galeri/Brosur/FAQ and Kontak.
 - ✅ Brochure reader shows one page at a time with previous/next and keyboard navigation.
-- ✅ Brochure PDF download is built on the server with a Franchisee.id watermark.
+- ✅ Brochure PDF download is built in the visitor's browser with a Franchisee.id watermark.
 - ✅ Premium detail pages add a lead/contact panel and Galeri/Proposal/FAQ tabs when data exists.
 - ✅ Save and compare controls on cards and detail pages; anonymous users are sent to login first.
 - ✅ Each listing page declares its own extensionless address for search engines
